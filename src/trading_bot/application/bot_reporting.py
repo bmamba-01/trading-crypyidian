@@ -1242,6 +1242,32 @@ class BotReportingService:
             mtf_roles=roles,
         )
 
+    async def get_regime_probabilities(
+        self,
+        principal: Principal,
+        *,
+        bot_id: UUID,
+        symbol: str,
+        timeframe: str,
+        limit: int = 240,
+    ) -> dict[str, Any]:
+        """Xác suất chế độ thị trường HMM lọc nhân quả và hiệu chuẩn cho biểu đồ (MI-5 / CRY-79)."""
+        from trading_bot.domain.market.hmm_regime import assess_hmm_regime_series
+
+        bars = await self.get_market_bars(
+            principal,
+            bot_id=bot_id,
+            symbol=symbol,
+            timeframe=timeframe,
+            limit=limit,
+        )
+        assessment = assess_hmm_regime_series(bars)
+        return {
+            "symbol": symbol,
+            "timeframe": timeframe,
+            **assessment.to_dict(),
+        }
+
     async def get_dashboard_reports(
         self,
         query: BotReportQuery,

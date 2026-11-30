@@ -4161,6 +4161,36 @@ async def market_overview_api(
     return {"status": "ok"} | overview
 
 
+@router.get("/api/chart/regime-probabilities", dependencies=[_CHART_API_POLICY])
+async def market_regime_probabilities_api(
+    request: Request,
+    response: Response,
+    identity: Annotated[AuthIdentity, Depends(current_identity)],
+    bot_id: UUID,
+    symbol: str,
+    timeframe: str = MARKET_CHART_DEFAULT_TIMEFRAME,
+    limit: Annotated[int, Query(ge=50, le=MARKET_CHART_MAX_LIMIT)] = 240,
+) -> dict[str, Any]:
+    """Xác suất chế độ thị trường HMM lọc nhân quả và cổng hiệu chuẩn (MI-5 / CRY-79); chỉ đọc."""
+    response.headers["Cache-Control"] = "no-store"
+    if timeframe not in MARKET_CHART_INTERVAL_SECONDS:
+        raise HTTPException(status_code=422, detail="Khung biểu đồ không được hỗ trợ.")
+    chart_symbol = _chart_symbol(symbol)
+    if chart_symbol is None:
+        raise HTTPException(status_code=422, detail="Thiếu mã giao dịch (symbol).")
+    try:
+        payload = await _reporting_service(request).get_regime_probabilities(
+            identity.principal,
+            bot_id=bot_id,
+            symbol=chart_symbol,
+            timeframe=timeframe,
+            limit=limit,
+        )
+    except BotReportError as error:
+        raise _report_http_error(error) from error
+    return {"status": "ok"} | payload
+
+
 @router.get("/api/chart/liquidation-heatmap", dependencies=[_CHART_API_POLICY])
 async def market_liquidation_heatmap_api(
     request: Request,
