@@ -165,7 +165,7 @@ from trading_bot.application.strategy_catalog import strategy_registry
 from trading_bot.application.telegram_binding import TelegramBindingService
 from trading_bot.application.telegram_paper_report import TelegramPaperReportService
 from trading_bot.application.telegram_signal_subscription import TelegramSignalSubscriptionService
-from trading_bot.application.telegram_signals import SignalThrottlePolicy
+from trading_bot.application.telegram_signals import ChatRateCapPolicy, SignalThrottlePolicy
 from trading_bot.application.trade_journal import TradeJournalService
 from trading_bot.auth.account_security_router import router as account_security_router
 from trading_bot.auth.action_challenge import ActionChallengeService
@@ -871,7 +871,15 @@ def create_app(
                 # TG-3: một pacer cho cả tin tín hiệu và kết quả PAPER để mỗi chat cách ≥ 1,1 giây.
                 chat_pacer = ChatPacer()
                 pacer_kwargs: dict[str, Any] = (
-                    {"pacer": chat_pacer} if signal_worker_factory is None else {}
+                    {
+                        "pacer": chat_pacer,
+                        "chat_rate_cap": ChatRateCapPolicy(
+                            max_per_hour=app_settings.signal_worker_chat_max_messages_per_hour,
+                            max_per_day=app_settings.signal_worker_chat_max_messages_per_day,
+                        ),
+                    }
+                    if signal_worker_factory is None
+                    else {}
                 )
                 # TG-3: ảnh thẻ (PNG + caption) cho tín hiệu, kết quả và tổng kết; dự phòng văn bản.
                 card_senders: dict[str, dict[str, Any]] = {"signal": {}, "trade": {}}

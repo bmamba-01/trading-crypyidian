@@ -537,6 +537,71 @@
         </div>
         <button type="submit" class="btn btn-secondary bot-filter-form__submit">Lưu bộ lọc tín hiệu</button>
       </form>
+
+      <h3 class="bot-subtitle" id="telegram-delivery-policy-heading">Chính sách giao nhận &amp; giờ yên lặng</h3>
+      <p class="bot-field-help" id="telegram-delivery-policy-help">
+        Giới hạn tần suất gửi tin tín hiệu và khung giờ tạm ngưng thông báo theo múi giờ đã chọn.
+      </p>
+
+      {% if signal_policy_error == "invalid" %}
+        <p class="bot-notice bot-notice--danger" role="alert" data-toast-mirrored data-toast-tone="error" data-toast-title="Chính sách giao nhận không hợp lệ" data-toast-message="Kiểm tra cooldown (0–1440 phút), trần tin/ngày không nhỏ hơn trần tin/giờ, giờ yên lặng và múi giờ.">
+          Chính sách giao nhận không hợp lệ. Hãy kiểm tra cooldown (0–1440 phút), trần tin/ngày &ge; trần tin/giờ, giờ bắt đầu/kết thúc yên lặng và múi giờ.
+        </p>
+      {% elif signal_policy_saved %}
+        <p class="bot-notice bot-notice--success" role="status" data-toast-mirrored data-toast-tone="success" data-toast-title="Đã lưu chính sách giao nhận" data-toast-message="Đã lưu chính sách giao nhận Telegram.">
+          Đã lưu chính sách giao nhận Telegram.
+        </p>
+      {% endif %}
+
+      {% set policy = telegram_delivery_policy %}
+      <form class="bot-filter-form admin-filter" method="post" action="/admin/bots/{{ bot.id }}/telegram-delivery-policy" aria-labelledby="telegram-delivery-policy-heading">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="notification_types_present" value="1">
+        <div class="bot-field-grid">
+          <div class="bot-field">
+            <label for="signal-policy-cooldown">Cooldown (phút)</label>
+            <input id="signal-policy-cooldown" name="cooldown_minutes" type="number" min="0" max="1440" value="{{ policy.cooldown_minutes }}" aria-describedby="telegram-delivery-policy-help">
+          </div>
+          <div class="bot-field">
+            <label for="signal-policy-hourly">Tối đa tin / giờ</label>
+            <input id="signal-policy-hourly" name="max_per_hour" type="number" min="1" max="60" value="{{ policy.max_per_hour }}" aria-describedby="telegram-delivery-policy-help">
+          </div>
+          <div class="bot-field">
+            <label for="signal-policy-daily">Tối đa tin / ngày</label>
+            <input id="signal-policy-daily" name="max_per_day" type="number" min="1" max="200" value="{{ policy.max_per_day }}" aria-describedby="telegram-delivery-policy-help">
+          </div>
+        </div>
+        <div class="bot-field-grid">
+          <div class="bot-field">
+            <label for="signal-policy-quiet-start">Giờ yên lặng bắt đầu</label>
+            <input id="signal-policy-quiet-start" name="quiet_hours_start" type="time" value="{{ policy.quiet_hours_start }}" aria-describedby="telegram-delivery-policy-help">
+          </div>
+          <div class="bot-field">
+            <label for="signal-policy-quiet-end">Giờ yên lặng kết thúc</label>
+            <input id="signal-policy-quiet-end" name="quiet_hours_end" type="time" value="{{ policy.quiet_hours_end }}" aria-describedby="telegram-delivery-policy-help">
+          </div>
+          <div class="bot-field">
+            <label for="signal-policy-timezone">Múi giờ áp dụng</label>
+            <select id="signal-policy-timezone" name="timezone_name" aria-describedby="telegram-delivery-policy-help">
+              {% for tz_name in policy.timezones %}
+                <option value="{{ tz_name }}"{% if tz_name == policy.timezone_name %} selected{% endif %}>{{ tz_name }}</option>
+              {% endfor %}
+            </select>
+          </div>
+        </div>
+        <fieldset class="bot-risk-fieldset bot-policy-types">
+          <legend>Loại thông báo muốn nhận</legend>
+          <div class="bot-policy-checks">
+            {% for option in policy.notification_types %}
+              <label class="bot-check">
+                <input type="checkbox" name="notification_types" value="{{ option.value }}"{% if option.checked %} checked{% endif %}>
+                <span>{{ option.label }}</span>
+              </label>
+            {% endfor %}
+          </div>
+        </fieldset>
+        <button type="submit" class="btn btn-secondary bot-filter-form__submit">Lưu chính sách giao nhận</button>
+      </form>
     {% else %}
       <p class="bot-empty">Hãy liên kết Telegram riêng trước khi bật thông báo.</p>
       <a href="/admin/telegram" class="btn btn-sm btn-outline">Liên kết Telegram</a>

@@ -192,6 +192,9 @@ class AppSettings(BaseSettings):
     # TG-2: chống spam theo subscription — cooldown tín hiệu trùng và trần số tin/60 phút.
     signal_worker_cooldown_minutes: int = Field(default=90, ge=0, le=1440)
     signal_worker_max_messages_per_hour: int = Field(default=6, ge=1, le=60)
+    # WP-07B: trần tần suất liên-bot tính chung cho mỗi chat ở tầng signal-worker.
+    signal_worker_chat_max_messages_per_hour: int = Field(default=12, ge=1, le=120)
+    signal_worker_chat_max_messages_per_day: int = Field(default=48, ge=1, le=500)
     # TG-3: gửi tín hiệu/kết quả/tổng kết dạng ảnh thẻ (PNG + caption); False = văn bản thuần.
     telegram_card_images_enabled: bool = True
     # TG-3 (quyết định owner 15/11/2026): signal-worker gửi kết quả trade PAPER (mở/đóng) tới
@@ -532,6 +535,14 @@ class AppSettings(BaseSettings):
             raise ValueError("signal_workspace_id chỉ dành cho process_role signal-worker.")
         if 0 < self.telegram_report_interval_minutes < 15:
             raise ValueError("telegram_report_interval_minutes phải là 0 (tắt) hoặc ≥ 15 phút.")
+        if (
+            self.signal_worker_chat_max_messages_per_day
+            < self.signal_worker_chat_max_messages_per_hour
+        ):
+            raise ValueError(
+                "signal_worker_chat_max_messages_per_day không được nhỏ hơn "
+                "signal_worker_chat_max_messages_per_hour cho mỗi chat."
+            )
         return self
 
     @model_validator(mode="after")

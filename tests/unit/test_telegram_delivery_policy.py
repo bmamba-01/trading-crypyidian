@@ -11,17 +11,23 @@ from uuid import uuid4
 import pytest
 
 from trading_bot.application.telegram_signals import (
+    SUPPRESSED_CHAT_DAILY_CAP,
+    SUPPRESSED_CHAT_HOURLY_CAP,
     SUPPRESSED_COOLDOWN,
     SUPPRESSED_DAILY_CAP,
     SUPPRESSED_HOURLY_CAP,
     SUPPRESSED_NOTIFICATION_TYPE,
     SUPPRESSED_QUIET_HOURS,
+    ChatRateCapPolicy,
     RecentSignalDelivery,
+    SignalLifecycleEvent,
     TelegramDeliveryPolicy,
     TelegramSignalCandidate,
+    build_signal_lifecycle_message,
     candidate_dedup_key,
     throttle_reason,
 )
+from trading_bot.config.settings import AppSettings
 from trading_bot.workers.telegram_signal_worker import TelegramSignalDeliveryWorker
 
 
@@ -215,3 +221,148 @@ async def test_worker_suppresses_quiet_hours_with_receipt_and_sends_nothing() ->
     assert sent == 0
     sender.send_message.assert_not_awaited()
     assert suppressed_claim.suppressed_reason == SUPPRESSED_QUIET_HOURS
+
+
+def test_chat_rate_cap_policy_and_throttle_reason() -> None:
+    candidate = _candidate()
+    now = datetime(2026, 11, 18, 16, 5, tzinfo=UTC)  # 23:05 Asia/Ho_Chi_Minh (cùng ngày 18/11)
+    policy = TelegramDeliveryPolicy(
+        cooldown=timedelta(minutes=5),
+        max_per_hour=6,
+        max_per_day=24,
+        timezone_name="Asia/Ho_Chi_Minh",
+    )
+    chat_cap = ChatRateCapPolicy(max_per_hour=2, max_per_day=3)
+    assert chat_cap.lookback == timedelta(hours=24)
+
+    with pytest.raises(ValueError, match="ngày"):
+        ChatRateCapPolicy(max_per_hour=5, max_per_day=4)
+
+    # Hai tin từ bot khác trong 60 phút gần nhất → chạm trần giờ theo chat
+    assert (
+        throttle_reason(
+            candidate,
+            [],
+            now=now,
+            policy=policy,
+            chat_recent=[now - timedelta(minutes=10), now - timedelta(minutes=45)],
+            chat_policy=chat_cap,
+        )
+        == SUPPRESSED_CHAT_HOURLY_CAP
+    )
+
+    # Ba tin từ bot khác cách > 1 giờ nhưng cùng ngày 18/11 ở UTC+7 (16:59 UTC == 23:59 +07,
+    # trừ tin 2 giờ trước = 14:05 UTC == 21:05 +07 cùng ngày) → chạm trần ngày theo chat
+    assert (
+        throttle_reason(
+            candidate,
+            [],
+            now=now,
+            policy=policy,
+            chat_recent=[
+                now - timedelta(hours=2),
+                now - timedelta(hours=3),
+                now - timedelta(hours=4),
+            ],
+            chat_policy=chat_cap,
+        )
+        == SUPPRESSED_CHAT_DAILY_CAP
+    )
+
+    # Qua 17:05 UTC == 00:05 ngày 19/11 (+07) → cửa sổ ngày đã reset (0 tin ngày 19)
+    next_local_day = datetime(2026, 11, 18, 17, 5, tzinfo=UTC)
+    assert (
+        throttle_reason(
+            candidate,
+            [],
+            now=next_local_day,
+            policy=policy,
+            chat_recent=[
+                next_local_day - timedelta(hours=2),
+                next_local_day - timedelta(hours=3),
+                next_local_day - timedelta(hours=4),
+            ],
+            chat_policy=chat_cap,
+        )
+        is None
+    )
+
+
+def test_signal_lifecycle_event_and_message_formatting() -> None:
+    signal_at = datetime(2026, 11, 18, 12, 0, tzinfo=UTC)
+    expires_at = signal_at + timedelta(minutes=30)
+    decision_id = uuid4()
+
+    invalidation = SignalLifecycleEvent(
+        decision_id=decision_id,
+        symbol="BTCUSDT",
+        direction="LONG",
+        timeframe="15m",
+        strategy_id="H01",
+        strategy_release_id="rel-h01-1",
+        reference_price=Decimal("91250.5"),
+        signal_at=signal_at,
+        expires_at=expires_at,
+        event_kind="INVALIDATION",
+        reason_code="STOP_LEVEL_BREACHED",
+        detail_vi="Giá đã chạm mức dừng lỗ/vô hiệu hóa (SL).",
+        occurred_at=signal_at + timedelta(minutes=12),
+    )
+    inv_text = build_signal_lifecycle_message(invalidation)
+    assert "TÍN HIỆU MẤT HIỆU LỰC — KHÔNG PHẢI LỆNH" in inv_text
+    assert str(decision_id) in inv_text
+    assert "STOP_LEVEL_BREACHED" in inv_text
+    assert "BTCUSDT" in inv_text
+    assert len(inv_text) <= 4096
+
+    expiry = SignalLifecycleEvent(
+        decision_id=decision_id,
+        symbol="ETHUSDT",
+        direction="SHORT",
+        timeframe="1h",
+        strategy_id="H03",
+        strategy_release_id="rel-h03-1",
+        reference_price=Decimal("3200"),
+        signal_at=signal_at,
+        expires_at=expires_at,
+        event_kind="EXPIRY",
+        reason_code="SIGNAL_EXPIRED_AFTER_SENT",
+        detail_vi="Tín hiệu đã quá thời điểm hết hiệu lực.",
+        occurred_at=expires_at + timedelta(minutes=1),
+    )
+    exp_text = build_signal_lifecycle_message(expiry)
+    assert "TÍN HIỆU HẾT HIỆU LỰC — KHÔNG PHẢI LỆNH" in exp_text
+    assert "SIGNAL_EXPIRED_AFTER_SENT" in exp_text
+    assert "ETHUSDT" in exp_text
+
+    with pytest.raises(ValueError, match="event_kind"):
+        SignalLifecycleEvent(
+            decision_id=decision_id,
+            symbol="BTCUSDT",
+            direction="LONG",
+            timeframe="15m",
+            strategy_id="H01",
+            strategy_release_id="rel-1",
+            reference_price=Decimal("90000"),
+            signal_at=signal_at,
+            expires_at=expires_at,
+            event_kind="UNKNOWN",  # type: ignore[arg-type]
+            reason_code="X",
+            detail_vi="Chi tiết",
+            occurred_at=expires_at,
+        )
+
+
+def test_app_settings_validates_chat_rate_cap_bounds() -> None:
+    settings = AppSettings(
+        signal_worker_chat_max_messages_per_hour=10,
+        signal_worker_chat_max_messages_per_day=20,
+    )
+    assert settings.signal_worker_chat_max_messages_per_hour == 10
+    assert settings.signal_worker_chat_max_messages_per_day == 20
+
+    with pytest.raises(ValueError, match="chat"):
+        AppSettings(
+            signal_worker_chat_max_messages_per_hour=25,
+            signal_worker_chat_max_messages_per_day=20,
+        )

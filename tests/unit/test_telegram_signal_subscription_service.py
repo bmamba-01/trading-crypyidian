@@ -11,7 +11,10 @@ from trading_bot.application.telegram_signal_subscription import (
     TelegramSignalSubscriptionError,
     TelegramSignalSubscriptionService,
 )
-from trading_bot.application.telegram_signals import TelegramSignalFilters
+from trading_bot.application.telegram_signals import (
+    TelegramDeliveryPolicy,
+    TelegramSignalFilters,
+)
 from trading_bot.auth.policy import Principal, Role
 
 WORKSPACE = uuid4()
@@ -22,6 +25,7 @@ BOT = uuid4()
 class FakeUnitOfWork:
     def __init__(self, *_args: object, **_kwargs: object) -> None:
         self.session = object()
+        self.audits: list[dict[str, Any]] = []
 
     async def __aenter__(self) -> FakeUnitOfWork:
         return self
@@ -29,8 +33,8 @@ class FakeUnitOfWork:
     async def __aexit__(self, *_args: object) -> None:
         return None
 
-    def record_audit(self, **_kwargs: object) -> None:
-        return None
+    def record_audit(self, **kwargs: object) -> None:
+        self.audits.append(dict(kwargs))
 
 
 class FakeSubscriptionRepository:
@@ -46,7 +50,9 @@ class FakeSubscriptionRepository:
             directions=["LONG"],
             strategy_ids=["H01"],
             setup_codes=["H01_BREAKOUT"],
+            delivery_policy={},
         )
+        self.audits: list[dict[str, Any]] = []
 
     async def active_binding(self, **_kwargs: object) -> Any:
         return self.binding
@@ -58,11 +64,20 @@ class FakeSubscriptionRepository:
         self.row.enabled = enabled
         return True
 
-    async def put_subscription(self, *, enabled: bool, filters: Any, **_kwargs: object) -> Any:
+    async def put_subscription(
+        self,
+        *,
+        enabled: bool,
+        filters: Any,
+        delivery_policy: Any = None,
+        **_kwargs: object,
+    ) -> Any:
         self.row.enabled = enabled
         if filters is not None:
             for name, values in filters.as_dict().items():
                 setattr(self.row, name, values)
+        if delivery_policy is not None:
+            self.row.delivery_policy = delivery_policy.as_dict()
         return self.row
 
 
@@ -118,4 +133,53 @@ async def test_filter_update_requires_a_current_private_binding() -> None:
     with pytest.raises(TelegramSignalSubscriptionError, match="liên kết Telegram riêng"):
         await service.set_filters(
             _principal(), bot_id=BOT, filters=TelegramSignalFilters(symbols=("BTCUSDT",))
+        )
+
+
+@pytest.mark.asyncio
+async def test_set_delivery_policy_preserves_enabled_and_filters() -> None:
+    from datetime import timedelta
+
+    repository = FakeSubscriptionRepository()
+    audits: list[dict[str, Any]] = []
+
+    class CapturingUow(FakeUnitOfWork):
+        def record_audit(self, **kwargs: object) -> None:
+            audits.append(dict(kwargs))
+
+    service = TelegramSignalSubscriptionService(
+        object(),  # type: ignore[arg-type]
+        unit_of_work=CapturingUow,
+        repository=lambda _session: repository,
+    )
+
+    async def allow_bot(_session: object, _principal: Principal, _bot_id: object) -> None:
+        return None
+
+    service._require_bot = allow_bot  # type: ignore[method-assign]
+    policy = TelegramDeliveryPolicy(
+        cooldown=timedelta(minutes=30),
+        max_per_hour=4,
+        max_per_day=12,
+        quiet_hours_start="23:00",
+        quiet_hours_end="07:00",
+        timezone_name="Asia/Ho_Chi_Minh",
+        notification_types=("CANDIDATE", "PAPER_TRADE_CLOSED"),
+    )
+
+    state = await service.set_delivery_policy(_principal(), bot_id=BOT, delivery_policy=policy)
+
+    assert state.enabled is True
+    assert state.filters.symbols == ("BTCUSDT",)
+    assert state.delivery_policy == policy
+    assert audits[-1]["after_state"]["delivery_policy"] == policy.as_dict()
+
+
+@pytest.mark.asyncio
+async def test_set_delivery_policy_requires_a_current_private_binding() -> None:
+    service = _service(FakeSubscriptionRepository(binding_available=False))
+
+    with pytest.raises(TelegramSignalSubscriptionError, match="liên kết Telegram riêng"):
+        await service.set_delivery_policy(
+            _principal(), bot_id=BOT, delivery_policy=TelegramDeliveryPolicy()
         )

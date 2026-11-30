@@ -380,6 +380,79 @@ class TelegramPaperReportDelivery(UuidPrimaryKey, CreatedAt, Base):
     last_error_code: Mapped[str | None] = mapped_column(String(120), nullable=True)
 
 
+class TelegramSignalLifecycleNotification(UuidPrimaryKey, CreatedAt, Base):
+    """WP-07B: delivery idempotent của cập nhật vòng đời tín hiệu (INVALIDATION/EXPIRY)."""
+
+    __tablename__ = "telegram_signal_lifecycle_notification"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "id", name="uq_telegram_signal_lifecycle_workspace_id"),
+        UniqueConstraint(
+            "workspace_id",
+            "subscription_id",
+            "decision_id",
+            "event_kind",
+            name="uq_telegram_signal_lifecycle_event",
+        ),
+        ForeignKeyConstraint(
+            ["workspace_id", "bot_id", "subscription_id"],
+            [
+                "telegram_signal_subscription.workspace_id",
+                "telegram_signal_subscription.bot_id",
+                "telegram_signal_subscription.id",
+            ],
+            ondelete="CASCADE",
+            name="fk_telegram_signal_lifecycle_subscription",
+        ),
+        ForeignKeyConstraint(
+            ["workspace_id", "decision_id"],
+            ["bot_decision.workspace_id", "bot_decision.id"],
+            ondelete="CASCADE",
+            name="fk_telegram_signal_lifecycle_decision",
+        ),
+        CheckConstraint(
+            "event_kind IN ('INVALIDATION', 'EXPIRY')",
+            name="telegram_signal_lifecycle_kind_valid",
+        ),
+        CheckConstraint(
+            "status IN ('PENDING', 'PROCESSING', 'SENT', 'DEAD', 'FILTERED', 'SUPPRESSED')",
+            name="telegram_signal_lifecycle_status_valid",
+        ),
+        CheckConstraint("attempts >= 0", name="telegram_signal_lifecycle_attempts_nonnegative"),
+        CheckConstraint(
+            "(status = 'SENT') = (sent_at IS NOT NULL)",
+            name="telegram_signal_lifecycle_sent_consistent",
+        ),
+        Index(
+            "ix_telegram_signal_lifecycle_ready",
+            "workspace_id",
+            "bot_id",
+            "status",
+            "available_at",
+        ),
+    )
+
+    workspace_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    bot_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    subscription_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    decision_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    event_kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    reason_code: Mapped[str] = mapped_column(String(80), nullable=False)
+    detail_vi: Mapped[str] = mapped_column(String(300), nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="PENDING", server_default=text("'PENDING'")
+    )
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    available_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+    lease_owner: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    lease_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error_code: Mapped[str | None] = mapped_column(String(120), nullable=True)
+
+
 # Tên bí danh chuẩn hóa tương thích ngược
 TelegramSignalSubscriptionRecord = TelegramSignalSubscription
 TelegramSignalDeliveryRecord = TelegramSignalDelivery

@@ -27,7 +27,10 @@ from playwright.sync_api import expect, sync_playwright
 
 from trading_bot.admin.web_router import router as admin_web_router
 from trading_bot.application.telegram_signal_subscription import TelegramSignalSubscriptionState
-from trading_bot.application.telegram_signals import TelegramSignalFilters
+from trading_bot.application.telegram_signals import (
+    TelegramDeliveryPolicy,
+    TelegramSignalFilters,
+)
 from trading_bot.auth.policy import Principal, Role
 from trading_bot.auth.security import LoginRateLimiter
 from trading_bot.auth.service import AuthenticationFailure, AuthIdentity, LoginResult
@@ -113,6 +116,7 @@ class MockTelegramSignalService:
                 strategy_ids=("H01", "H03"),
                 setup_codes=("H01_BREAKOUT",),
             ),
+            delivery_policy=TelegramDeliveryPolicy(),
         )
 
     async def get_state(
@@ -124,7 +128,27 @@ class MockTelegramSignalService:
         self, principal: Principal, *, bot_id: UUID, filters: TelegramSignalFilters
     ) -> TelegramSignalSubscriptionState:
         self.state = TelegramSignalSubscriptionState(
-            bot_id=bot_id, enabled=self.state.enabled, binding_linked=True, filters=filters
+            bot_id=bot_id,
+            enabled=self.state.enabled,
+            binding_linked=True,
+            filters=filters,
+            delivery_policy=self.state.delivery_policy,
+        )
+        return self.state
+
+    async def set_delivery_policy(
+        self,
+        principal: Principal,
+        *,
+        bot_id: UUID,
+        delivery_policy: TelegramDeliveryPolicy,
+    ) -> TelegramSignalSubscriptionState:
+        self.state = TelegramSignalSubscriptionState(
+            bot_id=bot_id,
+            enabled=self.state.enabled,
+            binding_linked=True,
+            filters=self.state.filters,
+            delivery_policy=delivery_policy,
         )
         return self.state
 
@@ -132,7 +156,11 @@ class MockTelegramSignalService:
         self, principal: Principal, *, bot_id: UUID, enabled: bool
     ) -> TelegramSignalSubscriptionState:
         self.state = TelegramSignalSubscriptionState(
-            bot_id=bot_id, enabled=enabled, binding_linked=True, filters=self.state.filters
+            bot_id=bot_id,
+            enabled=enabled,
+            binding_linked=True,
+            filters=self.state.filters,
+            delivery_policy=self.state.delivery_policy,
         )
         return self.state
 
@@ -294,6 +322,30 @@ def test_telegram_signals_desktop_view(app_server: str) -> None:
         ]
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
+        # Cấu hình chính sách giao nhận & giờ yên lặng (WP-07B)
+        policy_heading = page.locator("#telegram-delivery-policy-heading")
+        expect(policy_heading).to_be_visible()
+        page.locator("#signal-policy-cooldown").fill("45")
+        page.locator("#signal-policy-hourly").fill("4")
+        page.locator("#signal-policy-daily").fill("12")
+        page.locator("#signal-policy-quiet-start").fill("23:00")
+        page.locator("#signal-policy-quiet-end").fill("07:00")
+        page.locator("#signal-policy-timezone").select_option("Asia/Ho_Chi_Minh")
+        page.locator("input[name='notification_types'][value='PAPER_TRADE_OPENED']").uncheck()
+        page.get_by_role("button", name="Lưu chính sách giao nhận").click()
+        page.wait_for_load_state("networkidle")
+        expect(
+            page.locator(".bot-notice--success").filter(
+                has_text="Đã lưu chính sách giao nhận Telegram."
+            )
+        ).to_be_visible()
+        expect(page.locator("#signal-policy-cooldown")).to_have_value("45")
+        expect(page.locator("#signal-policy-quiet-start")).to_have_value("23:00")
+        expect(
+            page.locator("input[name='notification_types'][value='PAPER_TRADE_OPENED']")
+        ).not_to_be_checked()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
         # Chụp màn hình Desktop
         page.screenshot(
             path=str(SCREENSHOTS_DIR / "18_telegram_signals_desktop.png"), full_page=True
@@ -330,6 +382,8 @@ def test_telegram_signals_mobile_view(app_server: str) -> None:
         heading = page.locator("#telegram-signal-heading")
         assert heading.is_visible()
         assert "Nhận tín hiệu qua Telegram" in heading.text_content()
+        expect(page.locator("#telegram-delivery-policy-heading")).to_be_visible()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
         # Chụp màn hình Mobile
         page.screenshot(

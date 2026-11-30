@@ -8,7 +8,10 @@ from fastapi.testclient import TestClient
 
 from trading_bot.admin.web_router import _dashboard_performance_chart
 from trading_bot.app import create_app
-from trading_bot.application.telegram_signals import TelegramSignalFilters
+from trading_bot.application.telegram_signals import (
+    TelegramDeliveryPolicy,
+    TelegramSignalFilters,
+)
 from trading_bot.auth.policy import Principal, Role
 from trading_bot.auth.router import current_identity
 from trading_bot.auth.service import AuthIdentity
@@ -282,6 +285,157 @@ def test_telegram_signal_form_requires_csrf_and_updates_subscription() -> None:
     assert auth.verified_tokens == ["csrf-token-test-123", "bad-token"]
     assert len(calls) == 1
     assert calls[0][1:] == (BOT_ID, True)
+
+
+def test_bot_detail_renders_delivery_policy_form_with_saved_values() -> None:
+    client = _client()
+    client.app.state.auth_service = AuthServiceStub()
+    policy = TelegramDeliveryPolicy(
+        cooldown=timedelta(minutes=45),
+        max_per_hour=4,
+        max_per_day=12,
+        quiet_hours_start="23:00",
+        quiet_hours_end="07:00",
+        timezone_name="Asia/Ho_Chi_Minh",
+        notification_types=("CANDIDATE", "PAPER_TRADE_CLOSED"),
+    )
+    client.app.state.telegram_signal_subscription_service = SimpleNamespace(
+        get_state=lambda _principal, *, bot_id: _resolved(
+            SimpleNamespace(
+                bot_id=bot_id,
+                enabled=True,
+                binding_linked=True,
+                filters=TelegramSignalFilters(),
+                delivery_policy=policy,
+            )
+        )
+    )
+
+    response = client.get(f"/admin/bots/{BOT_ID}?signal_policy_saved=1")
+
+    assert response.status_code == 200, response.text
+    assert f'action="/admin/bots/{BOT_ID}/telegram-delivery-policy"' in response.text
+    assert 'name="cooldown_minutes"' in response.text
+    assert 'value="45"' in response.text
+    assert 'value="23:00"' in response.text
+    assert 'value="07:00"' in response.text
+    assert "Đã lưu chính sách giao nhận Telegram." in response.text
+
+
+def test_telegram_delivery_policy_form_validates_csrf_and_saves_policy() -> None:
+    client = _client()
+    auth = AuthServiceStub()
+    saved: list[tuple[Principal, UUID, TelegramDeliveryPolicy]] = []
+
+    async def set_delivery_policy(
+        principal: Principal, *, bot_id: UUID, delivery_policy: TelegramDeliveryPolicy
+    ) -> object:
+        saved.append((principal, bot_id, delivery_policy))
+        return object()
+
+    client.app.state.auth_service = auth
+    client.app.state.telegram_signal_subscription_service = SimpleNamespace(
+        set_delivery_policy=set_delivery_policy
+    )
+
+    response = client.post(
+        f"/admin/bots/{BOT_ID}/telegram-delivery-policy",
+        content=(
+            "csrf_token=csrf-token-test-123"
+            "&notification_types_present=1"
+            "&cooldown_minutes=30"
+            "&max_per_hour=5"
+            "&max_per_day=15"
+            "&quiet_hours_start=23:00"
+            "&quiet_hours_end=07:00"
+            "&timezone_name=Asia/Ho_Chi_Minh"
+            "&notification_types=CANDIDATE"
+            "&notification_types=PAPER_TRADE_CLOSED"
+        ),
+        headers={"content-type": "application/x-www-form-urlencoded"},
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 303, response.text
+    assert response.headers["Location"] == f"/admin/bots/{BOT_ID}?signal_policy_saved=1"
+    assert len(saved) == 1
+    assert saved[0][1] == BOT_ID
+    assert saved[0][2] == TelegramDeliveryPolicy(
+        cooldown=timedelta(minutes=30),
+        max_per_hour=5,
+        max_per_day=15,
+        quiet_hours_start="23:00",
+        quiet_hours_end="07:00",
+        timezone_name="Asia/Ho_Chi_Minh",
+        notification_types=("CANDIDATE", "PAPER_TRADE_CLOSED"),
+    )
+    assert auth.verified_tokens == ["csrf-token-test-123"]
+
+
+def test_telegram_delivery_policy_form_allows_unchecking_all_notification_types() -> None:
+    client = _client()
+    auth = AuthServiceStub()
+    saved: list[TelegramDeliveryPolicy] = []
+
+    async def set_delivery_policy(
+        _principal: Principal, *, bot_id: UUID, delivery_policy: TelegramDeliveryPolicy
+    ) -> object:
+        assert bot_id == BOT_ID
+        saved.append(delivery_policy)
+        return object()
+
+    client.app.state.auth_service = auth
+    client.app.state.telegram_signal_subscription_service = SimpleNamespace(
+        set_delivery_policy=set_delivery_policy
+    )
+
+    response = client.post(
+        f"/admin/bots/{BOT_ID}/telegram-delivery-policy",
+        data={
+            "csrf_token": "csrf-token-test-123",
+            "notification_types_present": "1",
+            "cooldown_minutes": "90",
+            "max_per_hour": "6",
+            "max_per_day": "24",
+            "quiet_hours_start": "",
+            "quiet_hours_end": "",
+            "timezone_name": "Asia/Ho_Chi_Minh",
+        },
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 303
+    assert len(saved) == 1
+    assert saved[0].notification_types == ()
+
+
+def test_telegram_delivery_policy_form_rejects_invalid_values_before_saving() -> None:
+    client = _client()
+    auth = AuthServiceStub()
+    calls: list[object] = []
+    client.app.state.auth_service = auth
+    client.app.state.telegram_signal_subscription_service = SimpleNamespace(
+        set_delivery_policy=lambda *_args, **_kwargs: calls.append("saved")
+    )
+
+    response = client.post(
+        f"/admin/bots/{BOT_ID}/telegram-delivery-policy",
+        data={
+            "csrf_token": "csrf-token-test-123",
+            "notification_types_present": "1",
+            "cooldown_minutes": "90",
+            "max_per_hour": "10",
+            "max_per_day": "5",
+            "quiet_hours_start": "23:00",
+            "quiet_hours_end": "",
+            "timezone_name": "Asia/Ho_Chi_Minh",
+        },
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 303
+    assert response.headers["Location"] == f"/admin/bots/{BOT_ID}?signal_policy_error=invalid"
+    assert calls == []
 
 
 async def _resolved(value: object) -> object:

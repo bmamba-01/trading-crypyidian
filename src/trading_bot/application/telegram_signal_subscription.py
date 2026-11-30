@@ -110,6 +110,22 @@ class TelegramSignalSubscriptionService:
             filters=filters,
         )
 
+    async def set_delivery_policy(
+        self,
+        principal: Principal,
+        *,
+        bot_id: UUID,
+        delivery_policy: TelegramDeliveryPolicy,
+    ) -> TelegramSignalSubscriptionState:
+        """Cập nhật chính sách giao nhận (giờ yên lặng, cooldown, trần tin, loại thông báo)."""
+        return await self.update_preference(
+            principal,
+            bot_id=bot_id,
+            enabled=None,
+            filters=None,
+            delivery_policy=delivery_policy,
+        )
+
     async def update_preference(
         self,
         principal: Principal,

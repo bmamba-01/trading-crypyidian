@@ -22,7 +22,12 @@ from trading_bot.adapters.database.repositories.telegram_trade_results import (
 )
 from trading_bot.adapters.telegram.bot_api_sender import TelegramApiError
 from trading_bot.adapters.telegram.recording_sender import RecordingTelegramSender
-from trading_bot.application.telegram_signals import TelegramSignalFilters
+from trading_bot.application.telegram_signals import (
+    SUPPRESSED_NOTIFICATION_TYPE,
+    SUPPRESSED_QUIET_HOURS,
+    TelegramDeliveryPolicy,
+    TelegramSignalFilters,
+)
 from trading_bot.application.telegram_trade_results import (
     BotSummaryRow,
     TradeFillFact,
@@ -159,10 +164,47 @@ class FakeRepository:
             row.status = "DEAD"
             row.last_error_code = "TRADE_RESULT_SOURCE_UNAVAILABLE"
             return None
-        row.status, row.lease_owner = "PROCESSING", worker_id
-        row.attempts += 1
         subscription_id, trade_id, kind = row.key
         target = next(t for t in self.db.targets if t.subscription_id == subscription_id)
+        notif_type = (
+            "PAPER_TRADE_OPENED" if kind is TradeNotificationKind.OPENED else "PAPER_TRADE_CLOSED"
+        )
+        if not target.delivery_policy.allows_notification_type(notif_type):
+            row.status = "FILTERED"
+            row.last_error_code = SUPPRESSED_NOTIFICATION_TYPE
+            row.lease_owner = None
+            return TradeNotificationClaim(
+                notification_id=row.id,
+                bot_id=bot_id,
+                subscription_id=subscription_id,
+                trade_id=trade_id,
+                kind=kind,
+                attempts=row.attempts,
+                chat_id=target.chat_id,
+                source=None,
+                thread_id=target.report_thread_id,
+                filtered=True,
+                suppressed_reason=SUPPRESSED_NOTIFICATION_TYPE,
+            )
+        if target.delivery_policy.is_quiet_at(now):
+            row.status = "FILTERED"
+            row.last_error_code = SUPPRESSED_QUIET_HOURS
+            row.lease_owner = None
+            return TradeNotificationClaim(
+                notification_id=row.id,
+                bot_id=bot_id,
+                subscription_id=subscription_id,
+                trade_id=trade_id,
+                kind=kind,
+                attempts=row.attempts,
+                chat_id=target.chat_id,
+                source=None,
+                thread_id=target.report_thread_id,
+                filtered=True,
+                suppressed_reason=SUPPRESSED_QUIET_HOURS,
+            )
+        row.status, row.lease_owner = "PROCESSING", worker_id
+        row.attempts += 1
         chat = target.chat_id
         return TradeNotificationClaim(
             notification_id=row.id,
@@ -518,3 +560,78 @@ async def test_report_card_text_fallback_stays_in_report_topic(monkeypatch: Any)
 
     assert await worker.tick() == 3
     assert sender.threads == [("message", CHAT, 303)] * 3
+
+
+@pytest.mark.asyncio
+async def test_notification_type_policy_skips_opened_enqueue_and_sends_closed() -> None:
+    db = FakeDb()
+    db.targets = [
+        SignalSubscriptionTarget(
+            SUB_A,
+            BOT_A,
+            CHAT,
+            delivery_policy=TelegramDeliveryPolicy(notification_types=("PAPER_TRADE_CLOSED",)),
+        ),
+    ]
+    worker, sender = _worker(db, report_interval=None)
+
+    sent = await worker.tick()
+
+    assert sent == 1
+    assert len(db.notifications) == 1
+    assert (SUB_A, TRADE, TradeNotificationKind.CLOSED) in db.notifications
+    assert len(sender.messages) == 1
+    assert "Đóng lệnh PAPER" in sender.messages[0][1]
+
+
+@pytest.mark.asyncio
+async def test_quiet_hours_filters_claim_without_blocking_subsequent_valid_chat() -> None:
+    db = FakeDb()
+    # NOW = 09:30 UTC == 16:30 Asia/Ho_Chi_Minh -> SUB_A đang yên lặng, SUB_B ngoài giờ yên lặng.
+    db.targets = [
+        SignalSubscriptionTarget(
+            SUB_A,
+            BOT_A,
+            CHAT,
+            delivery_policy=TelegramDeliveryPolicy(
+                quiet_hours_start="16:00",
+                quiet_hours_end="18:00",
+                timezone_name="Asia/Ho_Chi_Minh",
+            ),
+        ),
+        SignalSubscriptionTarget(
+            SUB_B,
+            BOT_A,
+            OTHER_CHAT,
+            delivery_policy=TelegramDeliveryPolicy(),
+        ),
+    ]
+    db.events[BOT_A] = [TradeEvent(TRADE, TradeNotificationKind.CLOSED, "BTCUSDT", "LONG")]
+    worker, sender = _worker(db, report_interval=None)
+
+    sent = await worker.tick()
+
+    assert sent == 1
+    assert db.notifications[(SUB_A, TRADE, TradeNotificationKind.CLOSED)].status == "FILTERED"
+    assert (
+        db.notifications[(SUB_A, TRADE, TradeNotificationKind.CLOSED)].last_error_code
+        == SUPPRESSED_QUIET_HOURS
+    )
+    assert db.notifications[(SUB_B, TRADE, TradeNotificationKind.CLOSED)].status == "SENT"
+    assert [chat for chat, _ in sender.messages] == [OTHER_CHAT]
+
+
+@pytest.mark.asyncio
+async def test_permanent_telegram_api_error_moves_straight_to_dead_on_first_attempt() -> None:
+    db = FakeDb()
+    db.events[BOT_A] = [TradeEvent(TRADE, TradeNotificationKind.CLOSED, "BTCUSDT", "LONG")]
+    sender = FailingSender(TelegramApiError(code="TELEGRAM_FORBIDDEN", status_code=403))
+    worker, _ = _worker(db, sender, max_attempts=5, report_interval=None)
+
+    sent = await worker.tick()
+
+    assert sent == 0
+    row = db.notifications[(SUB_A, TRADE, TradeNotificationKind.CLOSED)]
+    assert row.status == "DEAD"
+    assert row.attempts == 1
+    assert row.last_error_code == "TELEGRAM_FORBIDDEN"

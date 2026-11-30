@@ -116,6 +116,39 @@ def test_signal_worker_sends_only_to_active_opted_in_private_binding() -> None:
             "threads": [["message", 987654321, 66]],
             "signal_thread": 55,
         }
+        # WP-07B: admin-web lưu delivery_policy; worker đọc policy và lọc OPENED/quiet-hours.
+        policy_saved = run_probe("admin_set_delivery_policy", admin=True)
+        assert policy_saved["saved"] is True
+        assert policy_saved["policy"]["quiet_hours_start"] == "23:00"
+        assert run_probe("worker_delivery_policy", worker=True) == {
+            "quiet_hours_start": "23:00",
+            "open_filtered": True,
+            "open_reason": "SIGNAL_NOTIFICATION_TYPE_DISABLED",
+            "close_filtered": True,
+            "close_reason": "SIGNAL_QUIET_HOURS",
+        }
+        # WP-07B: cross-bot chat rate cap + proactive INVALIDATION/EXPIRY dưới PostgreSQL thật.
+        setup_lc = run_probe("setup_chat_cap_and_lifecycle")
+        assert setup_lc["setup_done"] is True
+        state.update(
+            bot2=setup_lc["bot2"],
+            sub2=setup_lc["sub2"],
+            dec_a=setup_lc["dec_a"],
+            dec_b=setup_lc["dec_b"],
+            dec_exp=setup_lc["dec_exp"],
+        )
+        phase1 = run_probe("worker_chat_cap_phase1", worker=True)
+        assert phase1["sent"] == 1
+        assert phase1["sent_count"] == 1
+        assert phase1["chat_cap_suppressed"] >= 1
+        triggers = run_probe("seed_lifecycle_triggers")
+        state["inv_decision"] = triggers["inv_decision"]
+        state["exp_decision"] = triggers["exp_decision"]
+        assert run_probe("worker_chat_cap_phase2", worker=True) == {
+            "invalidation_sent": 1,
+            "expiry_sent": 1,
+            "expiry_filtered": 1,
+        }
         assert run_probe("revoke_binding") == {"revoked": True}
         assert run_probe("worker_revoked_binding", worker=True) == {
             "active_targets": 0,

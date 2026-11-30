@@ -29,6 +29,11 @@ from trading_bot.adapters.database.models import (
     TradeRecord,
     UserMembership,
 )
+from trading_bot.application.telegram_signals import (
+    SUPPRESSED_NOTIFICATION_TYPE,
+    SUPPRESSED_QUIET_HOURS,
+    TelegramDeliveryPolicy,
+)
 from trading_bot.application.telegram_trade_results import (
     SUMMARY_TOTAL_WINDOW,
     BotSummaryRow,
@@ -61,9 +66,11 @@ class TradeNotificationClaim:
     kind: TradeNotificationKind
     attempts: int
     chat_id: int
-    source: TradeResultSource
+    source: TradeResultSource | None
     # TG-4: topic PAPER report của binding; None = chat chính.
     thread_id: int | None = None
+    filtered: bool = False
+    suppressed_reason: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -210,6 +217,7 @@ class TelegramTradeResultRepository:
             select(
                 TelegramTradeNotification,
                 TelegramSignalSubscription.telegram_chat_id,
+                TelegramSignalSubscription.delivery_policy.label("delivery_policy"),
                 TelegramBinding.report_thread_id,
             ).join(
                 TelegramSignalSubscription,
@@ -244,6 +252,33 @@ class TelegramTradeResultRepository:
             return None
         notification: TelegramTradeNotification = row[0]
         kind = TradeNotificationKind(notification.kind)
+        policy = TelegramDeliveryPolicy.from_dict(getattr(row, "delivery_policy", None))
+        notif_type = (
+            "PAPER_TRADE_OPENED" if kind is TradeNotificationKind.OPENED else "PAPER_TRADE_CLOSED"
+        )
+        suppressed_reason: str | None = None
+        if not policy.allows_notification_type(notif_type):
+            suppressed_reason = SUPPRESSED_NOTIFICATION_TYPE
+        elif policy.is_quiet_at(now):
+            suppressed_reason = SUPPRESSED_QUIET_HOURS
+        if suppressed_reason is not None:
+            notification.status = "FILTERED"
+            notification.last_error_code = suppressed_reason
+            notification.lease_owner = None
+            notification.lease_expires_at = None
+            return TradeNotificationClaim(
+                notification_id=notification.id,
+                bot_id=notification.bot_id,
+                subscription_id=notification.subscription_id,
+                trade_id=notification.trade_id,
+                kind=kind,
+                attempts=notification.attempts,
+                chat_id=int(row.telegram_chat_id),
+                source=None,
+                thread_id=int(row.report_thread_id) if row.report_thread_id is not None else None,
+                filtered=True,
+                suppressed_reason=suppressed_reason,
+            )
         try:
             source = await self.load_trade_source(
                 workspace_id=workspace_id,

@@ -107,7 +107,11 @@ from trading_bot.application.telegram_binding import TelegramTopicSetupError
 from trading_bot.application.telegram_signal_subscription import (
     TelegramSignalSubscriptionError,
 )
-from trading_bot.application.telegram_signals import TelegramSignalFilters
+from trading_bot.application.telegram_signals import (
+    ALL_NOTIFICATION_TYPES,
+    TelegramDeliveryPolicy,
+    TelegramSignalFilters,
+)
 from trading_bot.application.trade_journal import TradeJournalError
 from trading_bot.auth.action_challenge import (
     ACTION_BREAKER_RESUME,
@@ -1998,6 +2002,35 @@ async def _root_universe(request: Request, principal: Principal) -> dict[str, An
     }
 
 
+def _telegram_delivery_policy_context(signal_state: Any) -> dict[str, Any]:
+    """Chuẩn bị dữ liệu biểu mẫu chính sách giao nhận Telegram cho trang chi tiết bot."""
+    policy = getattr(signal_state, "delivery_policy", None)
+    if not isinstance(policy, TelegramDeliveryPolicy):
+        policy = TelegramDeliveryPolicy()
+    payload = policy.as_dict()
+    saved_types = set(policy.notification_types)
+    timezones = list(TELEGRAM_POLICY_TIMEZONES)
+    if policy.timezone_name not in timezones:
+        timezones.append(policy.timezone_name)
+    return {
+        "cooldown_minutes": payload["cooldown_minutes"],
+        "max_per_hour": payload["max_per_hour"],
+        "max_per_day": payload["max_per_day"],
+        "quiet_hours_start": payload["quiet_hours_start"] or "",
+        "quiet_hours_end": payload["quiet_hours_end"] or "",
+        "timezone_name": policy.timezone_name,
+        "timezones": tuple(timezones),
+        "notification_types": tuple(
+            {
+                "value": code,
+                "label": label,
+                "checked": code in saved_types,
+            }
+            for code, label in TELEGRAM_NOTIFICATION_TYPE_OPTIONS
+        ),
+    }
+
+
 def _signal_filter_choices(signal_state: Any) -> dict[str, Any] | None:
     """Danh sách chọn cho bộ lọc tín hiệu Telegram, đánh dấu giá trị đã lưu."""
     filters = getattr(signal_state, "filters", None)
@@ -2155,6 +2188,8 @@ async def bot_detail(
     identity: Annotated[AuthIdentity, Depends(current_identity)],
     draft_validation: str | None = None,
     signal_filter_error: str | None = None,
+    signal_policy_error: str | None = None,
+    signal_policy_saved: str | None = None,
     ai_proposal: str | None = None,
     ai_proposal_error: str | None = None,
 ) -> Response:
@@ -2250,12 +2285,15 @@ async def bot_detail(
             else '{\n  "schema_version": 1\n}',
             "draft_validation": draft_validation,
             "signal_filter_error": signal_filter_error,
+            "signal_policy_error": "invalid" if signal_policy_error == "invalid" else None,
+            "signal_policy_saved": signal_policy_saved == "1",
             "ai_proposals": ai_proposals,
             "ai_proposal_status": "created" if ai_proposal == "created" else None,
             # Chỉ hiển thị lỗi mẫu đã biết (tránh chèn văn bản tùy ý qua query string).
             "ai_proposal_error": _AI_PROPOSAL_ERRORS.get(ai_proposal_error or ""),
             "telegram_signal_state": signal_state,
             "signal_filter_choices": _signal_filter_choices(signal_state),
+            "telegram_delivery_policy": _telegram_delivery_policy_context(signal_state),
             "overlay_form": _overlay_form_choices(
                 current_overlay,
                 root_universe,
@@ -2350,8 +2388,86 @@ async def set_bot_telegram_signal_filters_form(
     )
 
 
+@router.post(
+    "/bots/{bot_id}/telegram-delivery-policy",
+    dependencies=[bot_scoped_route(BotPermission.READ, csrf=CsrfMode.FORM)],
+)
+async def set_bot_telegram_delivery_policy_form(
+    bot_id: UUID,
+    request: Request,
+    identity: Annotated[AuthIdentity, Depends(current_identity)],
+) -> Response:
+    """Lưu chính sách giao nhận Telegram (giờ yên lặng, cooldown, trần tin, loại thông báo)."""
+    values = await _parse_form(
+        request,
+        max_bytes=65_536,
+        multi_value_fields=SIGNAL_POLICY_MULTI_FIELDS,
+    )
+    await _verify_form_csrf(request, values)
+    try:
+        cooldown_minutes = int(values.get("cooldown_minutes", "90").strip())
+        max_per_hour = int(values.get("max_per_hour", "6").strip())
+        max_per_day = int(values.get("max_per_day", "24").strip())
+        quiet_start = values.get("quiet_hours_start", "").strip() or None
+        quiet_end = values.get("quiet_hours_end", "").strip() or None
+        timezone_name = values.get("timezone_name", "").strip() or "Asia/Ho_Chi_Minh"
+        if values.get("notification_types_present") == "1":
+            notification_types = _parse_filter_values(values.get("notification_types", ""))
+        else:
+            notification_types = ALL_NOTIFICATION_TYPES
+        policy = TelegramDeliveryPolicy(
+            cooldown=timedelta(minutes=cooldown_minutes),
+            max_per_hour=max_per_hour,
+            max_per_day=max_per_day,
+            quiet_hours_start=quiet_start,
+            quiet_hours_end=quiet_end,
+            timezone_name=timezone_name,
+            notification_types=notification_types,
+        )
+    except ValueError:
+        return Response(
+            status_code=303,
+            headers={
+                "Location": f"/admin/bots/{bot_id}?signal_policy_error=invalid",
+                "Cache-Control": "no-store",
+            },
+        )
+
+    service = getattr(request.app.state, "telegram_signal_subscription_service", None)
+    if service is None:
+        raise HTTPException(status_code=503, detail="Đăng ký tín hiệu Telegram chưa sẵn sàng.")
+    try:
+        await service.set_delivery_policy(identity.principal, bot_id=bot_id, delivery_policy=policy)
+    except TelegramSignalSubscriptionError as error:
+        message = str(error)
+        status = 404 if "Không tìm thấy bot" in message else 409
+        raise HTTPException(status_code=status, detail=message) from error
+    return Response(
+        status_code=303,
+        headers={
+            "Location": f"/admin/bots/{bot_id}?signal_policy_saved=1",
+            "Cache-Control": "no-store",
+        },
+    )
+
+
 SIGNAL_FILTER_FIELDS = frozenset(
     {"symbols", "timeframes", "directions", "strategy_ids", "setup_codes"}
+)
+SIGNAL_POLICY_MULTI_FIELDS = frozenset({"notification_types"})
+TELEGRAM_POLICY_TIMEZONES: tuple[str, ...] = (
+    "Asia/Ho_Chi_Minh",
+    "UTC",
+    "America/New_York",
+    "Europe/London",
+    "Asia/Tokyo",
+)
+TELEGRAM_NOTIFICATION_TYPE_OPTIONS: tuple[tuple[str, str], ...] = (
+    ("CANDIDATE", "Tín hiệu mới (CANDIDATE)"),
+    ("INVALIDATION", "Mất hiệu lực setup (INVALIDATION)"),
+    ("EXPIRED", "Hết hạn trước khi gửi (EXPIRED)"),
+    ("PAPER_TRADE_OPENED", "Mở lệnh PAPER (PAPER_TRADE_OPENED)"),
+    ("PAPER_TRADE_CLOSED", "Đóng lệnh PAPER (PAPER_TRADE_CLOSED)"),
 )
 OVERLAY_MULTI_FIELDS = frozenset({"universe_symbols", "universe_timeframes"})
 

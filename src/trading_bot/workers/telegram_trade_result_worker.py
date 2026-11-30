@@ -38,10 +38,12 @@ from trading_bot.adapters.database.repositories.telegram_trade_results import (
     TradeNotificationClaim,
 )
 from trading_bot.adapters.telegram.bot_api_sender import TelegramApiError
+from trading_bot.adapters.telegram.outbound_queue import TelegramRetryMatrix
 from trading_bot.adapters.telegram.topic_sender import bind_topic
 from trading_bot.application.outbox import UnitOfWork, retry_delay_seconds
 from trading_bot.application.telegram_trade_results import (
     PaperReportView,
+    TradeNotificationKind,
     TradeResultView,
     build_paper_report_view,
     build_trade_result_view,
@@ -142,6 +144,7 @@ class TelegramTradeResultWorker:
         ),
         trade_result_send: TradeResultSend = send_trade_result,
         paper_report_send: PaperReportSend = send_paper_report,
+        retry_matrix: TelegramRetryMatrix | None = None,
     ) -> None:
         if not worker_id.strip() or not 0.1 <= tick_seconds <= 300:
             raise ValueError("Thông số Telegram trade-result worker không hợp lệ.")
@@ -169,6 +172,7 @@ class TelegramTradeResultWorker:
         self._repository = repository
         self._trade_result_send = trade_result_send
         self._paper_report_send = paper_report_send
+        self._retry_matrix = retry_matrix or TelegramRetryMatrix()
         self.last_tick_succeeded = False
         self.last_tick_at: datetime | None = None
         self.last_error_code: str | None = None
@@ -244,7 +248,14 @@ class TelegramTradeResultWorker:
                 limit=self._batch_size,
             )
             for event in events:
+                notif_type = (
+                    "PAPER_TRADE_OPENED"
+                    if event.kind is TradeNotificationKind.OPENED
+                    else "PAPER_TRADE_CLOSED"
+                )
                 for target in targets:
+                    if not target.delivery_policy.allows_notification_type(notif_type):
+                        continue
                     # Lọc symbol của subscription (nếu có); hướng/chiến lược không áp cho kết quả.
                     symbols = target.filters.symbols
                     if symbols and event.symbol.upper() not in {s.upper() for s in symbols}:
@@ -274,6 +285,8 @@ class TelegramTradeResultWorker:
                 )
             if claim is None:
                 break
+            if claim.filtered or claim.source is None:
+                continue
             try:
                 view = build_trade_result_view(claim.source)
             except ValueError:
@@ -416,8 +429,20 @@ class TelegramTradeResultWorker:
         try:
             await deliver(chat_id)
         except TelegramApiError as error:
+            decision = self._retry_matrix.decide(error, attempt=attempts)
+            delay = (
+                float(error.retry_after)
+                if error.retry_after is not None and decision.should_retry
+                else decision.delay_seconds
+            )
             await self._mark_failed(
-                delivery_id, attempts, error.code, error.retry_after, bot_id=bot_id
+                delivery_id,
+                attempts,
+                error.code,
+                None,
+                bot_id=bot_id,
+                dead=not decision.should_retry,
+                delay_override=delay,
             )
             return False
         except Exception as error:
@@ -459,11 +484,14 @@ class TelegramTradeResultWorker:
         *,
         bot_id: UUID | None,
         dead: bool = False,
+        delay_override: float | None = None,
     ) -> None:
-        if retry_after is None:
-            delay = retry_delay_seconds(max(attempts, 1), base_seconds=2, max_seconds=300)
+        if delay_override is not None:
+            delay = min(max(delay_override, 0.0), 86_400.0)
+        elif retry_after is None:
+            delay = float(retry_delay_seconds(max(attempts, 1), base_seconds=2, max_seconds=300))
         else:
-            delay = min(max(retry_after, 1), 86_400)
+            delay = float(min(max(retry_after, 1), 86_400))
         async with self._scope(bot_id) as uow:
             await self._repository(uow.session).mark_failed(
                 workspace_id=self._workspace_id,

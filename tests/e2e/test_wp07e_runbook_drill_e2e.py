@@ -25,6 +25,8 @@ def test_wp07e_runbook_drill_on_compose_postgres() -> None:
     project_name = f"crypidian-wp07e-drill-{uuid.uuid4().hex[:10]}"
     env = os.environ.copy()
     env.setdefault("APP_IMAGE", build_image_reference(REPO_ROOT))
+    # compose.yaml dùng CRYPIDIAN_APP_IMAGE; APP_IMAGE chỉ là input cho test helper.
+    env["CRYPIDIAN_APP_IMAGE"] = env["APP_IMAGE"]
     env["COMPOSE_PROJECT_NAME"] = project_name
 
     ensure_image_available(REPO_ROOT, env["APP_IMAGE"])

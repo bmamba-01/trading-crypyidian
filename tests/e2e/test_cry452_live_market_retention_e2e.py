@@ -168,10 +168,10 @@ def test_live_market_retention_backfill_trigger_and_rls_prune() -> None:
                 """
             )
 
-            # Chạy CRY-452 + CRY-453 lên head (d0e1f2a3b4c5).
+            # Chạy CRY-452 + CRY-453 lên head (e2f3a4b5c6d7).
             compose("run", "--rm", "--no-deps", "migrator", "alembic", "upgrade", "head")
             heads = compose("run", "--rm", "--no-deps", "migrator", "alembic", "heads")
-            assert "d0e1f2a3b4c5 (head)" in heads
+            assert "e2f3a4b5c6d7 (head)" in heads
 
             # Kiểm tra backfill: không còn NULL expires_at.
             nulls = psql(

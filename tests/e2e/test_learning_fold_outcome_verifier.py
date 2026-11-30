@@ -122,7 +122,7 @@ def test_evaluator_uses_one_shot_receipt_before_disclosing_fold_payload() -> Non
             "heads",
         )
         assert heads.stdout.strip().count("(head)") == 1, heads.stdout
-        assert "d0e1f2a3b4c5 (head)" in heads.stdout
+        assert "e2f3a4b5c6d7 (head)" in heads.stdout
         seeded = _compose(
             repository_root,
             project_name,
@@ -332,7 +332,7 @@ def test_evaluator_uses_one_shot_receipt_before_disclosing_fold_payload() -> Non
             "alembic",
             "current",
         )
-        assert "d0e1f2a3b4c5 (head)" in current.stdout
+        assert "e2f3a4b5c6d7 (head)" in current.stdout
     finally:
         subprocess.run(
             [

@@ -510,3 +510,28 @@
 .bot-page .bot-overlay-form input[name^="exit_"]:not([type="checkbox"]) { width: 100%; min-height: 44px; padding: 0.45rem 0.65rem; font-size: var(--fs-sm); border-radius: 0.5rem; }
 .bot-page .bot-exit-review { margin-top: 0.6rem; padding: 0.55rem 0.75rem; font-size: var(--fs-xs); background: var(--bg-surface-subtle); border-radius: 0.6rem; overflow-wrap: anywhere; }
 .bot-page .bot-exit-review p { margin: 0 0 0.35rem; }
+
+/* WP-07B: nhóm checkbox loại thông báo giao nhận Telegram thân thiện cảm ứng và không tràn mobile. */
+.bot-page .bot-policy-checks {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.1rem;
+}
+.bot-page .bot-policy-checks .bot-check {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  min-width: 0;
+  min-height: 44px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.bot-page .bot-ops-card .bot-policy-checks input[type="checkbox"] {
+  width: 1.15rem;
+  min-width: 1.15rem;
+  height: 1.15rem;
+  min-height: 1.15rem;
+  padding: 0;
+  margin: 0;
+  flex: 0 0 auto;
+}

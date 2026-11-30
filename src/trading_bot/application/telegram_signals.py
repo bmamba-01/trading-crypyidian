@@ -5,9 +5,9 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from datetime import datetime, time, timedelta
+from datetime import UTC, datetime, time, timedelta
 from decimal import Decimal
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -284,6 +284,8 @@ def build_signal_message(candidate: TelegramSignalCandidate) -> str:
 SUPPRESSED_COOLDOWN = "SIGNAL_COOLDOWN_DUPLICATE"
 SUPPRESSED_HOURLY_CAP = "SIGNAL_HOURLY_CAP"
 SUPPRESSED_DAILY_CAP = "SIGNAL_DAILY_CAP"
+SUPPRESSED_CHAT_HOURLY_CAP = "SIGNAL_CHAT_HOURLY_CAP"
+SUPPRESSED_CHAT_DAILY_CAP = "SIGNAL_CHAT_DAILY_CAP"
 SUPPRESSED_QUIET_HOURS = "SIGNAL_QUIET_HOURS"
 SUPPRESSED_NOTIFICATION_TYPE = "SIGNAL_NOTIFICATION_TYPE_DISABLED"
 _HOUR = timedelta(hours=1)
@@ -291,6 +293,8 @@ SCALPING_STRATEGY_IDS = frozenset({"H18", "H19", "H20"})
 SCALPING_TIMEFRAMES = frozenset({"1m", "3m", "5m"})
 _DAY = timedelta(hours=24)
 _HHMM = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
+SignalLifecycleKind = Literal["INVALIDATION", "EXPIRY"]
+_LIFECYCLE_KINDS = frozenset({"INVALIDATION", "EXPIRY"})
 ALL_NOTIFICATION_TYPES: tuple[str, ...] = (
     "CANDIDATE",
     "INVALIDATION",
@@ -298,6 +302,100 @@ ALL_NOTIFICATION_TYPES: tuple[str, ...] = (
     "PAPER_TRADE_OPENED",
     "PAPER_TRADE_CLOSED",
 )
+
+
+@dataclass(frozen=True, slots=True)
+class ChatRateCapPolicy:
+    """Trần tần suất liên-bot tính chung theo từng ``chat_id`` ở tầng queue (WP-07B)."""
+
+    max_per_hour: int = 12
+    max_per_day: int = 48
+
+    def __post_init__(self) -> None:
+        if not 1 <= self.max_per_hour <= 120:
+            raise ValueError("Giới hạn tin/giờ theo chat phải trong 1–120.")
+        if not 1 <= self.max_per_day <= 500:
+            raise ValueError("Giới hạn tin/ngày theo chat phải trong 1–500.")
+        if self.max_per_day < self.max_per_hour:
+            raise ValueError("Giới hạn tin/ngày theo chat không được nhỏ hơn giới hạn tin/giờ.")
+
+    @property
+    def lookback(self) -> timedelta:
+        """Khoảng lịch sử 24 giờ dùng để đếm giới hạn giờ và ngày theo chat."""
+        return _DAY
+
+
+@dataclass(frozen=True, slots=True)
+class SignalLifecycleEvent:
+    """Sự kiện cập nhật vòng đời tín hiệu (mất hiệu lực hoặc hết hạn sau khi đã phát)."""
+
+    decision_id: UUID
+    symbol: str
+    direction: str
+    timeframe: str
+    strategy_id: str
+    strategy_release_id: str
+    reference_price: Decimal
+    signal_at: datetime
+    expires_at: datetime
+    event_kind: SignalLifecycleKind
+    reason_code: str
+    detail_vi: str
+    occurred_at: datetime
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.decision_id, UUID):
+            raise ValueError("decision_id phải là UUID.")
+        if self.event_kind not in _LIFECYCLE_KINDS:
+            raise ValueError("event_kind chỉ nhận INVALIDATION hoặc EXPIRY.")
+        if not _SYMBOL.fullmatch(self.symbol):
+            raise ValueError("symbol không hợp lệ.")
+        if self.direction not in _DIRECTIONS:
+            raise ValueError("direction chỉ nhận LONG hoặc SHORT.")
+        for name in (
+            "timeframe",
+            "strategy_id",
+            "strategy_release_id",
+            "reason_code",
+            "detail_vi",
+        ):
+            value = getattr(self, name)
+            if not isinstance(value, str) or not value.strip() or len(value) > 500:
+                raise ValueError(f"{name} không hợp lệ.")
+        if not isinstance(self.reference_price, Decimal) or self.reference_price <= 0:
+            raise ValueError("reference_price phải là Decimal dương.")
+        for name in ("signal_at", "expires_at", "occurred_at"):
+            value = getattr(self, name)
+            if value.tzinfo is None or value.utcoffset() is None:
+                raise ValueError(f"{name} phải có múi giờ.")
+        if self.expires_at <= self.signal_at:
+            raise ValueError("expires_at phải sau signal_at.")
+
+
+def build_signal_lifecycle_message(event: SignalLifecycleEvent) -> str:
+    """Dựng thông báo vòng đời tín hiệu thuần văn bản, ngắn gọn cho mobile."""
+    heading = (
+        "TÍN HIỆU MẤT HIỆU LỰC — KHÔNG PHẢI LỆNH"
+        if event.event_kind == "INVALIDATION"
+        else "TÍN HIỆU HẾT HIỆU LỰC — KHÔNG PHẢI LỆNH"
+    )
+    lines = [
+        heading,
+        f"Mã tín hiệu: {event.decision_id}",
+        f"Cặp / Hướng / Khung: {event.symbol} · {event.direction} · {event.timeframe}",
+        f"Giá tham chiếu ban đầu: {event.reference_price}",
+        f"Chiến thuật / Bản chiến thuật: {event.strategy_id} · {event.strategy_release_id}",
+        f"Thời điểm tín hiệu: {event.signal_at.isoformat()}",
+        f"Hết hiệu lực: {event.expires_at.isoformat()}",
+        f"Lý do ({event.reason_code}): {event.detail_vi}",
+        f"Thời điểm cập nhật: {event.occurred_at.isoformat()}",
+        "",
+        "PAPER · cập nhật trạng thái tín hiệu, không tự động đặt lệnh.",
+    ]
+    message = "\n".join(lines)
+    if len(message) > 4096:
+        raise ValueError("Nội dung cập nhật tín hiệu vượt giới hạn Telegram.")
+    return message
 
 
 def _parse_hhmm(value: str, field_name: str) -> time:
@@ -507,6 +605,8 @@ def throttle_reason(
     now: datetime,
     policy: SignalThrottlePolicy | TelegramDeliveryPolicy,
     notification_type: str = "CANDIDATE",
+    chat_recent: Iterable[datetime] | None = None,
+    chat_policy: ChatRateCapPolicy | None = None,
 ) -> str | None:
     """Mã lý do chặn tin (None = được gửi)."""
     if isinstance(policy, TelegramDeliveryPolicy):
@@ -528,4 +628,17 @@ def throttle_reason(
         sent_today = sum(1 for item in history if item.at.astimezone(tz).date() == local_date)
         if sent_today >= policy.max_per_day:
             return SUPPRESSED_DAILY_CAP
+    if chat_policy is not None and chat_recent is not None:
+        chat_history = list(chat_recent)
+        if sum(1 for at in chat_history if now - at < _HOUR) >= chat_policy.max_per_hour:
+            return SUPPRESSED_CHAT_HOURLY_CAP
+        chat_tz = (
+            ZoneInfo(policy.timezone_name) if isinstance(policy, TelegramDeliveryPolicy) else UTC
+        )
+        chat_local_date = now.astimezone(chat_tz).date()
+        chat_sent_today = sum(
+            1 for at in chat_history if at.astimezone(chat_tz).date() == chat_local_date
+        )
+        if chat_sent_today >= chat_policy.max_per_day:
+            return SUPPRESSED_CHAT_DAILY_CAP
     return None
