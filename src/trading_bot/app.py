@@ -1530,6 +1530,17 @@ def _build_telegram_sender(
     """Nạp token Telegram qua SecretProvider (fallback secret file ở local; fail-closed prod)."""
     if settings.process_role not in {"admin-web", "signal-worker"}:
         return RecordingTelegramSender()
+    if (
+        settings.process_role == "signal-worker"
+        and settings.signal_worker_local_recording_sender
+        and settings.app_env == "local"
+        and settings.trading_mode == "PAPER"
+    ):
+        logger.warning(
+            "signal-worker đang chạy ở chế độ RecordingTelegramSender (chỉ local/PAPER; "
+            "không gửi tin ra Telegram Bot API bên ngoài)."
+        )
+        return RecordingTelegramSender()
 
     workspace_id = settings.signal_workspace_id or settings.telegram_workspace_id
     reference = settings.telegram_bot_token_reference or DEFAULT_TELEGRAM_BOT_TOKEN_REFERENCE

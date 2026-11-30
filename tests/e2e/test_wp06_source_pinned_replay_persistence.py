@@ -212,7 +212,7 @@ def test_source_pinned_runtime_replay_persists_exact_lineage_in_postgres(case: s
                 "alembic",
                 "current",
             )
-            assert "e2f3a4b5c6d7 (head)" in current.stdout
+            assert "f3a4b5c6d7e8 (head)" in current.stdout
             assert (
                 _lineage_contract(root, project, environment, volume, workspace_id)
                 == lineage_contract

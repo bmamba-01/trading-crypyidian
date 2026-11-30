@@ -211,6 +211,8 @@ class AppSettings(BaseSettings):
     operational_alert_max_attempts: int = Field(default=5, ge=1, le=20)
     # URL gốc Admin Web cho link trong tin cảnh báo (rỗng = link tương đối).
     admin_public_base_url: str = ""
+    # Chỉ dùng trên môi trường local/PAPER khi chưa có Bot Token thật cho alert worker.
+    signal_worker_local_recording_sender: bool = False
 
     # SEC-29: danh sách Host hợp lệ (CSV) và dải IP/CIDR reverse proxy tin cậy (CSV).
     # Môi trường production trên admin-web bắt buộc cấu hình allowed_hosts tường minh (cấm '*').
@@ -524,10 +526,23 @@ class AppSettings(BaseSettings):
     @model_validator(mode="after")
     def validate_signal_worker_identity(self) -> AppSettings:
         """Buộc signal worker có workspace riêng và tham chiếu/tệp token Bot API."""
+        if self.signal_worker_local_recording_sender:
+            if self.process_role != "signal-worker":
+                raise ValueError(
+                    "signal_worker_local_recording_sender chỉ dành cho process_role signal-worker."
+                )
+            if self.app_env != "local" or self.trading_mode != "PAPER":
+                raise ValueError(
+                    "signal_worker_local_recording_sender chỉ dùng cho local và PAPER."
+                )
         if self.process_role == "signal-worker":
             if self.signal_workspace_id is None:
                 raise ValueError("signal-worker cần signal_workspace_id từ deployment environment.")
-            if self.telegram_bot_token_file is None and self.telegram_bot_token_reference is None:
+            if (
+                not self.signal_worker_local_recording_sender
+                and self.telegram_bot_token_file is None
+                and self.telegram_bot_token_reference is None
+            ):
                 raise ValueError(
                     "signal-worker cần telegram_bot_token_reference hoặc telegram_bot_token_file."
                 )
