@@ -13,6 +13,14 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
 
 ## Nhật ký các vòng
 
+### 2026-11-30 — CRY-79 [MI-5], CRY-486/487 [DATA-2/IND-4], CRY-30 [FX-8] & SIG/CK/RT Done: Tổng hợp các vòng cập nhật trên `dev`
+
+- **CRY-79 `[MI-5]` (`b32c7a89`, Done):** Triển khai `src/trading_bot/domain/market/hmm_regime.py` (`mi5-hmm-v1`) dùng Forward lọc nhân quả $P(s_t \mid x_{1..t})$, fit cửa sổ trượt quá khứ, reliability diagram / ECE / Brier, cổng ẩn % khi chưa hiệu chuẩn, endpoint `GET /admin/api/chart/regime-probabilities`, không chứa từ `quantum`, glossary mục `BS`. Kiểm chứng **126 passed in 7.03s**.
+- **CRY-486 `[DATA-2/orderbook-l2]` (`9ee5a573`, Done) & CRY-487 `[IND-4/liquidation-heatmap]` (`7c84e1ea`, Done):** Thu thập Order Book L2 `/fapi/v1/depth` (`order_book.py`, `order_book_collector.py`, OBI, Bid/Ask Walls theo ATR) + bật `forceOrder` (`compose.yaml`) và Estimated Liquidation Cluster Heatmap point-in-time (`liquidation_heatmap.py`, `GET /admin/api/chart/liquidation-heatmap`), nối cổng L4 (`operations.py`, `context_gate.py`, `checklists.py`) và glossary mục `BQ`–`BR`. Kiểm chứng tổ hợp **86 passed in 8.76s**.
+- **CRY-30 `[FX-8]` (`1ca5f642`, `32187bb8`, Done MVP):** Triển khai `rules_fx8.py` (`h01-v2`, `h03-v4-15m/1h/4h`, `h06-v3-1h`) không đổi hash rule cũ. Chạy 4-fold Walk-Forward OOS + ±20% sensitivity trên **50 coin thật** (`scripts/fx8_walkforward_50coins.py`): `h03-v4-1h` đạt `-0.066R` (`1/4` fold dương; `min_adx=24` đạt `-0.023R`), `h06-v3-1h` đạt `-0.174R` (`n=50`) — đều chưa đạt tiêu chí mục 5 nên giữ `EXPERIMENTAL_UNVALIDATED`.
+- **CRY-205 `[RT-1/ghim-nguon-nen]` (`9b91d48a`, Done):** Ghim `bar_source` trong checkpoint vị thế PAPER (`paper.py`, `paper_state.py`), quy tắc ưu tiên nguồn thống nhất (`bar_source_policy.py`), terminal rejection receipts (`paper_candidate_outcome`), và Compose Postgres E2E (**290 unit + 1 E2E passed**).
+- **CRY-209 `[SIG-0]` (`72754e63`, Done), CRY-228 `[CK-10]` (`41e9189e`, Done), CRY-211+70 `[SIG-1/IND-2]` (`f4d34943`, Done), CRY-214 `[SIG-3]` (`3b37fb63`, Done), CRY-71 `[IND-3]` (`2eaef7f0`, Done), CRY-225 `[CK-7]` (`b9d1a1cd`, Done):** Đã hoàn tất, kiểm chứng unit + E2E/Playwright và đồng bộ vào `dev`.
+
 ### 2026-11-26 — CRY-292 [WP-03C/Task5] Done: Vòng đời User Data Stream & bộ chuẩn hóa/giảm trạng thái sự kiện venue
 
 - **Nguồn tài liệu hiện hành kiểm tra ngày 2026-11-26:**
