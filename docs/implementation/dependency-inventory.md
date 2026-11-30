@@ -1,6 +1,6 @@
 # Danh mục dependency trực tiếp
 
-**Ngày kiểm tra:** 22/10/2026 · **Lock:** `uv.lock` là nguồn phiên bản/hash chính xác. Tệp này theo dõi dependency trực tiếp; dependency bắc cầu được ghi đầy đủ trong lock file.
+**Ngày kiểm tra:** 30/11/2026 · **Lock:** `uv.lock` là nguồn phiên bản/hash chính xác. Tệp này theo dõi dependency trực tiếp; dependency bắc cầu được ghi đầy đủ trong lock file.
 
 [SBOM CycloneDX](./sbom.cdx.json) được sinh từ lock bằng `uv export --preview-features sbom-export --format cyclonedx1.5 --all-groups`. BOM hiện bao gồm dependency runtime và nhóm dev; build backend được ghi rõ trong `pyproject.toml` và danh mục này.
 
@@ -15,6 +15,7 @@
 | Runtime | `cryptography` | 50.0.2 | Apache-2.0 OR BSD-3-Clause | AES-GCM mã hóa seed TOTP local; [tài liệu AESGCM](https://cryptography.io/en/stable/hazmat/primitives/aead/), [PyPI release](https://pypi.org/project/cryptography/50.0.2/). |
 | Runtime | `pydantic-settings` | 2.16.0 | MIT | Đọc và kiểm tra cấu hình có kiểu; [release](https://github.com/pydantic/pydantic-settings/releases/tag/v2.16.0). |
 | Runtime | `pyotp` | 2.10.0 | MIT | Tạo URI và xác minh TOTP theo RFC 6238; [tài liệu](https://pyauth.github.io/pyotp/), [PyPI release](https://pypi.org/project/PyOTP/2.10.0/). |
+| Runtime | `pypdf` | 7.2.0 | BSD-3-Clause | Trích văn bản từ lịch PDF PFEI của OMB; nâng từ 6.9.2 sau khi `uv audit` báo 50 advisory. Đã kiểm tra metadata và release 7.2.0 ngày 30/11/2026: [PyPI](https://pypi.org/project/pypdf/7.2.0/), [security fixes](https://github.com/py-pdf/pypdf/releases/tag/7.2.0), [advisories](https://github.com/py-pdf/pypdf/security/advisories). |
 | Runtime | `uvicorn` | 0.54.0 | BSD-3-Clause | ASGI server cho FastAPI; [release notes](https://github.com/Kludex/uvicorn/blob/main/docs/release-notes.md). |
 | Giao diện (tự host) | Tom Select | 2.6.2 | Apache-2.0 | Multi-select/select có tìm kiếm cho Admin Web; tệp nguyên bản trong `src/trading_bot/static/vendor/`, nguồn và SHA-256 ở `src/trading_bot/static/ASSET-SOURCES.md`; [tài liệu](https://tom-select.js.org/). Không nằm trong `uv.lock`/SBOM Python (tài sản tĩnh, cùng cách với Bootstrap CSS và Lightweight Charts). |
 | Build | `uv_build` | 0.13.4 | MIT | Build package Python; [uv build backend](https://docs.astral.sh/uv/concepts/build-backend/). |
