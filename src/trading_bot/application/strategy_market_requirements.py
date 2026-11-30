@@ -156,6 +156,11 @@ FEATURES_BY_RELEASE: Mapping[str, Mapping[str, tuple[str, ...]]] = MappingProxyT
         "sc-binance-usdm-taker-flow-008-v1.0.0": MappingProxyType(
             {"15m": ("atr_14", "adx_14"), "1h": ("ema_80", "atr_14")}
         ),
+        # 4 rule Futures/Microstructure WP-07B (H10, H12, H13, H14)
+        "h10-v1": MappingProxyType({"1h": ("atr_14",)}),
+        "h12-v1": MappingProxyType({"15m": ("atr_14",)}),
+        "h13-v1": MappingProxyType({"5m": ("atr_14",)}),
+        "h14-v1": MappingProxyType({"1m": ("atr_14",)}),
     }
 )
 ENTRY_TIMEFRAME_BY_RELEASE = MappingProxyType(
@@ -190,6 +195,10 @@ ENTRY_TIMEFRAME_BY_RELEASE = MappingProxyType(
         "sc-binance-usdm-vwap-revert-006-v1.0.0": "15m",
         "sc-binance-usdm-macd-adx-007-v1.0.0": "1h",
         "sc-binance-usdm-taker-flow-008-v1.0.0": "15m",
+        "h10-v1": "1h",
+        "h12-v1": "15m",
+        "h13-v1": "5m",
+        "h14-v1": "1m",
     }
 )
 

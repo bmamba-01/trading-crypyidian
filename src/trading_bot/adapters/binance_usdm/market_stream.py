@@ -7,7 +7,7 @@ import json
 import re
 from collections.abc import AsyncGenerator, Callable, Sequence
 from datetime import UTC, datetime, timedelta
-from decimal import InvalidOperation
+from decimal import Decimal, InvalidOperation
 from urllib.parse import urlsplit
 
 import httpx2
@@ -23,6 +23,7 @@ from trading_bot.domain.market.models import OHLCVBar
 from trading_bot.domain.market.stream_events import (
     AggTradeEvent,
     BookTickerEvent,
+    DiffDepthEvent,
     LiquidationEvent,
     MarketStreamEvent,
     MarkPriceEvent,
@@ -156,6 +157,7 @@ _EVENT_STREAM_SUFFIXES = {
     "liquidation": "forceOrder",
     "trade_flow": "aggTrade",
     "book_ticker": "bookTicker",
+    "diff_depth": "depth@100ms",
 }
 # Từ 2026-03-05 Binance tách route: bookTicker/depth ở `/public`, còn mark price, thanh lý,
 # aggTrade, kline ở `/market` (Important WebSocket Change Notice, kiểm 15/11/2026).
@@ -164,6 +166,7 @@ _EVENT_ROUTES = {
     "liquidation": "market",
     "trade_flow": "market",
     "book_ticker": "public",
+    "diff_depth": "public",
 }
 _LIQUIDATION_SIDES = frozenset({"BUY", "SELL"})
 
@@ -307,6 +310,32 @@ def parse_market_event_message(message: str, *, received_at: datetime) -> Market
                 buyer_is_maker=buyer_is_maker,
                 received_at=instant,
             )
+        if event_type == "depthUpdate":
+            symbol = _event_symbol(data["s"], stream_name, ("depth@100ms", "depth", "depth@500ms"))
+            first_u, final_u, prev_u = data["U"], data["u"], data["pu"]
+            if (
+                any(type(seq) is not int or seq < 0 for seq in (first_u, final_u, prev_u))
+                or first_u > final_u
+            ):
+                raise MarketDataContractError("depthUpdate có sequence U/u/pu không hợp lệ.")
+            event_at, instant = _causal(_from_milliseconds(data["E"], "E"), instant)
+            tx_at = _from_milliseconds(data["T"], "T")
+            if tx_at > instant + _CLOCK_LAG_TOLERANCE:
+                raise MarketDataContractError("depthUpdate có T vượt thời điểm nhận.")
+            bids = _parse_depth_levels(data["b"], "b")
+            asks = _parse_depth_levels(data["a"], "a")
+            return DiffDepthEvent(
+                symbol=symbol,
+                first_update_id=first_u,
+                final_update_id=final_u,
+                prev_final_update_id=prev_u,
+                bids=bids,
+                asks=asks,
+                event_at=event_at,
+                transaction_at=min(tx_at, instant),
+                received_at=instant,
+                checksum=checksum,
+            )
         raise MarketDataContractError("Loại sự kiện stream không được hỗ trợ.")
     except (KeyError, IndexError, TypeError, InvalidOperation, ValueError) as error:
         if isinstance(error, MarketDataContractError):
@@ -314,12 +343,27 @@ def parse_market_event_message(message: str, *, received_at: datetime) -> Market
         raise MarketDataContractError("Sự kiện stream thiếu trường hoặc có giá trị sai.") from error
 
 
-def _event_symbol(symbol: object, stream_name: str, suffix: str) -> str:
-    if (
-        not isinstance(symbol, str)
-        or _SYMBOL.fullmatch(symbol) is None
-        or stream_name != f"{symbol.lower()}@{suffix}"
-    ):
+def _parse_depth_levels(raw: object, side: str) -> tuple[tuple[Decimal, Decimal], ...]:
+    if not isinstance(raw, list):
+        raise MarketDataContractError(f"depthUpdate.{side} phải là mảng.")
+    levels: list[tuple[Decimal, Decimal]] = []
+    for item in raw:
+        if not isinstance(item, list | tuple) or len(item) != 2:
+            raise MarketDataContractError(f"depthUpdate.{side} có mức giá không hợp lệ.")
+        price = _decimal(item[0], f"{side}.price")
+        quantity = _decimal(item[1], f"{side}.qty")
+        if price <= 0 or quantity < 0:
+            raise MarketDataContractError(f"depthUpdate.{side} có giá hoặc khối lượng âm.")
+        levels.append((price, quantity))
+    return tuple(levels)
+
+
+def _event_symbol(symbol: object, stream_name: str, suffix: str | Sequence[str]) -> str:
+    suffixes = (suffix,) if isinstance(suffix, str) else tuple(suffix)
+    if not isinstance(symbol, str) or _SYMBOL.fullmatch(symbol) is None:
+        raise MarketDataContractError("Sự kiện không khớp tên stream đã đăng ký.")
+    allowed = {f"{symbol.lower()}@{item}" for item in suffixes}
+    if stream_name not in allowed:
         raise MarketDataContractError("Sự kiện không khớp tên stream đã đăng ký.")
     return symbol
 

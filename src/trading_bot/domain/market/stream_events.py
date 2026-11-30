@@ -90,4 +90,22 @@ class BookTickerEvent:
         return (self.bid_price + self.ask_price) / 2
 
 
-MarketStreamEvent = MarkPriceEvent | LiquidationEvent | AggTradeEvent | BookTickerEvent
+@dataclass(frozen=True, slots=True)
+class DiffDepthEvent:
+    """Cập nhật gia tăng sổ lệnh L2 (depthUpdate) kèm sequence ``U``, ``u``, ``pu``."""
+
+    symbol: str
+    first_update_id: int
+    final_update_id: int
+    prev_final_update_id: int
+    bids: tuple[tuple[Decimal, Decimal], ...]
+    asks: tuple[tuple[Decimal, Decimal], ...]
+    event_at: datetime
+    transaction_at: datetime
+    received_at: datetime
+    checksum: str
+
+
+MarketStreamEvent = (
+    MarkPriceEvent | LiquidationEvent | AggTradeEvent | BookTickerEvent | DiffDepthEvent
+)

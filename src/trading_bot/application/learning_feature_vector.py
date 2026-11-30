@@ -432,10 +432,24 @@ def _unit_for_feature(name: str) -> str | None:
         return "index_0_100"
     if name.startswith("efficiency_ratio_"):
         return "ratio_0_1"
-    if name.startswith("zscore_"):
+    if name.startswith("zscore_") or name in {"h10_funding_zscore", "h10_oi_delta_zscore"}:
         return "standard_deviation"
-    if name.startswith("realized_volatility_"):
+    if name.startswith("realized_volatility_") or name == "h12_oi_growth":
         return "return_ratio"
+    if name in {"h12_taker_imbalance", "l2_imbalance_5", "l2_signed_flow_3s"}:
+        return "ratio_minus1_1"
+    if name in {"h13_cvd_session", "h13_cvd_lag20"}:
+        return "quote_volume"
+    if name == "h13_session_bar_count":
+        return "count"
+    if name == "l2_spread_bps":
+        return "basis_points"
+    if name == "l2_book_age_ms":
+        return "milliseconds"
+    if name == "l2_sustained_seconds":
+        return "seconds"
+    if name == "l2_opposite_depth_5":
+        return "base_quantity"
     return None
 
 

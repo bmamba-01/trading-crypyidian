@@ -18,6 +18,7 @@ from trading_bot.application.strategy_pipeline.card_strategy import StrategyCard
 from trading_bot.application.strategy_pipeline.demo_cards import build_default_demo_cards
 from trading_bot.domain.strategy.contracts import Strategy
 from trading_bot.domain.strategy.expanded_rules import EXPANDED_RULES
+from trading_bot.domain.strategy.microstructure_rules import MICROSTRUCTURE_RULES
 from trading_bot.domain.strategy.registry import StrategyRegistry
 from trading_bot.domain.strategy.rules_fx8 import FX8_RULES
 from trading_bot.domain.strategy.scalping_rules import (
@@ -130,8 +131,19 @@ def fx8_rules() -> tuple[tuple[Strategy, str, str, str], ...]:
     return FX8_RULES
 
 
+def microstructure_rules() -> tuple[tuple[Strategy, str, str, str], ...]:
+    """4 release Futures/Microstructure H10, H12, H13 và H14 (WP-07B)."""
+    return MICROSTRUCTURE_RULES  # type: ignore[return-value]
+
+
 def strategy_registry() -> StrategyRegistry:
     """Registry đầy đủ của sản phẩm; rẻ để dựng và không giữ trạng thái."""
     return StrategyRegistry(
-        extra_rules=(*strategy_card_rules(), *scalping_rules(), *expanded_rules(), *fx8_rules())
+        extra_rules=(
+            *strategy_card_rules(),
+            *scalping_rules(),
+            *expanded_rules(),
+            *fx8_rules(),
+            *microstructure_rules(),
+        )
     )
