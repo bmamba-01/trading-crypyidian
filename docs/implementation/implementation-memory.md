@@ -13,6 +13,24 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
 
 ## Nhật ký các vòng
 
+### 2026-12-01 — CRY-481 [WP-04F/Task3] Done: Event producer cho runtime, settings, risk appetite và strategy release
+
+- **Thay đổi:**
+  - `src/trading_bot/application/operational_alert_outbox.py`: mở rộng `OPERATIONAL_ALERT_EVENT_TYPES`, `_EVENT_TITLES_VI` và `_admin_link_for_event` từ 14 lên 21 loại sự kiện, bổ sung `settings.published`, `settings.rolled_back`, `risk.capacity_breach_after_tightening`, `risk_appetite.published`, `strategy_release.published`, `strategy_release.retired`, `watchlist.version_created`; `enqueue_operational_alert` luôn `sanitize_alert_text(reason)` trước khi ghi payload.
+  - `src/trading_bot/admin/settings_service.py`: gắn `reason` đã sanitize vào `settings.published` và `settings.rolled_back` (giữ `create_draft`/`propose_draft` không đẩy thông báo Owner).
+  - `src/trading_bot/admin/risk_appetite_service.py`: khi `save()` publish thành công, enqueue `risk_appetite.published` cùng transaction audit (`idempotency_key=f"ops-alert:risk_appetite.published:{published['id']}"`); nhánh `unchanged` / `pending_approval` không enqueue.
+  - `src/trading_bot/admin/strategy_release_service.py`: khi `publish_release` (có thay đổi state, bỏ qua no-op) hoặc `retire_release` thành công trong DB session, enqueue `strategy_release.published` / `strategy_release.retired` cùng transaction audit.
+  - `src/trading_bot/admin/watchlist_router.py`: bổ sung `reason` đã sanitize và `symbol_count` cho `watchlist.version_created`.
+  - `src/trading_bot/application/owner_telegram_delivery.py`: so sánh `func.lower(RoleBinding.role) == 'owner'` trong `resolve_active_owner_targets` và `recheck_owner_target` để tương thích cả `'owner'` (chuẩn WP-06/CRY-274) và `'OWNER'`.
+  - `migrations/versions/l5f6a7b8c9d0_wp04f_owner_alert_outbox_event_types.py` (sole head nối `k4e5f6a7b8c9`): mở rộng RLS policy `operational_alert_outbox_select` & `operational_alert_outbox_update` lên đủ 21 event types và cấp `SELECT` tối thiểu theo cột + RLS workspace trên `user_membership (id, workspace_id, status)` & `role_binding (workspace_id, membership_id, role)` cho `crypidian_signal_worker`.
+  - `tests/unit/test_owner_notification_producers.py`, `tests/e2e/test_owner_notification_producers_e2e.py`, và cập nhật head pin `l5f6a7b8c9d0 (head)` tại `test_owner_notification_schema_e2e.py`, `test_sec21_approval_lifecycle_e2e.py`, `test_sec21_settings_approval_e2e.py`.
+- **Lỗi phát hiện & đã sửa trong vòng:**
+  - PostgreSQL Compose E2E với role DB thật `crypidian_signal_worker` phát hiện `InsufficientPrivilege: permission denied for table role_binding` (và `user_membership`) khi `OwnerNotificationDeliveryService` resolve/recheck Owner, đồng thời `wp06_admin_risk_projection_assert_scope` chuẩn hóa `role_binding.role = 'owner'` (lowercase). Đã cấp `SELECT` hẹp theo cột + RLS trong migration `l5f6a7b8c9d0` và cập nhật `owner_telegram_delivery.py` so sánh `lower(role)`.
+- **Kiểm chứng:**
+  - `uv run ruff format --check` & `uv run ruff check` & `uv run mypy` (5 source files): 0 issues; `uv run alembic heads` → sole head `l5f6a7b8c9d0 (head)`; `git diff --check`: sạch.
+  - `uv run pytest -q --tb=short tests/unit/test_owner_notification_producers.py tests/unit/test_cry274_operational_alert_outbox.py tests/unit/test_admin_settings_service.py tests/unit/test_sc3_strategy_release_admin.py tests/e2e/test_owner_notification_producers_e2e.py`: exit code `0`, **50 passed in 24.52s**, 0 skipped (xác minh với role thật `crypidian_admin_web` + `crypidian_signal_worker`, `alembic upgrade head` + `alembic check` trên PostgreSQL Compose).
+  - Regression delivery/outbox unit (`test_owner_notification_delivery.py`, `test_owner_notification_producers.py`, `test_cry274_operational_alert_outbox.py`): **23 passed in 0.97s**.
+
 ### 2026-12-01 — CRY-74 [IND-6] Done: Lớp hiển thị tùy chọn Supertrend & Ichimoku trên /admin/chart
 - **Phạm vi & quyết định:**
   - `src/trading_bot/domain/market/chart_overlays.py`: cài đặt `supertrend_overlay(period=10, multiplier=3.0)` (dùng ATR Wilder từ `features.atr`) và `ichimoku_overlay(9/26/52, displacement=26)` với phiên bản công thức `IND6_DISPLAY_FORMULA_VERSION = "ind6-v1"`. Tách khỏi `FEATURES_BY_RELEASE` và strategy rule để giữ nguyên tắc **chỉ hiển thị**.

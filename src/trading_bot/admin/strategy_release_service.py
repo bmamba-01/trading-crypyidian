@@ -26,6 +26,7 @@ from trading_bot.adapters.database.repositories.workspace_settings import (
     WorkspaceSettingsRepository,
 )
 from trading_bot.admin.approval_service import ApprovalError, ApprovalService
+from trading_bot.application.operational_alert_outbox import enqueue_operational_alert
 from trading_bot.application.outbox import UnitOfWork
 from trading_bot.application.strategy_catalog import strategy_registry
 from trading_bot.auth.action_challenge import (
@@ -559,6 +560,11 @@ class StrategyReleaseAdminService:
                         ) from error
                     approved_by = consumed.decided_by
 
+                has_other_published = any(
+                    row.status == "PUBLISHED" and row.content_hash != registered.content_hash
+                    for row in existing_rows
+                )
+                state_changed = (not already_published) or has_other_published
                 target, before_state, after_state = self._apply_publish(
                     principal.workspace_id,
                     registered,
@@ -578,6 +584,23 @@ class StrategyReleaseAdminService:
                     before_state=before_state,
                     after_state=after_state,
                 )
+                if state_changed and hasattr(unit, "enqueue") and hasattr(unit, "workspace_id"):
+                    enqueue_operational_alert(
+                        unit,
+                        event_type="strategy_release.published",
+                        aggregate_type="strategy_release",
+                        aggregate_id=target.id,
+                        occurred_at=datetime.now(UTC),
+                        correlation_id=getattr(unit, "request_id", None) or request_id or uuid4(),
+                        idempotency_key=(
+                            f"ops-alert:strategy_release.published:{target.id}:v{target.version}"
+                        ),
+                        reason=clean_reason,
+                        extra_payload={
+                            "release_id": registered.release_id,
+                            "version": target.version,
+                        },
+                    )
                 all_rows_result = await unit.session.scalars(
                     select(StrategyRelease).where(
                         StrategyRelease.workspace_id == principal.workspace_id,
@@ -745,6 +768,23 @@ class StrategyReleaseAdminService:
                     before_state=before_state,
                     after_state=after_state,
                 )
+                if hasattr(unit, "enqueue") and hasattr(unit, "workspace_id"):
+                    enqueue_operational_alert(
+                        unit,
+                        event_type="strategy_release.retired",
+                        aggregate_type="strategy_release",
+                        aggregate_id=target.id,
+                        occurred_at=datetime.now(UTC),
+                        correlation_id=getattr(unit, "request_id", None) or request_id or uuid4(),
+                        idempotency_key=(
+                            f"ops-alert:strategy_release.retired:{target.id}:v{target.version}"
+                        ),
+                        reason=clean_reason,
+                        extra_payload={
+                            "release_id": registered.release_id,
+                            "version": target.version,
+                        },
+                    )
                 return self._to_view(registered, existing_rows)
 
         ws_id = principal.workspace_id

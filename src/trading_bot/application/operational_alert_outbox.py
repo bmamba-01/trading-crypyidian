@@ -50,6 +50,13 @@ OPERATIONAL_ALERT_EVENT_TYPES: tuple[str, ...] = (
     "learning.incident.entry_hold.released",
     "ops.circuit_breaker.tripped",
     "ops.circuit_breaker.resumed",
+    "settings.published",
+    "settings.rolled_back",
+    "risk.capacity_breach_after_tightening",
+    "risk_appetite.published",
+    "strategy_release.published",
+    "strategy_release.retired",
+    "watchlist.version_created",
 )
 
 _EVENT_TITLES_VI: dict[str, str] = {
@@ -67,6 +74,13 @@ _EVENT_TITLES_VI: dict[str, str] = {
     "learning.incident.entry_hold.released": "Gỡ chặn mở vị thế sau sự cố học máy",
     "ops.circuit_breaker.tripped": "Cầu dao rủi ro kích hoạt",
     "ops.circuit_breaker.resumed": "Cầu dao rủi ro đã khôi phục",
+    "settings.published": "Công bố cấu hình workspace",
+    "settings.rolled_back": "Hoàn tác cấu hình workspace",
+    "risk.capacity_breach_after_tightening": "Vượt ngưỡng rủi ro sau khi siết giới hạn",
+    "risk_appetite.published": "Cập nhật khẩu vị rủi ro có hiệu lực",
+    "strategy_release.published": "Công bố phiên bản chiến lược",
+    "strategy_release.retired": "Thu hồi phiên bản chiến lược",
+    "watchlist.version_created": "Cập nhật danh sách cặp giao dịch (Universe)",
 }
 
 _SECRET_PATTERNS: tuple[re.Pattern[str], ...] = (
@@ -150,7 +164,7 @@ def enqueue_operational_alert(
         raise ValueError(f"Loại sự kiện vận hành không hỗ trợ: {event_type}")
     payload: dict[str, Any] = {
         "workspace_id": str(uow.workspace_id),
-        "reason": reason,
+        "reason": sanitize_alert_text(reason),
     }
     if reason_code is not None:
         payload["reason_code"] = reason_code
@@ -189,6 +203,14 @@ def _admin_link_for_event(event: OutboxEvent, *, admin_base_url: str) -> str:
         return f"{base}/admin/flatten"
     if event.event_type.startswith("ops.circuit_breaker."):
         return f"{base}/admin/live"
+    if event.event_type.startswith("settings."):
+        return f"{base}/admin/settings"
+    if event.event_type.startswith(("risk_appetite.", "risk.capacity_")):
+        return f"{base}/admin/risk-appetite"
+    if event.event_type.startswith("strategy_release."):
+        return f"{base}/admin/strategy-releases"
+    if event.event_type.startswith("watchlist."):
+        return f"{base}/admin/watchlist"
     return f"{base}/admin/incidents"
 
 

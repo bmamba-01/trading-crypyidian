@@ -25,6 +25,7 @@ from trading_bot.admin.approval_service import (
     ApprovalService,
     ApprovalTarget,
 )
+from trading_bot.application.operational_alert_outbox import sanitize_alert_text
 from trading_bot.application.outbox import UnitOfWork
 from trading_bot.application.runtime_risk_profile import (
     RiskProfileRuntimeError,
@@ -754,7 +755,12 @@ class SettingsAdminService:
                 before_state=current.settings_json if current else None,
                 after_state=published.settings_json,
             )
-            self._enqueue(unit, "settings.rolled_back", published, {"version": version})
+            self._enqueue(
+                unit,
+                "settings.rolled_back",
+                published,
+                {"version": version, "reason": sanitize_alert_text(reason)},
+            )
             response = serialize_version(published) or {}
             if risk_changed:
                 runtime_profile = await self._load_runtime_profile(unit, principal, settings)
@@ -980,7 +986,10 @@ class SettingsAdminService:
             before_state=before,
             after_state=record.settings_json,
         )
-        SettingsAdminService._enqueue(unit, action, record, {"version": record.version})
+        payload: dict[str, Any] = {"version": record.version}
+        if reason and reason.strip():
+            payload["reason"] = sanitize_alert_text(reason)
+        SettingsAdminService._enqueue(unit, action, record, payload)
 
     @staticmethod
     def _enqueue(

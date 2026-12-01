@@ -49,6 +49,7 @@ from trading_bot.application.exit_policy_catalog import (
     percent_example,
 )
 from trading_bot.application.market_signal_composition import load_closed_market_bars
+from trading_bot.application.operational_alert_outbox import enqueue_operational_alert
 from trading_bot.application.outbox import UnitOfWork
 from trading_bot.application.paper_market_context import (
     PostgresPaperDecisionContextProvider,
@@ -707,6 +708,20 @@ class RiskAppetiteService:
                 after_state={
                     "version": published["version"],
                     "risk": next_settings.risk.model_dump(mode="json"),
+                    "risk_profile_changed": profile_changed,
+                },
+            )
+            enqueue_operational_alert(
+                unit,
+                event_type="risk_appetite.published",
+                aggregate_type="workspace_settings_version",
+                aggregate_id=UUID(published["id"]),
+                occurred_at=datetime.now(UTC),
+                correlation_id=unit.request_id,
+                idempotency_key=f"ops-alert:risk_appetite.published:{published['id']}",
+                reason=update.reason,
+                extra_payload={
+                    "version": published["version"],
                     "risk_profile_changed": profile_changed,
                 },
             )

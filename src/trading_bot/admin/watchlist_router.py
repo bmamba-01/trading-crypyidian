@@ -14,6 +14,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from trading_bot.adapters.database.models import AuditEvent, WatchlistItem, WatchlistVersion
+from trading_bot.application.operational_alert_outbox import sanitize_alert_text
 from trading_bot.application.outbox import UnitOfWork
 from trading_bot.auth.policy import Permission, authorize
 from trading_bot.auth.route_policy import CsrfMode, permission_route
@@ -224,7 +225,12 @@ async def create_watchlist_version(
                 correlation_id=req_id,
                 idempotency_key=f"watchlist.version_created:{version.id}",
                 schema_version=1,
-                payload={"version": next_version, "symbols": sorted(normalized)},
+                payload={
+                    "version": next_version,
+                    "symbol_count": len(normalized),
+                    "symbols": sorted(normalized),
+                    "reason": sanitize_alert_text(body.reason),
+                },
             )
         )
     return {

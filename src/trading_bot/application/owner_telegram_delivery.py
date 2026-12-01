@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -158,7 +158,7 @@ async def resolve_active_owner_targets(
                 TelegramBinding.verified_at.is_not(None),
                 TelegramBinding.revoked_at.is_(None),
                 UserMembership.status == "ACTIVE",
-                RoleBinding.role == OWNER_ROLE,
+                func.lower(RoleBinding.role) == OWNER_ROLE.lower(),
             )
             .order_by(TelegramBinding.id.asc())
         )
@@ -220,7 +220,7 @@ async def recheck_owner_target(
                 TelegramBinding.verified_at.is_not(None),
                 TelegramBinding.revoked_at.is_(None),
                 UserMembership.status == "ACTIVE",
-                RoleBinding.role == OWNER_ROLE,
+                func.lower(RoleBinding.role) == OWNER_ROLE.lower(),
             )
         )
     ).one_or_none()
