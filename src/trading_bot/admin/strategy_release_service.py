@@ -16,7 +16,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import NAMESPACE_OID, UUID, uuid4, uuid5
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -25,6 +25,7 @@ from trading_bot.adapters.database.models import AuditEvent, StrategyRelease
 from trading_bot.adapters.database.repositories.workspace_settings import (
     WorkspaceSettingsRepository,
 )
+from trading_bot.admin.approval_service import ApprovalError, ApprovalService
 from trading_bot.application.outbox import UnitOfWork
 from trading_bot.application.strategy_catalog import strategy_registry
 from trading_bot.auth.action_challenge import (
@@ -226,12 +227,14 @@ class StrategyReleaseAdminService:
         workspace_scoped: bool | None = None,
         action_challenge_service: ActionChallengeService | None = None,
         require_action_step_up: bool = False,
+        approval_service: ApprovalService | None = None,
     ) -> None:
         self._session_factory = session_factory
         self._registry = registry or strategy_registry()
         self._workspace_scoped = workspace_scoped
         self._action_challenge_service = action_challenge_service
         self._require_action_step_up = require_action_step_up
+        self._approval_service = approval_service
         self._in_memory_releases: dict[UUID, list[StrategyRelease]] = {}
         self._in_memory_audits: list[AuditEvent] = []
         for row in initial_releases:
@@ -464,6 +467,11 @@ class StrategyReleaseAdminService:
                 error.status_code, error.message, reason_code=error.code
             ) from error
 
+    @staticmethod
+    def release_subject_id(workspace_id: UUID, release_id: str) -> UUID:
+        """Tạo subject_id ổn định cho một `(workspace_id, release_id)` trên approval ledger."""
+        return uuid5(NAMESPACE_OID, f"strategy_release:{workspace_id}:{release_id}")
+
     async def publish_release(
         self,
         principal: Principal,
@@ -471,11 +479,14 @@ class StrategyReleaseAdminService:
         release_id: str,
         reason: str,
         expected_content_hash: str | None = None,
+        approval_id: UUID | None = None,
+        environment: str = "PAPER",
         request_id: UUID | None = None,
         step_up: StepUpProof | None = None,
     ) -> CatalogReleaseView:
-        """Công bố một `strategy_release` từ catalog vào workspace (Owner + Step-Up/MFA + Audit)."""
+        """Công bố một `strategy_release` từ catalog vào workspace (Owner + Checker SEC-21)."""
         clean_reason = _validate_reason_vi(reason)
+        clean_env = environment.strip().upper() or "PAPER"
         registered = self._resolve_catalog_release(
             release_id, expected_content_hash=expected_content_hash
         )
@@ -488,6 +499,13 @@ class StrategyReleaseAdminService:
             step_up=step_up,
         )
         recipe_payload = _build_recipe_payload(self._registry, registered)
+
+        if clean_env in {"DEMO", "LIVE"} and approval_id is None:
+            raise StrategyReleaseAdminError(
+                409,
+                f"Công bố chiến lược lên môi trường {clean_env} bắt buộc có phê duyệt độc lập.",
+                reason_code="APPROVAL_REQUIRED",
+            )
 
         if self._session_factory is not None:
             async with self._uow(principal, request_id=request_id) as unit:
@@ -503,12 +521,53 @@ class StrategyReleaseAdminService:
                     .with_for_update()
                 )
                 existing_rows = list(rows_result.all())
+                already_published = any(
+                    row.status == "PUBLISHED" and row.content_hash == registered.content_hash
+                    for row in existing_rows
+                )
+                if (clean_env in {"DEMO", "LIVE"} or not already_published) and (
+                    self._approval_service is not None or clean_env in {"DEMO", "LIVE"}
+                ):
+                    if approval_id is None:
+                        raise StrategyReleaseAdminError(
+                            409,
+                            "Công bố strategy_release cần phê duyệt độc lập (SEC-21).",
+                            reason_code="APPROVAL_REQUIRED",
+                        )
+                approved_by: UUID | None = None
+                if approval_id is not None:
+                    approval_svc = self._approval_service or ApprovalService(
+                        self._session_factory,
+                        action_challenge_service=self._action_challenge_service,
+                        require_step_up=self._require_action_step_up,
+                    )
+                    subject_id = self.release_subject_id(
+                        principal.workspace_id, registered.release_id
+                    )
+                    try:
+                        consumed = await approval_svc.consume_request(
+                            unit.session,
+                            principal,
+                            approval_id,
+                            ACTION_STRATEGY_RELEASE_PUBLISH,
+                            ("strategy_release", subject_id),
+                            None,
+                        )
+                    except ApprovalError as error:
+                        raise StrategyReleaseAdminError(
+                            error.status_code, error.message, reason_code=error.code
+                        ) from error
+                    approved_by = consumed.decided_by
+
                 target, before_state, after_state = self._apply_publish(
                     principal.workspace_id,
                     registered,
                     recipe_payload,
                     existing_rows,
                 )
+                if approved_by is not None:
+                    after_state["approved_by"] = str(approved_by)
+                    after_state["approval_id"] = str(approval_id)
                 if target not in existing_rows:
                     unit.session.add(target)
                 unit.record_audit(
@@ -610,11 +669,14 @@ class StrategyReleaseAdminService:
         release_id: str,
         reason: str,
         expected_content_hash: str | None = None,
+        approval_id: UUID | None = None,
+        environment: str = "PAPER",
         request_id: UUID | None = None,
         step_up: StepUpProof | None = None,
     ) -> CatalogReleaseView:
         """Thu hồi (`RETIRED`) một `strategy_release` đang công bố trong workspace."""
         clean_reason = _validate_reason_vi(reason)
+        clean_env = environment.strip().upper() or "PAPER"
         registered = self._resolve_catalog_release(
             release_id, expected_content_hash=expected_content_hash
         )
@@ -626,6 +688,12 @@ class StrategyReleaseAdminService:
             reason=clean_reason,
             step_up=step_up,
         )
+        if clean_env in {"DEMO", "LIVE"} and approval_id is None:
+            raise StrategyReleaseAdminError(
+                409,
+                f"Thu hồi chiến lược trên môi trường {clean_env} bắt buộc có phê duyệt độc lập.",
+                reason_code="APPROVAL_REQUIRED",
+            )
 
         if self._session_factory is not None:
             async with self._uow(principal, request_id=request_id) as unit:
@@ -641,7 +709,34 @@ class StrategyReleaseAdminService:
                     .with_for_update()
                 )
                 existing_rows = list(rows_result.all())
+                approved_by: UUID | None = None
+                if approval_id is not None:
+                    approval_svc = self._approval_service or ApprovalService(
+                        self._session_factory,
+                        action_challenge_service=self._action_challenge_service,
+                        require_step_up=self._require_action_step_up,
+                    )
+                    subject_id = self.release_subject_id(
+                        principal.workspace_id, registered.release_id
+                    )
+                    try:
+                        consumed = await approval_svc.consume_request(
+                            unit.session,
+                            principal,
+                            approval_id,
+                            ACTION_STRATEGY_RELEASE_RETIRE,
+                            ("strategy_release", subject_id),
+                            None,
+                        )
+                    except ApprovalError as error:
+                        raise StrategyReleaseAdminError(
+                            error.status_code, error.message, reason_code=error.code
+                        ) from error
+                    approved_by = consumed.decided_by
                 target, before_state, after_state = self._apply_retire(registered, existing_rows)
+                if approved_by is not None:
+                    after_state["approved_by"] = str(approved_by)
+                    after_state["approval_id"] = str(approval_id)
                 unit.record_audit(
                     action="strategy_release.retired",
                     target_type="strategy_release",

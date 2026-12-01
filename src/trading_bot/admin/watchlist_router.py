@@ -38,6 +38,7 @@ class CreateWatchlistVersionRequest(BaseModel):
         min_length=1, max_length=200, description="Danh sách symbol trong watchlist."
     )
     reason: str = Field(min_length=3, max_length=500, description="Lý do cập nhật watchlist.")
+    approval_id: UUID | None = None
 
 
 def _get_sessions(request: Request) -> async_sessionmaker[AsyncSession]:
@@ -140,6 +141,44 @@ async def create_watchlist_version(
     async with UnitOfWork(
         sessions, workspace_id=identity.principal.workspace_id, request_id=req_id
     ) as unit:
+        from trading_bot.adapters.database.models import Workspace
+        from trading_bot.admin.approval_service import ApprovalError, ApprovalService
+
+        ws_mode = (
+            await unit.session.scalar(
+                select(Workspace.mode).where(Workspace.id == identity.principal.workspace_id)
+            )
+            or "PAPER"
+        ).upper()
+        if ws_mode in {"DEMO", "LIVE"}:
+            if body.approval_id is None:
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "code": "APPROVAL_REQUIRED",
+                        "message": (
+                            f"Thay đổi universe/watchlist trên môi trường {ws_mode} "
+                            "bắt buộc có phê duyệt độc lập (SEC-21)."
+                        ),
+                    },
+                )
+            approval_svc = getattr(request.app.state, "approval_service", None) or ApprovalService(
+                sessions
+            )
+            try:
+                await approval_svc.consume_request(
+                    unit.session,
+                    identity.principal,
+                    body.approval_id,
+                    "bot.config.publish",
+                    ("watchlist_version", identity.principal.workspace_id),
+                    None,
+                )
+            except ApprovalError as error:
+                raise HTTPException(
+                    status_code=error.status_code, detail=error.as_detail()
+                ) from error
+
         latest_version = await unit.session.scalar(
             select(func.coalesce(func.max(WatchlistVersion.version), 0)).where(
                 WatchlistVersion.workspace_id == identity.principal.workspace_id

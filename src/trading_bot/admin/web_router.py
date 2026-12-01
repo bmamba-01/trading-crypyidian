@@ -431,6 +431,8 @@ class StrategyReleaseActionRequest(BaseModel):
     release_id: str
     reason: str
     content_hash: str | None = None
+    approval_id: UUID | None = None
+    environment: str = "PAPER"
 
 
 def _microscope_service(request: Request) -> MicroscopeReplayService:
@@ -3681,6 +3683,9 @@ async def publish_strategy_release_form(
     release_id = values.get("release_id", "").strip()
     reason = values.get("reason", "")
     expected_hash = values["content_hash"] if "content_hash" in values else None
+    raw_approval_id = (values.get("approval_id") or "").strip()
+    parsed_approval_id = UUID(raw_approval_id) if raw_approval_id else None
+    env_mode = (values.get("environment") or "PAPER").strip().upper() or "PAPER"
     try:
         with http_step_up_scope(request, form_values=values):
             updated = await _strategy_release_service(request).publish_release(
@@ -3688,6 +3693,8 @@ async def publish_strategy_release_form(
                 release_id=release_id,
                 reason=reason,
                 expected_content_hash=expected_hash,
+                approval_id=parsed_approval_id,
+                environment=env_mode,
             )
     except ActionChallengeError as error:
         return await _render_strategy_cards_page(
@@ -3729,6 +3736,9 @@ async def retire_strategy_release_form(
     release_id = values.get("release_id", "").strip()
     reason = values.get("reason", "")
     expected_hash = values["content_hash"] if "content_hash" in values else None
+    raw_approval_id = (values.get("approval_id") or "").strip()
+    parsed_approval_id = UUID(raw_approval_id) if raw_approval_id else None
+    env_mode = (values.get("environment") or "PAPER").strip().upper() or "PAPER"
     try:
         with http_step_up_scope(request, form_values=values):
             updated = await _strategy_release_service(request).retire_release(
@@ -3736,6 +3746,8 @@ async def retire_strategy_release_form(
                 release_id=release_id,
                 reason=reason,
                 expected_content_hash=expected_hash,
+                approval_id=parsed_approval_id,
+                environment=env_mode,
             )
     except ActionChallengeError as error:
         return await _render_strategy_cards_page(
@@ -5026,6 +5038,8 @@ async def publish_strategy_release_api(
                 release_id=payload.release_id,
                 reason=payload.reason,
                 expected_content_hash=payload.content_hash,
+                approval_id=payload.approval_id,
+                environment=payload.environment,
             )
     except ActionChallengeError as error:
         return JSONResponse(
@@ -5062,6 +5076,8 @@ async def retire_strategy_release_api(
                 release_id=payload.release_id,
                 reason=payload.reason,
                 expected_content_hash=payload.content_hash,
+                approval_id=payload.approval_id,
+                environment=payload.environment,
             )
     except ActionChallengeError as error:
         return JSONResponse(

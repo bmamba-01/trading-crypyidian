@@ -227,6 +227,7 @@ async def publish_bot_config_draft(
                 bot_id=bot_id,
                 draft_id=draft_id,
                 expected_revision=body.expected_revision,
+                approval_id=body.approval_id,
                 idempotency_key=_idempotency_key(request),
                 request_id=_request_id(request),
             )
@@ -259,6 +260,7 @@ async def rollback_bot_config(
                 version=version,
                 expected_current_version_id=body.expected_current_version_id,
                 reason=body.reason,
+                approval_id=body.approval_id,
                 idempotency_key=_idempotency_key(request),
                 request_id=_request_id(request),
             )

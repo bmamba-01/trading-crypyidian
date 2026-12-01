@@ -41,6 +41,7 @@ class PublishBotDraftRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     expected_revision: int = Field(ge=1)
+    approval_id: UUID | None = None
 
 
 class RollbackBotConfigRequest(BaseModel):
@@ -48,3 +49,4 @@ class RollbackBotConfigRequest(BaseModel):
 
     expected_current_version_id: UUID
     reason: str = Field(min_length=1, max_length=500)
+    approval_id: UUID | None = None

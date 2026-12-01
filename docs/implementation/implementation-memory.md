@@ -13,6 +13,23 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
 
 ## Nhật ký các vòng
 
+### 2026-12-01 — CRY-474 [SEC-21/Task5] Done: Gắn approval vào bot overlay và strategy/universe release
+- **Phạm vi & quyết định kiến trúc:**
+  - `src/trading_bot/domain/approvals.py`: cập nhật `ACTION_STRATEGY_RELEASE_PUBLISH` và `ACTION_STRATEGY_RELEASE_RETIRE` sang `checker_permission=Permission.RISK_PROFILE_WRITE`, `always_require_checker=False` (maker publish/retire vẫn Owner-only; checker là Owner hoặc Risk Admin, Strategy Admin không có quyền duyệt/publish; mọi DEMO/LIVE bắt buộc checker, PAPER kiểm qua classifier).
+  - `src/trading_bot/admin/bot_schemas.py`, `bots_router.py`, `bot_service.py`: thêm `approval_id: UUID | None = None` vào `PublishBotDraftRequest`/`RollbackBotConfigRequest`, truyền vào `BotConfigAdminService.publish()`/`rollback()`; thêm `_effective_overlay_risk` & `_classify_overlay_change` phát hiện tăng rủi ro / `UNKNOWN` / `DEMO` / `LIVE` để trả `409 APPROVAL_REQUIRED`, tiêu thụ `approval_id` qua `ApprovalService.consume_request` và ghi `approved_by = consumed.decided_by`.
+  - `src/trading_bot/admin/strategy_release_service.py`, `web_router.py`: gắn `approval_service`, `approval_id`, `environment` vào `StrategyReleaseAdminService.publish_release()`/`retire_release()` và `StrategyReleaseActionRequest` + form/API routes (bỏ direct publish bypass khi cần checker).
+  - `src/trading_bot/admin/watchlist_router.py`: thêm `approval_id` vào `CreateWatchlistVersionRequest` và buộc `ApprovalService.consume_request` khi `Workspace.mode in {"DEMO", "LIVE"}`.
+  - `src/trading_bot/app.py`: truyền `approval_service=application.state.approval_service` vào `BotConfigAdminService` và `StrategyReleaseAdminService`.
+  - `migrations/versions/k4e5f6a7b8c9_sec21_strategy_release_admin_grants.py`: cấp quyền `SELECT, INSERT, UPDATE` (không `DELETE`) trên bảng `strategy_release` cho `crypidian_admin_web` và `crypidian_admin_web_safe` dưới RLS `workspace_isolation`.
+- **Lỗi phát sinh trong vòng & cách xử lý:**
+  - Khi chạy Compose Postgres E2E thật với `crypidian_admin_web`, `StrategyReleaseAdminService.publish_release()` bị `psycopg.errors.InsufficientPrivilege: permission denied for table strategy_release` vì `SELECT ... FOR UPDATE` yêu cầu quyền `UPDATE` trong khi role admin-web mới chỉ có `SELECT` trên `strategy_release`. Đã bổ sung migration `k4e5f6a7b8c9` (`revises j3d4e5f6a7b8`) để cấp `SELECT, INSERT, UPDATE`.
+  - `test_multibot_config.py:160` (legacy) đang hardcode revision đầu `f3a4b5c6d7e8 (head)`, trong khi repo hiện có các migration mới tới `k4e5f6a7b8c9 (head)`.
+- **Kiểm tra:**
+  - `uv run mypy` (8 source files): 0 issues.
+  - `uv run ruff format --check` & `uv run ruff check` (11 files): pass.
+  - `uv run pytest tests/unit/test_sec21_approval_strategy.py tests/unit/test_bot_config_versions.py tests/unit/test_bot_config_repository.py tests/unit/test_bot_admin_service.py tests/unit/test_sc3_strategy_release_admin.py -q`: `53 passed in 2.58s`.
+  - `uv run pytest tests/e2e/test_sec21_strategy_approval_e2e.py -q`: `1 passed in 24.57s` (Compose Postgres thật, 0 skipped).
+
 ### 2026-12-01 — CRY-479 [WP-04F/Task1] Done: Snapshot recipient manifest, delivery ledger & migration `j3d4e5f6a7b8`
 
 - **Thay đổi:**

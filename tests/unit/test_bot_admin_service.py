@@ -589,7 +589,12 @@ async def test_idempotent_create_draft_retry_creates_one_draft() -> None:
 async def test_rollback_publishes_copy_of_target_with_lineage() -> None:
     owner = actor(Role.OWNER)
     v1 = await published(owner, UNIVERSE)
-    v2 = await published(owner, TIGHT)
+    v2 = await published(
+        owner,
+        BotConfigOverlay.model_validate(
+            {"schema_version": 1, "universe": {"symbols": ["ETHUSDT"]}}
+        ),
+    )
 
     rolled = await service().rollback(
         owner,

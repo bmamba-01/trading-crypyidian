@@ -35,6 +35,7 @@ from trading_bot.adapters.database.repositories.workspace_settings import (
     SettingsVersionConflict,
     WorkspaceSettingsRepository,
 )
+from trading_bot.admin.approval_service import ApprovalError, ApprovalService
 from trading_bot.admin.settings_service import redact
 from trading_bot.application.bot_config_resolver import (
     OverlayIssue,
@@ -73,6 +74,7 @@ from trading_bot.config.bot_settings import (
     risk_section,
 )
 from trading_bot.config.workspace_settings import PublishedWorkspaceSettings
+from trading_bot.domain.approvals import ApprovalPolicy, RiskClassification
 from trading_bot.domain.events import EventEnvelope
 
 EXIT_BACKTEST_REQUIRED_MESSAGE = (
@@ -140,11 +142,68 @@ class BotConfigAdminService:
         report_reader_sessions: async_sessionmaker[AsyncSession] | None = None,
         action_challenge_service: ActionChallengeService | None = None,
         require_action_step_up: bool = False,
+        approval_service: ApprovalService | None = None,
     ) -> None:
         self._sessions = sessions
         self._report_reader_sessions = report_reader_sessions
         self._action_challenge_service = action_challenge_service
         self._require_action_step_up = require_action_step_up
+        self._approval_service = approval_service
+
+    def _resolve_approval_service(self) -> ApprovalService:
+        if self._approval_service is not None:
+            return self._approval_service
+        return ApprovalService(
+            self._sessions if callable(self._sessions) else None,
+            action_challenge_service=self._action_challenge_service,
+            require_step_up=self._require_action_step_up,
+        )
+
+    @staticmethod
+    def _effective_overlay_risk(overlay: BotConfigOverlay, root: RootContext) -> dict[str, Any]:
+        limits = root.risk_profile.limits
+        base: dict[str, Any] = {
+            "per_trade_risk_fraction": limits.per_trade_risk_fraction,
+            "max_positions": limits.max_positions,
+            "max_leverage": limits.max_leverage,
+            "max_notional": limits.max_notional,
+            "max_symbol_notional": limits.max_symbol_notional,
+            "max_aggregate_open_risk": limits.max_aggregate_open_risk,
+            "max_concentration_fraction": limits.max_concentration_fraction,
+        }
+        risk = getattr(overlay, "risk", None)
+        if risk is not None:
+            data = risk.model_dump(mode="python") if hasattr(risk, "model_dump") else dict(risk)
+            for key, val in data.items():
+                if val is not None:
+                    base[key] = val
+        return base
+
+    @classmethod
+    def _classify_overlay_change(
+        cls,
+        overlay: BotConfigOverlay,
+        head: BotConfigVersion | None,
+        *,
+        root: RootContext,
+        action: str,
+        environment: str,
+    ) -> RiskClassification:
+        env = environment.strip().upper()
+        if env in {"DEMO", "LIVE"}:
+            return RiskClassification.INCREASE
+        if head is None:
+            return RiskClassification.NEUTRAL
+        head_overlay = _parse_stored(head)
+        before_risk = cls._effective_overlay_risk(head_overlay, root)
+        after_risk = cls._effective_overlay_risk(overlay, root)
+        if before_risk == after_risk and exit_changed(overlay, head):
+            return RiskClassification.UNKNOWN
+        if before_risk == after_risk and getattr(overlay, "strategy", None) != getattr(
+            head_overlay, "strategy", None
+        ):
+            return RiskClassification.UNKNOWN
+        return ApprovalPolicy.classify_change(action, before_risk, after_risk, env)
 
     async def _find_exit_backtest(
         self,
@@ -493,6 +552,7 @@ class BotConfigAdminService:
         bot_id: UUID,
         draft_id: UUID,
         expected_revision: int,
+        approval_id: UUID | None = None,
         idempotency_key: str | None = None,
         request_id: UUID | None = None,
         step_up: StepUpProof | None = None,
@@ -557,8 +617,62 @@ class BotConfigAdminService:
                         "publish.",
                         [{"field": "exit", "message": EXIT_BACKTEST_REQUIRED_MESSAGE}],
                     )
+            classification = self._classify_overlay_change(
+                overlay,
+                head,
+                root=root,
+                action=ACTION_BOT_CONFIG_PUBLISH,
+                environment=getattr(account, "mode", "PAPER"),
+            )
+            approved_by_membership = principal.membership_id
+            if ApprovalPolicy.requires_independent_approval(classification):
+                if approval_id is None:
+                    raise BotAdminError(
+                        409,
+                        "Thay đổi cấu hình bot làm tăng rủi ro hoặc thuộc môi trường DEMO/LIVE; "
+                        "bắt buộc có phê duyệt độc lập (SEC-21).",
+                        code="APPROVAL_REQUIRED",
+                    )
+                try:
+                    consumed = await self._resolve_approval_service().consume_request(
+                        unit.session,
+                        principal,
+                        approval_id,
+                        ACTION_BOT_CONFIG_PUBLISH,
+                        ("bot_config_version", draft_id),
+                        expected_revision,
+                    )
+                except ApprovalError as error:
+                    raise BotAdminError(
+                        error.status_code, error.message, code=error.code
+                    ) from error
+                if consumed.decided_by is not None:
+                    approved_by_membership = consumed.decided_by
+            elif approval_id is not None:
+                try:
+                    consumed = await self._resolve_approval_service().consume_request(
+                        unit.session,
+                        principal,
+                        approval_id,
+                        ACTION_BOT_CONFIG_PUBLISH,
+                        ("bot_config_version", draft_id),
+                        expected_revision,
+                    )
+                except ApprovalError as error:
+                    raise BotAdminError(
+                        error.status_code, error.message, code=error.code
+                    ) from error
+                if consumed.decided_by is not None:
+                    approved_by_membership = consumed.decided_by
+
             published = await self._publish(
-                versions, principal, draft, expected_revision, head, root
+                versions,
+                principal,
+                draft,
+                expected_revision,
+                head,
+                root,
+                approved_by=approved_by_membership,
             )
             await self._remember(
                 versions, principal, published, "publish", idempotency_key, fingerprint
@@ -594,6 +708,7 @@ class BotConfigAdminService:
         version: int,
         expected_current_version_id: UUID | None,
         reason: str,
+        approval_id: UUID | None = None,
         idempotency_key: str | None = None,
         request_id: UUID | None = None,
         step_up: StepUpProof | None = None,
@@ -643,6 +758,38 @@ class BotConfigAdminService:
                     risk_or_exit_changed=_risk_or_exit_changed(overlay, head),
                     step_up=step_up,
                 )
+            classification = self._classify_overlay_change(
+                overlay,
+                head,
+                root=root,
+                action=ACTION_BOT_CONFIG_ROLLBACK,
+                environment=getattr(account, "mode", "PAPER"),
+            )
+            approved_by_membership = principal.membership_id
+            if ApprovalPolicy.requires_independent_approval(classification):
+                if approval_id is None:
+                    raise BotAdminError(
+                        409,
+                        "Rollback cấu hình bot làm tăng rủi ro hoặc thuộc môi trường DEMO/LIVE; "
+                        "bắt buộc có phê duyệt độc lập (SEC-21).",
+                        code="APPROVAL_REQUIRED",
+                    )
+                try:
+                    consumed = await self._resolve_approval_service().consume_request(
+                        unit.session,
+                        principal,
+                        approval_id,
+                        ACTION_BOT_CONFIG_ROLLBACK,
+                        ("bot_config_version", target.id),
+                        target.revision,
+                    )
+                except ApprovalError as error:
+                    raise BotAdminError(
+                        error.status_code, error.message, code=error.code
+                    ) from error
+                if consumed.decided_by is not None:
+                    approved_by_membership = consumed.decided_by
+
             draft = await versions.create_draft(
                 workspace_id=principal.workspace_id,
                 bot_id=bot_id,
@@ -654,7 +801,15 @@ class BotConfigAdminService:
                 parent_version_id=head.id,
                 source_version_id=target.id,
             )
-            published = await self._publish(versions, principal, draft, 1, head, root)
+            published = await self._publish(
+                versions,
+                principal,
+                draft,
+                1,
+                head,
+                root,
+                approved_by=approved_by_membership,
+            )
             await self._remember(
                 versions, principal, published, "rollback", idempotency_key, fingerprint
             )
@@ -890,6 +1045,8 @@ class BotConfigAdminService:
         expected_revision: int,
         head: BotConfigVersion | None,
         root: RootContext,
+        *,
+        approved_by: UUID | None = None,
     ) -> BotConfigVersion:
         try:
             return await versions.publish_draft(
@@ -898,7 +1055,7 @@ class BotConfigAdminService:
                 draft_id=draft.id,
                 expected_revision=expected_revision,
                 expected_parent_version_id=head.id if head is not None else None,
-                approved_by=principal.membership_id,
+                approved_by=approved_by or principal.membership_id,
                 base_settings_version_id=root.published.settings_version_id,
                 base_settings_hash=root.published.settings_hash,
             )

@@ -479,6 +479,7 @@ def create_app(
                     report_reader_sessions=active_admin_report_reader_sessions,
                     action_challenge_service=action_challenge_service,
                     require_action_step_up=require_action_step_up,
+                    approval_service=application.state.approval_service,
                 )
                 if active_session_factory is not None
                 else None
@@ -589,6 +590,7 @@ def create_app(
                     active_session_factory,
                     action_challenge_service=action_challenge_service,
                     require_action_step_up=require_action_step_up,
+                    approval_service=application.state.approval_service,
                 )
                 if active_session_factory is not None
                 else StrategyReleaseAdminService()

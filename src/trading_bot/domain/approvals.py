@@ -221,13 +221,13 @@ _ACTION_POLICIES: dict[str, ApprovalActionPolicy] = {
     ),
     ACTION_STRATEGY_RELEASE_PUBLISH: ApprovalActionPolicy(
         action=ACTION_STRATEGY_RELEASE_PUBLISH,
-        checker_permission=Permission.STRATEGY_WRITE,
+        checker_permission=Permission.RISK_PROFILE_WRITE,
         ttl=DEFAULT_CONFIG_APPROVAL_TTL,
-        always_require_checker=True,
+        always_require_checker=False,
     ),
     ACTION_STRATEGY_RELEASE_RETIRE: ApprovalActionPolicy(
         action=ACTION_STRATEGY_RELEASE_RETIRE,
-        checker_permission=Permission.STRATEGY_WRITE,
+        checker_permission=Permission.RISK_PROFILE_WRITE,
         ttl=DEFAULT_CONFIG_APPROVAL_TTL,
         always_require_checker=False,
     ),
