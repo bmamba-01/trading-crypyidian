@@ -115,3 +115,61 @@ class LearningPostMortemService:
             if sample.trade_id == trade_id:
                 return sample
         return None
+
+    async def persist_trade_for_ai_retraining(
+        self,
+        *,
+        session: Any,
+        workspace_id: UUID,
+        trade_dict: Mapping[str, Any],
+        override_reason: str | None = None,
+        ingested_by: str = "ADMIN_OPERATOR",
+    ) -> RetrainingSampleRecord:
+        """Phân tích hậu kiểm và lưu bền vững nhãn rà soát vào bảng PostgreSQL."""
+        from trading_bot.adapters.database.repositories.learning_post_mortem import (
+            LearningPostMortemRepository,
+        )
+
+        sample = self.ingest_trade_for_ai_retraining(
+            trade_dict,
+            override_reason=override_reason,
+            ingested_by=ingested_by,
+        )
+        repo = LearningPostMortemRepository(session)
+        persisted = await repo.upsert_label(workspace_id=workspace_id, sample=sample)
+        self._retraining_ledger[persisted.sample_id] = persisted
+        return persisted
+
+    async def list_persisted_samples(
+        self,
+        *,
+        session: Any,
+        workspace_id: UUID,
+        limit: int = 100,
+    ) -> list[RetrainingSampleRecord]:
+        """Liệt kê các nhãn hậu kiểm đã lưu bền vững theo workspace."""
+        from trading_bot.adapters.database.repositories.learning_post_mortem import (
+            LearningPostMortemRepository,
+        )
+
+        return await LearningPostMortemRepository(session).list_labels(
+            workspace_id=workspace_id,
+            limit=limit,
+        )
+
+    async def get_persisted_sample_by_trade_id(
+        self,
+        *,
+        session: Any,
+        workspace_id: UUID,
+        trade_id: UUID,
+    ) -> RetrainingSampleRecord | None:
+        """Tra cứu nhãn hậu kiểm đã lưu bền vững theo ``trade_id``."""
+        from trading_bot.adapters.database.repositories.learning_post_mortem import (
+            LearningPostMortemRepository,
+        )
+
+        return await LearningPostMortemRepository(session).get_by_trade_id(
+            workspace_id=workspace_id,
+            trade_id=trade_id,
+        )

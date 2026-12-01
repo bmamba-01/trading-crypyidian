@@ -63,9 +63,12 @@
     if (funding && fundingDeadline !== null) funding.textContent = clock((fundingDeadline - Date.now()) / 1000);
   }, 1000);
 
-  // ---- AI: trạng thái scorer của workspace (chỉ đọc) ----
+  // ---- AI: trạng thái scorer của workspace + MI-3/MI-4 (chỉ đọc) ----
   const aiStatus = panel.querySelector("[data-ai-status]");
+  const mi3Box = panel.querySelector("[data-mi3-regime]");
+  const mi4Box = panel.querySelector("[data-mi4-ood]");
   const MODE_VI = { DISABLED: "Tắt", SHADOW: "Chạy bóng (không ảnh hưởng lệnh)", PAPER_GATE: "Cổng PAPER" };
+  const LIGHT_VI = { GREEN: "Xanh — Thuận lợi", YELLOW: "Vàng — Chuyển tiếp", RED: "Đỏ — Không thuận lợi" };
   let aiLoaded = false;
   loaders.ai = async () => {
     if (!aiStatus || aiLoaded) return;
@@ -79,6 +82,39 @@
       return div;
     };
     try {
+      const params = new URLSearchParams(window.location.search);
+      const botId = params.get("bot_id");
+      const symbol = params.get("symbol");
+      const tf = params.get("timeframe") || "15m";
+      if ((mi3Box || mi4Box) && botId && symbol) {
+        const diagResp = await fetch(
+          `/admin/api/chart/strategy-diagnostics?bot_id=${encodeURIComponent(botId)}&symbol=${encodeURIComponent(symbol)}&timeframe=${encodeURIComponent(tf)}`,
+          { credentials: "same-origin", headers: { Accept: "application/json" } }
+        );
+        if (diagResp.ok) {
+          const diag = await diagResp.json();
+          const rl = diag.regime_light;
+          if (mi3Box && rl) {
+            mi3Box.replaceChildren(
+              row("Đèn chế độ (MI-3)", LIGHT_VI[rl.color] || rl.label_vi),
+              row("Chiến lược", `${rl.strategy_id} (${rl.family_label_vi})`),
+              row("Thời gian ở trạng thái", rl.duration_text_vi),
+              row("Điều kiện đạt", `${rl.satisfied_count}/${rl.total_conditions}`)
+            );
+          }
+          const ood = diag.ood_assessment;
+          if (mi4Box && ood) {
+            const metricRows = (ood.metrics || []).map((m) =>
+              row(`${m.label_vi} (OOD)`, `Phân vị ${Math.round(m.percentile)} (${m.status_label_vi})`)
+            );
+            mi4Box.replaceChildren(
+              row("Vùng kiểm thử (MI-4)", ood.status_label_vi),
+              row("Đánh giá", ood.summary_vi),
+              ...metricRows
+            );
+          }
+        }
+      }
       const response = await fetch("/api/v1/learning-scorer/deployment", {
         credentials: "same-origin",
         headers: { Accept: "application/json" },

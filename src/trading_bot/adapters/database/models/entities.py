@@ -526,19 +526,72 @@ class ApprovalRequest(UuidPrimaryKey, CreatedAt, Base):
             ["user_membership.workspace_id", "user_membership.id"],
             name="fk_approval_request_decided_by_membership",
         ),
+        ForeignKeyConstraint(
+            ["requested_by_user_id"],
+            ["user_account.id"],
+            name="fk_approval_request_requested_by_user",
+        ),
+        ForeignKeyConstraint(
+            ["decided_by_user_id"],
+            ["user_account.id"],
+            name="fk_approval_request_decided_by_user",
+        ),
+        CheckConstraint(
+            "status IN ("
+            "'PENDING', 'APPROVED', 'REJECTED', 'EXPIRED', 'CONSUMED', 'STALE', 'CANCELLED'"
+            ")",
+            name="status_valid",
+        ),
+        CheckConstraint(
+            "decided_by IS NULL OR decided_by <> requested_by",
+            name="no_self_approval",
+        ),
+        CheckConstraint(
+            "requested_by_user_id IS NULL OR decided_by_user_id IS NULL "
+            "OR decided_by_user_id <> requested_by_user_id",
+            name="no_self_approval_user",
+        ),
+        CheckConstraint("required_approvals = 1", name="required_approvals_one"),
+        CheckConstraint("schema_version >= 1", name="schema_positive"),
+        CheckConstraint(
+            "(status = 'CONSUMED') = (consumed_at IS NOT NULL)",
+            name="consumed_consistent",
+        ),
         Index("ix_approval_request_workspace_status", "workspace_id", "status"),
+        Index(
+            "ix_approval_request_open_scope",
+            "workspace_id",
+            "action",
+            "subject_type",
+            "subject_id",
+            postgresql_where=text("status IN ('PENDING', 'APPROVED')"),
+        ),
     )
 
     bot_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
     workspace_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
     trading_account_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    action: Mapped[str] = mapped_column(String(64), nullable=False)
+    environment: Mapped[str] = mapped_column(String(24), nullable=False, default="PAPER")
     subject_type: Mapped[str] = mapped_column(String(48), nullable=False)
     subject_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    subject_version_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    base_version_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    expected_revision: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    canonical_payload: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    payload_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    schema_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    required_approvals: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     requested_by: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    requested_by_user_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
     decided_by: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
-    status: Mapped[str] = mapped_column(String(16), nullable=False, default="PENDING")
+    decided_by_user_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="PENDING")
     reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    decision_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class WatchlistVersion(UuidPrimaryKey, CreatedAt, Base):

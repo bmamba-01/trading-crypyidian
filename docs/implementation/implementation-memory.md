@@ -13,6 +13,75 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
 
 ## Nhật ký các vòng
 
+### 2026-12-01 — CRY-471 [SEC-21/Task2] Done: Service approval dùng chung, risk policy và state machine
+- **Bối cảnh & Mục tiêu:** Triển khai lớp domain, repository và service approval dùng chung cho toàn bộ các module `SEC-21` (`CRY-472`..`CRY-477`): phân loại rủi ro fail-closed, canonical JSON + SHA-256, state machine hợp lệ, kiểm tra DB `ACTIVE` membership/user, SEC-20 step-up, khóa hàng `FOR UPDATE` tiêu thụ một lần và ghi bền vững `STALE`/`EXPIRED` trước khi trả `409`.
+- **Thay đổi đã thực hiện:**
+  - `src/trading_bot/domain/approvals.py`: Tạo `RiskClassification`, `ApprovalStatus`, `ApprovalDecision`, `ApprovalPolicy` (`classify_change`, `checker_capability`, `expiry_ttl`, `requires_independent_approval`), `canonical_approval_payload`, `hash_approval_payload`, `redact_sensitive_fields` và `validate_status_transition` (không có `SINGLE_ADMIN_PAPER`).
+  - `src/trading_bot/adapters/database/repositories/approval_requests.py`: Tạo `ApprovalRequestRepository` hỗ trợ `create`, `get_by_id`, `get_for_update`, `find_open_for_scope`, `list_requests`, `get_actor_state` (kiểm tra `UserMembership.status`, `UserAccount.status`, `RoleBinding`), và các chuyển trạng thái `mark_decision`/`mark_consumed`/`mark_stale`/`mark_expired`/`mark_cancelled` (không bao giờ `DELETE`).
+  - `src/trading_bot/admin/approval_service.py`: Tạo `ApprovalService` (`create_request`, `decide_request`, `cancel_request`, `consume_request`) cùng `ApprovalTarget`, `ApprovalError`, `ApprovalRequestSnapshot`; kiểm tra self-approval theo cả `membership_id` và `user_id`, step-up SEC-20 qua `ActionChallengeService`, kiểm tra revocation trước consume, ghi `AuditEvent` hash-only không lộ secret và commit bền vững `STALE`/`EXPIRED` trước khi ném `409`.
+  - `tests/unit/test_sec21_approval_domain.py`, `tests/unit/test_sec21_approval_service.py`, `tests/e2e/test_sec21_approval_lifecycle_e2e.py`: Thêm unit test + Compose Postgres E2E kiểm tra happy path + SEC-20 TOTP, concurrent consume một winner, stale commit bền vững trước 409, legacy unbound bị từ chối và checker revocation trước consume.
+- **Lỗi gặp & cách xử lý:** Trong Compose E2E phát hiện `_persist_terminal_before_409` truy cập `record.id` sau `session.rollback()` làm SQLAlchemy thử lazy-load thuộc tính expired (`MissingGreenlet`). Đã lưu `approval_id = record.id` trước khi gọi `rollback()` và xác nhận E2E pass 100%.
+- **Kiểm chứng:**
+  - `uv run mypy src/trading_bot/domain/approvals.py src/trading_bot/adapters/database/repositories/approval_requests.py src/trading_bot/admin/approval_service.py` -> `Success: no issues found in 3 source files`.
+  - `uv run ruff format --check` & `uv run ruff check` -> `All checks passed!`.
+  - `uv run pytest tests/unit/test_sec21_approval_domain.py tests/unit/test_sec21_approval_service.py tests/unit/test_sec20_action_challenge.py -q` -> `23 passed in 2.35s`.
+  - `uv run pytest tests/e2e/test_sec21_approval_lifecycle_e2e.py -q` -> `1 passed in 22.36s` (bao gồm `alembic heads` -> 1 head `h1b2c3d4e5f6`, `alembic check` -> clean, Compose Postgres thật).
+- **Việc còn mở:** Mở khoá `CRY-472` (`[SEC-21/Task3] Tạo API inbox và UI duyệt theo scope`) và các task `CRY-473`..`CRY-477`.
+
+### 2026-12-01 — CRY-470 [SEC-21/Task1] Done: Mở rộng approval ledger, invariant DB và quyền process
+- **Bối cảnh & Mục tiêu:** Làm nền tảng ledger cho `SEC-21` (`CRY-471`..`CRY-477`): bổ sung các cột binding (`action`, `environment`, `subject_version_id`, `base_version_id`, `expected_revision`, `canonical_payload`, `payload_hash`, `schema_version`, `required_approvals`, `requested_by_user_id`, `decided_by_user_id`, `decision_reason`, `expires_at`, `consumed_at`), ràng buộc DB & trigger chống sửa/xoá bất hợp lệ, backfill legacy rows an toàn và siết quyền process role.
+- **Thay đổi đã thực hiện:**
+  - `src/trading_bot/adapters/database/models/entities.py`: Mở rộng `ApprovalRequest` (`status` `String(24)`, FK tới `user_account.id`, CheckConstraints `status_valid`, `no_self_approval`, `no_self_approval_user`, `required_approvals_one`, `schema_positive`, `consumed_consistent`, partial index `ix_approval_request_open_scope` trên `status IN ('PENDING', 'APPROVED')`).
+  - `migrations/versions/h1b2c3d4e5f6_sec21_approval_ledger.py`: Migration `h1b2c3d4e5f6` (sole head sau `g1a2b3c4d5e6`) thực hiện backfill legacy `PENDING` -> `STALE`/`LEGACY_UNBOUND`, đưa `workspace_settings_version` `PROPOSED`/`APPROVED` -> `DRAFT` (tạm tắt/bật trigger `workspace_settings_history_immutable`), tạo trigger `sec21_guard_approval_request_mutation()`, ưu tiên cấp quyền cho `crypidian_admin_web_safe` và `REVOKE` direct grant trên `crypidian_admin_web` khi `crypidian_admin_web_safe` tồn tại, `crypidian_trading_runtime` chỉ giữ `SELECT`, chặn `downgrade()` bằng `SEC21_DOWNGRADE_FORBIDDEN_BOUND_LEDGER` nếu đã có ledger bind và khôi phục sạch ACL khi rollback.
+  - `tests/unit/test_sec21_approval_migration.py` và `tests/e2e/test_sec21_approval_schema_e2e.py`: Thêm unit test + Compose Postgres E2E kiểm tra backfill, constraint, trigger chống `DELETE`/sửa binding/self-approval, quyền runtime/admin và `downgrade()`.
+- **Lỗi gặp & cách xử lý:** `alembic check` và `test_db_role_least_privilege.py` ban đầu phát hiện prefix `ck_approval_request_` từ `NAMING_CONVENTION` và ACL `crypidian_admin_web` còn sót sau downgrade; đã dùng `op.f("ck_approval_request_...")` và thu hồi/khôi phục ACL chuẩn trong `upgrade()`/`downgrade()`.
+- **Kiểm chứng:**
+  - `uv run mypy src/trading_bot/adapters/database/models/entities.py` -> `Success: no issues found in 1 source file`.
+  - `uv run alembic heads` -> `h1b2c3d4e5f6 (head)`.
+  - `uv run ruff format --check` & `uv run ruff check` -> clean.
+  - `uv run pytest -q tests/unit/test_sec21_approval_migration.py tests/unit/test_db_role_least_privilege_migration.py tests/unit/test_bot_identity.py tests/unit/test_database_models.py` -> `21 passed in 0.94s`.
+  - `uv run pytest -q tests/e2e/test_sec21_approval_schema_e2e.py tests/e2e/test_db_role_least_privilege.py` -> `2 passed, 11 subtests passed in 94.87s (0:01:34)`.
+- **Việc còn mở:** Mở khoá `CRY-471` (`[SEC-21/Task2] Service approval dùng chung & state machine`) và các task `SEC-21` kế tiếp.
+
+### 2026-12-01 — CRY-77 [MI-3] & CRY-78 [MI-4] Done: Đèn chế độ thị trường theo chiến lược & Giám sát ngoài vùng kiểm thử (OOD)
+
+- **Mục tiêu:** Triển khai đồng thời `CRY-77` (`[MI-3] Đèn chế độ thị trường theo từng chiến lược`) và `CRY-78` (`[MI-4] Cảnh báo 'ngoài vùng đã kiểm thử' theo phân vị ATR%, ADX, funding`).
+- **Thay đổi:**
+  - `src/trading_bot/domain/market/strategy_regime_light.py`: `evaluate_strategy_regime_light` phân loại họ chiến lược (`TREND`, `RANGE`, `MICROSTRUCTURE`), đọc trực tiếp điều kiện bối cảnh đã khai báo (Trend: `ADX(14) >= 20/22` + đồng thuận phía `EMA200` / `EMA20/50`; Range: `ADX(14) < 18` + `ER(40) < 0.25`; Microstructure: `ATR%` lành mạnh + `ADX >= 14`), trả đèn `GREEN`/`YELLOW`/`RED` kèm thời gian duy trì trạng thái (`state_since`, `duration_bars`, `duration_seconds`, `duration_text_vi`) qua quét nhân quả tối đa 240 nến, fail-closed `RED` khi `< 30` nến. Không phải dự báo.
+  - `src/trading_bot/domain/market/ood_monitor.py`: `build_ood_reference_from_bars` và `assess_ood_against_reference` tính phân vị thực nghiệm (`ATR%`, `ADX(14)`, `|funding_rate|`) so với phân phối tham chiếu BT-1/lịch sử; cảnh báo tiếng Việt khi `>= p95` (`OUT_OF_DISTRIBUTION`) hoặc `>= p90` (`NEAR_BOUNDARY`), fail-closed `INSUFFICIENT_REFERENCE` khi `< 30` mẫu.
+  - `src/trading_bot/application/bot_reporting.py` (`get_strategy_diagnostics`) & `src/trading_bot/admin/web_router.py` (`GET /api/chart/strategy-diagnostics` với `_CHART_API_POLICY` + `Cache-Control: no-store`).
+  - `src/trading_bot/templates/admin/market_chart.html` & `src/trading_bot/static/chart-insights.js`: hiển thị đèn `MI-3` và cảnh báo `MI-4` trong tab AI của `/admin/chart` (chỉ dùng `textContent`).
+  - `docs/research/glossary-vi.md`: bổ sung mục `BT` (`Strategy Regime Light`) và `BU` (`Out-of-Distribution Regime Warning`).
+  - Tests: `tests/unit/test_mi3_strategy_regime_light.py`, `tests/unit/test_mi4_ood_monitor.py`, `tests/unit/test_mi3_mi4_chart_api.py`.
+- **Kiểm chứng:**
+  - `uv run ruff check` & `uv run ruff format --check` & `git diff --check`: sạch 100% (7 files).
+  - `uv run mypy` (`strategy_regime_light.py`, `ood_monitor.py`): `Success: no issues found in 2 source files`.
+  - `node --check src/trading_bot/static/chart-insights.js`: exit 0.
+  - Unit + API (`test_mi3_strategy_regime_light.py`, `test_mi4_ood_monitor.py`, `test_mi3_mi4_chart_api.py`, `test_admin_market_chart.py`): **37 passed in 5.78s**.
+  - Playwright E2E (`tests/e2e/test_admin_market_chart_playwright.py`): **6 passed in 42.68s**.
+- **Tracker:** `CRY-77` và `CRY-78` chuyển `Done` trên It's a Plan.
+
+### 2026-12-01 — CRY-236 [AI-5] Lưu bền nhãn hậu kiểm & kiểm chứng chạy thực địa trên `crypidian-review`
+
+- **Mục tiêu:** Hoàn thiện phần còn thiếu của `CRY-236` (`[AI-5] Mở khóa WP-06 bằng dữ liệu được phép (TRAINING nội bộ)`): nối nhãn hậu kiểm (`post-mortem`) từ bộ nhớ tạm RAM sang lưu bền vững trong PostgreSQL và chạy nối pipeline `TRAINING_BASE` đa coin trên stack `crypidian-review`.
+- **Thay đổi:**
+  - `migrations/versions/g1a2b3c4d5e6_ai5_post_mortem_labels.py`: migration nối sau `f3a4b5c6d7e8`, tạo bảng `learning_post_mortem_label` (unique `(workspace_id, trade_id)`, `canonical_hash` SHA-256, RLS theo `app.workspace_id`, GRANT cho `crypidian_admin_web` / `crypidian_admin_web_safe`).
+  - `src/trading_bot/adapters/database/models/learning_post_mortem_entities.py` (`LearningPostMortemLabelRecord`, export trong `models/__init__.py`) & `src/trading_bot/adapters/database/repositories/learning_post_mortem.py` (`LearningPostMortemRepository`: `upsert_label`, `get_by_trade_id`, `list_labels`).
+  - `src/trading_bot/application/learning_post_mortem.py`: thêm `persist_trade_for_ai_retraining`, `list_persisted_samples`, `get_persisted_sample_by_trade_id` (giữ nguyên tương thích in-memory và bất biến không tự dựng `DatasetSample` khi thiếu lineage/nguồn).
+  - `src/trading_bot/admin/web_router.py`: route `/api/trades/{trade_id}/label-ai-retraining` và `/api/trades/{trade_id}/queue-ai-retraining` lưu bền vững qua `UnitOfWork` khi có `session_factory`.
+  - `scripts/ai5_build_training_bundles.py`: thêm `--warmup-bars` (mặc định `640`, khắc phục lỗi `QUALITY_NOT_READY: Feature 15m:atr_14 không READY` do `WARMUP_BARS=220` của `proposal_backtest.py` thấp hơn ngưỡng 600 nến của `FX-6` / `REPLAY_MAX_BARS_PER_TIMEFRAME=768`).
+  - `tests/unit/test_ai5_post_mortem_persistence.py` & `tests/e2e/test_ai5_post_mortem_persistence_e2e.py`.
+- **Phát hiện thực địa trên stack `crypidian-review` (workspace `crypidian-cards-v1`, `c486b52b-912a-446f-aeed-99685c06cad6`):**
+  - Đã dựng 5 bundle warmup `640` nến cho 5 coin thiếu (`AAVEUSDT`, `AEROUSDT`, `ARIAUSDT`, `ATOMUSDT`, `BTCUSDT`) và submit 5 job `TRAINING_BASE`.
+  - Khi chạy `learning_split_candidate stage` cho 15 trial đã hoàn tất (`2,912` lệnh `h03-v3-15m`), gate PostgreSQL `wp06_authorize_replay_training_bundle` từ chối với `WP06_TRAINING_REPLAY_CURRENT_POLICY_DENIED`. Nguyên nhân gốc: `source_policy_revision` của `BINANCE_USDM_REST` (khai báo từ 15–16/11) ghi `provider='BINANCE'`, trong khi `BacktestDatasetReplayBundle` và `wp06_authorize_replay_training_bundle` yêu cầu `policy_row.provider = bundle_row.rights_provider = 'BINANCE_USDM_REST'`; đồng thời `SourceRegistryEntry` bất biến cấm đổi `provider` sau khi đã khai báo.
+  - Không sửa/bypass DB; giữ nguyên `CRY-236` ở `In Progress` và ghi nhận phương án mở khóa cho owner: tạo nguồn/workspace mới khai báo `provider='BINANCE_USDM_REST'` ngay từ revision 1.
+- **Kiểm chứng:**
+  - `uv run ruff check` & `uv run ruff format --check` & `git diff --check`: sạch 100% (9 files).
+  - `uv run mypy` (3 file source mới/sửa): `Success: no issues found in 3 source files`.
+  - `uv run alembic heads`: `g1a2b3c4d5e6 (head)`.
+  - Unit tests (`tests/unit/test_learning_post_mortem.py`, `tests/unit/test_ai5_post_mortem_persistence.py`, `tests/unit/test_batch3_ops07_wp06f_ai5.py`, `tests/unit/test_learning_evaluation_cli.py`, `tests/unit/test_admin_reports_revamp.py`): **48 passed in 2.90s**.
+  - PostgreSQL Compose E2E (`tests/e2e/test_ai5_post_mortem_persistence_e2e.py`, `tests/e2e/test_learning_evaluation_cli.py`): **2 passed in 41.48s** (0 skipped).
+
 ### 2026-11-30 — CRY-79 [MI-5], CRY-486/487 [DATA-2/IND-4], CRY-30 [FX-8] & SIG/CK/RT Done: Tổng hợp các vòng cập nhật trên `dev`
 
 - **CRY-79 `[MI-5]` (`b32c7a89`, Done):** Triển khai `src/trading_bot/domain/market/hmm_regime.py` (`mi5-hmm-v1`) dùng Forward lọc nhân quả $P(s_t \mid x_{1..t})$, fit cửa sổ trượt quá khứ, reliability diagram / ECE / Brier, cổng ẩn % khi chưa hiệu chuẩn, endpoint `GET /admin/api/chart/regime-probabilities`, không chứa từ `quantum`, glossary mục `BS`. Kiểm chứng **126 passed in 7.03s**.

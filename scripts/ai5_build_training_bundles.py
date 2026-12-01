@@ -43,6 +43,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--symbols-from-plan", action="store_true")
     parser.add_argument("--release", default="h03-v3-15m")
     parser.add_argument("--days", type=int, default=185, help="Lookback nến đã lưu (ngày).")
+    parser.add_argument(
+        "--warmup-bars",
+        type=int,
+        default=640,
+        help="Số nến warmup tối thiểu trước evaluation_start (FX-6 cần >= 600).",
+    )
     parser.add_argument("--timeout", type=float, default=3600.0)
     args = parser.parse_args(argv)
     if "live" in args.project.lower() or "prod" in args.project.lower():
@@ -61,6 +67,7 @@ def main(argv: list[str] | None = None) -> int:
                 "symbols": symbols,
                 "release": args.release,
                 "days": args.days,
+                "warmup_bars": args.warmup_bars,
             },
             "code": Path(__file__).read_text(encoding="utf-8"),
         }
@@ -141,6 +148,7 @@ async def _container(state: dict[str, Any]) -> dict[str, Any]:
                         now=now,
                         manifest_schema_version=4,
                         lookback_days=int(state["days"]),
+                        warmup_bars=int(state["warmup_bars"]),
                     )
                     if isinstance(bundle, str):
                         results.append({"symbol": symbol, "status": "skipped", "detail": bundle})

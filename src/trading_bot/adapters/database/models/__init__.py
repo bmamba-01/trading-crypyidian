@@ -115,6 +115,9 @@ from trading_bot.adapters.database.models.learning_model_registry_entities impor
 from trading_bot.adapters.database.models.learning_paper_performance_entities import (
     LearningPaperPerformanceReportRecord,
 )
+from trading_bot.adapters.database.models.learning_post_mortem_entities import (
+    LearningPostMortemLabelRecord,
+)
 from trading_bot.adapters.database.models.learning_replay_training_receipt_entities import (
     LearningReplayTrainingReceiptRecord,
 )
@@ -341,6 +344,7 @@ __all__ = [
     "MfaRecoveryCode",
     "OutboxEvent",
     "PaperAccountSeed",
+    "LearningPostMortemLabelRecord",
     "OrderIntentRecord",
     "PaperEntryOperatorBlockRecord",
     "PaperExecutionCheckpointRecord",

@@ -3514,21 +3514,43 @@ async def ingest_trade_negative_sample(
     holding = _holding_duration_seconds(ledger_trade)
     if holding is not None:
         trade_payload["holding_duration_seconds"] = holding
+    session_factory = getattr(request.app.state, "session_factory", None) or getattr(
+        request.app.state, "database_session_factory", None
+    )
+    persisted = False
     try:
-        sample = service.ingest_trade_for_ai_retraining(
-            trade_payload,
-            override_reason=override_reason,
-            ingested_by=identity.email,
-        )
+        if session_factory is not None:
+            from trading_bot.application.outbox import UnitOfWork
+
+            async with UnitOfWork(
+                session_factory,
+                workspace_id=identity.principal.workspace_id,
+            ) as unit:
+                sample = await service.persist_trade_for_ai_retraining(
+                    session=unit.session,
+                    workspace_id=identity.principal.workspace_id,
+                    trade_dict=trade_payload,
+                    override_reason=override_reason,
+                    ingested_by=identity.email,
+                )
+            persisted = True
+        else:
+            sample = service.ingest_trade_for_ai_retraining(
+                trade_payload,
+                override_reason=override_reason,
+                ingested_by=identity.email,
+            )
     except ValueError as error:
         raise HTTPException(
             status_code=422, detail="Thiếu cặp giao dịch hoặc hướng lệnh của ca cần gắn nhãn."
         ) from error
     return {
         "status": "success",
+        "persisted": persisted,
         "message": (
-            "Đã tiếp nhận ca sai lệch để rà soát; nhãn chỉ lưu tạm trong phiên chạy, "
-            "chưa vào dữ liệu huấn luyện."
+            "Đã lưu bền nhãn rà soát hậu kiểm; ca giao dịch sẵn sàng cho quy trình đối soát AI."
+            if persisted
+            else "Đã tiếp nhận ca sai lệch để rà soát; nhãn chỉ lưu tạm trong phiên chạy."
         ),
         "sample": sample.as_dict(),
     }
@@ -4184,6 +4206,38 @@ async def market_regime_probabilities_api(
             bot_id=bot_id,
             symbol=chart_symbol,
             timeframe=timeframe,
+            limit=limit,
+        )
+    except BotReportError as error:
+        raise _report_http_error(error) from error
+    return {"status": "ok"} | payload
+
+
+@router.get("/api/chart/strategy-diagnostics", dependencies=[_CHART_API_POLICY])
+async def market_strategy_diagnostics_api(
+    request: Request,
+    response: Response,
+    identity: Annotated[AuthIdentity, Depends(current_identity)],
+    bot_id: UUID,
+    symbol: str,
+    timeframe: str = MARKET_CHART_DEFAULT_TIMEFRAME,
+    strategy_id: str | None = None,
+    limit: Annotated[int, Query(ge=60, le=MARKET_CHART_MAX_LIMIT)] = 480,
+) -> dict[str, Any]:
+    """Đèn chế độ thị trường MI-3 (CRY-77) và cảnh báo OOD MI-4 (CRY-78); chỉ đọc."""
+    response.headers["Cache-Control"] = "no-store"
+    if timeframe not in MARKET_CHART_INTERVAL_SECONDS:
+        raise HTTPException(status_code=422, detail="Khung biểu đồ không được hỗ trợ.")
+    chart_symbol = _chart_symbol(symbol)
+    if chart_symbol is None:
+        raise HTTPException(status_code=422, detail="Thiếu mã giao dịch (symbol).")
+    try:
+        payload = await _reporting_service(request).get_strategy_diagnostics(
+            identity.principal,
+            bot_id=bot_id,
+            symbol=chart_symbol,
+            timeframe=timeframe,
+            strategy_id=strategy_id,
             limit=limit,
         )
     except BotReportError as error:

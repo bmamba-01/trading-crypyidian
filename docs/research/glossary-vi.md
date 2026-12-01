@@ -1229,6 +1229,18 @@ Bảng nguồn cho bộ fixture `tests/unit/test_cry241_golden_feature_formulas.
 | Rolling Calibration / Reliability Diagram | Hiệu chuẩn cuốn chiếu / Biểu đồ độ tin cậy | Phương pháp kiểm định chất lượng xác suất dự báo trên dữ liệu ngoài mẫu (OOS) quá khứ bằng cách gom các dự báo vào các bin độ tự tin `[0, 1]` và đối chiếu độ tự tin trung bình với tần suất đúng quan sát được (`observed_accuracy`) kèm Brier score. Là cổng bắt buộc trước khi hiển thị phần trăm xác suất chi tiết; khi chưa hiệu chuẩn, lớp trình bày chỉ hiển thị hạng định tính (`cao` / `trung bình` / `thấp`). | [hmm_regime.py](../../src/trading_bot/domain/market/hmm_regime.py) · [Guo et al. (2017) — On Calibration of Modern Neural Networks](https://arxiv.org/abs/1706.04599) (kiểm tra 30/11/2026) |
 | Expected Calibration Error (ECE) | Sai số hiệu chuẩn kỳ vọng (ECE) | Thước đo vô hướng đánh giá độ lệch trung bình có trọng số giữa độ chính xác quan sát và độ tự tin dự báo trên $M$ bin của biểu đồ độ tin cậy: $\sum_{m=1}^{M} \frac{n_m}{N} \lvert \text{acc}(B_m) - \text{conf}(B_m) \rvert$. Xác suất lọc chỉ mở khóa hiển thị phần trăm khi đủ mẫu tối thiểu và $\text{ECE} \le \text{max\_ece}$. | [hmm_regime.py](../../src/trading_bot/domain/market/hmm_regime.py) · [Guo et al. (2017)](https://arxiv.org/abs/1706.04599) (kiểm tra 30/11/2026) |
 
+## BT. Đèn chế độ thị trường theo chiến lược (MI-3/CRY-77, 01/12/2026)
+
+| Thuật ngữ (EN) | Tiếng Việt | Định nghĩa và giới hạn | Nguồn |
+|---|---|---|---|
+| Strategy Regime Light | Đèn chế độ thị trường theo chiến lược | Đèn báo Xanh (`GREEN` — Thuận lợi), Vàng (`YELLOW` — Chuyển tiếp) hoặc Đỏ (`RED` — Không thuận lợi) chỉ đọc trực tiếp các điều kiện bối cảnh đã khai báo của từng họ chiến lược (ví dụ nhóm xu hướng: `ADX(14) >= 20` và đồng thuận phía `EMA200`; nhóm hồi quy: `ADX(14) < 18` và `ER(40) < 0.25`) kèm thời gian duy trì trạng thái hiện tại (`duration_bars`, `duration_seconds`). Không phải mô hình dự báo xu hướng tương lai. | [strategy_regime_light.py](../../src/trading_bot/domain/market/strategy_regime_light.py) · [2026-11-14-feature-survey-and-manager-insights.md](../superpowers/plans/2026-11-14-feature-survey-and-manager-insights.md) |
+
+## BU. Giám sát ngoài vùng đã kiểm thử — OOD (MI-4/CRY-78, 01/12/2026)
+
+| Thuật ngữ (EN) | Tiếng Việt | Định nghĩa và giới hạn | Nguồn |
+|---|---|---|---|
+| Out-of-Distribution (OOD) Regime Warning | Cảnh báo ngoài vùng đã kiểm thử | Chỉ báo so sánh biến động (`ATR%`), sức mạnh xu hướng (`ADX(14)`) và độ lớn `funding rate` hiện tại với phân phối thực nghiệm trong giai đoạn backtest/PAPER (`BT-1`) theo phân vị (`percentile` $0\text{–}100$). Khi một trục vượt ngưỡng đuôi (mặc định phân vị $\ge 95$), hệ thống phát cảnh báo rằng kết quả kiểm thử quá khứ có thể không còn đại diện; fail-closed về `INSUFFICIENT_REFERENCE` nếu mẫu tham chiếu $< 30$. Không tự động tắt bot hay sửa tham số. | [ood_monitor.py](../../src/trading_bot/domain/market/ood_monitor.py) · [2026-11-14-feature-survey-and-manager-insights.md](../superpowers/plans/2026-11-14-feature-survey-and-manager-insights.md) |
+
 
 
 Bảng này đã phủ golden fixture cho mọi công thức `FeatureCalculator` (kể cả MACD và z-score inclusive). Chữ ký semantic review của owner vẫn chờ — fixture này chỉ là bằng chứng đối chiếu kỹ thuật, không thay thế reviewers.

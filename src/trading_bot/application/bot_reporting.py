@@ -1268,6 +1268,84 @@ class BotReportingService:
             **assessment.to_dict(),
         }
 
+    async def get_strategy_diagnostics(
+        self,
+        principal: Principal,
+        *,
+        bot_id: UUID,
+        symbol: str,
+        timeframe: str,
+        strategy_id: str | None = None,
+        limit: int = 480,
+    ) -> dict[str, Any]:
+        """Đèn chế độ chiến lược (MI-3 / CRY-77) và cảnh báo OOD theo phân vị (MI-4 / CRY-78)."""
+        from trading_bot.domain.market.ood_monitor import (
+            assess_ood_against_reference,
+            build_ood_reference_from_bars,
+        )
+        from trading_bot.domain.market.strategy_regime_light import evaluate_strategy_regime_light
+
+        bars = await self.get_market_bars(
+            principal,
+            bot_id=bot_id,
+            symbol=symbol,
+            timeframe=timeframe,
+            limit=limit,
+        )
+        higher_bars: tuple[Any, ...] = ()
+        if timeframe in {"1m", "3m", "5m", "15m", "30m", "1h"}:
+            higher_tf = "4h" if timeframe in {"15m", "30m", "1h"} else "15m"
+            try:
+                higher_bars = await self.get_market_bars(
+                    principal,
+                    bot_id=bot_id,
+                    symbol=symbol,
+                    timeframe=higher_tf,
+                    limit=240,
+                )
+            except BotReportError:
+                higher_bars = ()
+
+        resolved_strategy = strategy_id
+        if not resolved_strategy:
+            try:
+                now_utc = datetime.now(UTC)
+                resolved_strategy = (
+                    await self.get_bot_detail(
+                        BotReportQuery(
+                            scope=ReportScope.BOT,
+                            workspace_id=principal.workspace_id,
+                            bot_id=bot_id,
+                            start=now_utc - timedelta(days=1),
+                            end=now_utc,
+                        ),
+                        principal,
+                    )
+                ).strategy_release_id
+            except BotReportError:
+                resolved_strategy = "h01-v1"
+
+        regime_light = evaluate_strategy_regime_light(
+            bars,
+            strategy_id=resolved_strategy or "h01-v1",
+            higher_bars=higher_bars,
+        )
+        # Dùng cửa sổ lịch sử quá khứ (tách 15 nến gần nhất) làm phân phối tham chiếu khi
+        # chưa gắn bundle BT-1 riêng; giữ fail-closed nếu chưa đủ mẫu tối thiểu.
+        ref_bars = bars[:-15] if len(bars) > 45 else bars
+        ref = build_ood_reference_from_bars(
+            ref_bars,
+            window_label=f"Lịch sử {timeframe} ({len(ref_bars)} nến)",
+        )
+        ood = assess_ood_against_reference(bars, reference=ref)
+        return {
+            "symbol": symbol,
+            "timeframe": timeframe,
+            "strategy_id": resolved_strategy or "h01-v1",
+            "regime_light": regime_light.to_dict(),
+            "ood_assessment": ood.to_dict(),
+        }
+
     async def get_dashboard_reports(
         self,
         query: BotReportQuery,
