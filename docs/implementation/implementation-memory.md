@@ -13,6 +13,18 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
 
 ## Nhật ký các vòng
 
+### 2026-12-01 — CRY-74 [IND-6] Done: Lớp hiển thị tùy chọn Supertrend & Ichimoku trên /admin/chart
+- **Phạm vi & quyết định:**
+  - `src/trading_bot/domain/market/chart_overlays.py`: cài đặt `supertrend_overlay(period=10, multiplier=3.0)` (dùng ATR Wilder từ `features.atr`) và `ichimoku_overlay(9/26/52, displacement=26)` với phiên bản công thức `IND6_DISPLAY_FORMULA_VERSION = "ind6-v1"`. Tách khỏi `FEATURES_BY_RELEASE` và strategy rule để giữ nguyên tắc **chỉ hiển thị**.
+  - `src/trading_bot/application/market_chart.py`: thêm `supertrend_up`/`supertrend_down` (dùng `_series_with_gaps` giữ whitespace `{time}` để LineSeries ngắt đoạn khi đổi chiều), `ichimoku_tenkan`/`ichimoku_kijun`/`ichimoku_senkou_a`/`ichimoku_senkou_b`/`ichimoku_chikou` vào `payload["lines"]` và `"ind6_display"` vào `formula_versions`.
+  - `src/trading_bot/templates/admin/market_chart.html`, `src/trading_bot/static/market-chart.js`, `src/trading_bot/static/pages/chart.css`: thêm 2 toggle mặc định **tắt (`false`)** là `supertrend` và `ichimoku`, bổ sung chú giải tiếng Việt nêu rõ `Chikou Span` vẽ giá hiện tại lùi 26 nến — chỉ để tham khảo trực quan, không dùng làm tín hiệu tại nến quá khứ và không đưa vào rule.
+  - `docs/research/glossary-vi.md`: bổ sung mục `BV` định nghĩa EN→VI `Supertrend` và `Ichimoku Cloud` kèm nguồn TradingView / StockCharts (kiểm tra 01/12/2026).
+- **Kiểm tra:**
+  - `uv run mypy src/trading_bot/domain/market/chart_overlays.py src/trading_bot/application/market_chart.py`: 0 issues.
+  - `uv run ruff format --check` & `uv run ruff check` (3 files Python): pass.
+  - `uv run pytest tests/unit/test_ind6_chart_overlays.py tests/unit/test_admin_market_chart.py tests/unit/test_ck3_ob_multi_timeframe.py -q`: `37 passed in 5.94s`.
+  - `uv run pytest tests/e2e/test_admin_market_chart_playwright.py -q`: `6 passed in 42.54s` (0 skipped).
+
 ### 2026-12-01 — CRY-480 [WP-04F/Task2] Done: Fan-out và retry delivery at-least-once theo từng Owner
 
 - **Thay đổi:**

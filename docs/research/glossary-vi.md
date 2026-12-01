@@ -1242,6 +1242,13 @@ Bảng nguồn cho bộ fixture `tests/unit/test_cry241_golden_feature_formulas.
 |---|---|---|---|
 | Out-of-Distribution (OOD) Regime Warning | Cảnh báo ngoài vùng đã kiểm thử | Chỉ báo so sánh biến động (`ATR%`), sức mạnh xu hướng (`ADX(14)`) và độ lớn `funding rate` hiện tại với phân phối thực nghiệm trong giai đoạn backtest/PAPER (`BT-1`) theo phân vị (`percentile` $0\text{–}100$). Khi một trục vượt ngưỡng đuôi (mặc định phân vị $\ge 95$), hệ thống phát cảnh báo rằng kết quả kiểm thử quá khứ có thể không còn đại diện; fail-closed về `INSUFFICIENT_REFERENCE` nếu mẫu tham chiếu $< 30$. Không tự động tắt bot hay sửa tham số. | [ood_monitor.py](../../src/trading_bot/domain/market/ood_monitor.py) · [2026-11-14-feature-survey-and-manager-insights.md](../superpowers/plans/2026-11-14-feature-survey-and-manager-insights.md) |
 
+## BV. Chỉ báo hiển thị đồ thị tùy chọn (IND-6/CRY-74, 01/12/2026)
+
+| Thuật ngữ (EN) | Tiếng Việt | Định nghĩa và giới hạn | Nguồn |
+|---|---|---|---|
+| Supertrend | Chỉ báo Supertrend | Lớp chỉ báo bám xu hướng dựa trên dải `HL2 ± multiplier × ATR(10)` (mặc định `period=10`, `multiplier=3.0`). Trên Crypidian chỉ là lớp hiển thị tùy chọn (mặc định tắt) trên `/admin/chart`, không đưa vào rule giao dịch. | [chart_overlays.py](../../src/trading_bot/domain/market/chart_overlays.py) · [TradingView Supertrend Reference](https://www.tradingview.com/support/solutions/43000634738-supertrend/) (kiểm tra 01/12/2026) |
+| Ichimoku Cloud (Tenkan-sen / Kijun-sen / Senkou Span A & B / Chikou Span) | Mây Ichimoku (Đường chuyển đổi / Đường cơ sở / Đường dẫn A & B / Đường trễ) | Hệ thống cân bằng gồm `Tenkan-sen` (trung bình đỉnh/đáy 9 kỳ), `Kijun-sen` (26 kỳ), `Senkou Span A/B` (dịch tiến 26 nến tạo mây) và `Chikou Span` (giá đóng cửa hiện tại vẽ lùi 26 nến). **Giới hạn bắt buộc:** `Chikou Span` chỉ để tham khảo trực quan trên `/admin/chart` (mặc định tắt), tuyệt đối không dùng làm tín hiệu tại nến quá khứ (lookahead bias) và không đưa vào rule. | [chart_overlays.py](../../src/trading_bot/domain/market/chart_overlays.py) · [StockCharts Ichimoku Cloud](https://school.stockcharts.com/doku.php?id=technical_indicators:ichimoku_cloud) (kiểm tra 01/12/2026) |
+
 
 
 Bảng này đã phủ golden fixture cho mọi công thức `FeatureCalculator` (kể cả MACD và z-score inclusive). Chữ ký semantic review của owner vẫn chờ — fixture này chỉ là bằng chứng đối chiếu kỹ thuật, không thay thế reviewers.

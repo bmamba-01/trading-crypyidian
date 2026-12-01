@@ -565,6 +565,39 @@
     ...lineOptions(colors.vwap, "VWAP"),
     lineStyle: LWC.LineStyle?.Dashed ?? 2,
   });
+  const supertrendUp = chart.addSeries(LWC.LineSeries, {
+    ...lineOptions("#10B981", "Supertrend +"),
+    lineWidth: 2,
+    visible: false,
+  });
+  const supertrendDown = chart.addSeries(LWC.LineSeries, {
+    ...lineOptions("#EF4444", "Supertrend -"),
+    lineWidth: 2,
+    visible: false,
+  });
+  const ichimokuTenkan = chart.addSeries(LWC.LineSeries, {
+    ...lineOptions("#2563EB", "Tenkan 9"),
+    visible: false,
+  });
+  const ichimokuKijun = chart.addSeries(LWC.LineSeries, {
+    ...lineOptions("#DC2626", "Kijun 26"),
+    visible: false,
+  });
+  const ichimokuSenkouA = chart.addSeries(LWC.LineSeries, {
+    ...lineOptions("#16A34A", "Senkou A"),
+    lineStyle: LWC.LineStyle?.Dashed ?? 2,
+    visible: false,
+  });
+  const ichimokuSenkouB = chart.addSeries(LWC.LineSeries, {
+    ...lineOptions("#EA580C", "Senkou B"),
+    lineStyle: LWC.LineStyle?.Dashed ?? 2,
+    visible: false,
+  });
+  const ichimokuChikou = chart.addSeries(LWC.LineSeries, {
+    ...lineOptions("#9333EA", "Chikou -26"),
+    lineStyle: LWC.LineStyle?.Dotted ?? 1,
+    visible: false,
+  });
   const markers = LWC.createSeriesMarkers(candles, []);
   const sessions = new SessionBoxes("bottom");
   const levels = new LiquidityLevels("top");
@@ -993,6 +1026,15 @@
     ema20.applyOptions({ visible: layerOn("ema") });
     ema50.applyOptions({ visible: layerOn("ema") });
     vwap.applyOptions({ visible: layerOn("vwap") });
+    const supertrendOn = layerOn("supertrend");
+    supertrendUp.applyOptions({ visible: supertrendOn });
+    supertrendDown.applyOptions({ visible: supertrendOn });
+    const ichimokuOn = layerOn("ichimoku");
+    ichimokuTenkan.applyOptions({ visible: ichimokuOn });
+    ichimokuKijun.applyOptions({ visible: ichimokuOn });
+    ichimokuSenkouA.applyOptions({ visible: ichimokuOn });
+    ichimokuSenkouB.applyOptions({ visible: ichimokuOn });
+    ichimokuChikou.applyOptions({ visible: ichimokuOn });
     sessions.set(p.sessions, layerOn("sessions"));
     levels.set(p.levels, layerOn("levels"));
     trendlines.set(p.trendlines, layerOn("trendlines"));
@@ -1029,6 +1071,13 @@
     ema20.setData(p.lines.ema_20 || []);
     ema50.setData(p.lines.ema_50 || []);
     vwap.setData(p.lines.session_vwap || []);
+    supertrendUp.setData(p.lines.supertrend_up || []);
+    supertrendDown.setData(p.lines.supertrend_down || []);
+    ichimokuTenkan.setData(p.lines.ichimoku_tenkan || []);
+    ichimokuKijun.setData(p.lines.ichimoku_kijun || []);
+    ichimokuSenkouA.setData(p.lines.ichimoku_senkou_a || []);
+    ichimokuSenkouB.setData(p.lines.ichimoku_senkou_b || []);
+    ichimokuChikou.setData(p.lines.ichimoku_chikou || []);
     for (const sub of subCharts) sub.update(p);
     applyLayers();
     if (firstRender && p.bars.length > 0) {

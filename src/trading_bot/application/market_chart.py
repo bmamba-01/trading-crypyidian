@@ -13,6 +13,11 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from trading_bot.domain.market.bar_source_policy import REAL_BAR_SOURCES
+from trading_bot.domain.market.chart_overlays import (
+    IND6_DISPLAY_FORMULA_VERSION,
+    ichimoku_overlay,
+    supertrend_overlay,
+)
 from trading_bot.domain.market.features import atr, ema, macd, rsi, vwap
 from trading_bot.domain.market.ict import (
     ICT_FORMULA_VERSION,
@@ -143,6 +148,16 @@ def _series(times: Sequence[int], values: Sequence[float | None]) -> list[dict[s
         {"time": time, "value": round(value, 10)}
         for time, value in zip(times, values, strict=True)
         if value is not None
+    ]
+
+
+def _series_with_gaps(
+    times: Sequence[int], values: Sequence[float | None]
+) -> list[dict[str, float | int]]:
+    """Giữ điểm whitespace ``{"time": t}`` tại vị trí ``None`` để LineSeries ngắt đoạn."""
+    return [
+        {"time": time, "value": round(value, 10)} if value is not None else {"time": time}
+        for time, value in zip(times, values, strict=True)
     ]
 
 
@@ -503,6 +518,7 @@ def build_market_chart_payload(
             "tpo": TPO_FORMULA_VERSION,
             "vsa": VSA_FORMULA_VERSION,
             "zigzag": ZIGZAG_FORMULA_VERSION,
+            "ind6_display": IND6_DISPLAY_FORMULA_VERSION,
         },
         "bars": [],
         "volume": [],
@@ -577,10 +593,29 @@ def build_market_chart_payload(
         }
         for i, (t, v, o, c) in enumerate(zip(times, volumes, opens, closes, strict=True))
     ]
+    st_up, st_down = supertrend_overlay(highs, lows, closes)
+    ichi = ichimoku_overlay(times, highs, lows, closes, interval_seconds=interval_seconds)
     payload["lines"] = {
         "ema_20": _series(times, ema(closes, 20)),
         "ema_50": _series(times, ema(closes, 50)),
         "session_vwap": _series(times, _session_vwap(times, bars)),
+        "supertrend_up": _series_with_gaps(times, st_up),
+        "supertrend_down": _series_with_gaps(times, st_down),
+        "ichimoku_tenkan": [
+            {"time": pt["time"], "value": round(float(pt["value"]), 10)} for pt in ichi["tenkan"]
+        ],
+        "ichimoku_kijun": [
+            {"time": pt["time"], "value": round(float(pt["value"]), 10)} for pt in ichi["kijun"]
+        ],
+        "ichimoku_senkou_a": [
+            {"time": pt["time"], "value": round(float(pt["value"]), 10)} for pt in ichi["senkou_a"]
+        ],
+        "ichimoku_senkou_b": [
+            {"time": pt["time"], "value": round(float(pt["value"]), 10)} for pt in ichi["senkou_b"]
+        ],
+        "ichimoku_chikou": [
+            {"time": pt["time"], "value": round(float(pt["value"]), 10)} for pt in ichi["chikou"]
+        ],
     }
     macd_line, signal_line, histogram = macd(closes)
     payload["panes"] = {
