@@ -13,6 +13,23 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
 
 ## Nhật ký các vòng
 
+### 2026-12-01 — CRY-472 [SEC-21/Task3] Done: API inbox và giao diện phê duyệt độc lập theo scope
+- **Bối cảnh & Mục tiêu:** Mở API HTTP và trang Admin Web `/admin/approvals` để maker lập/hủy yêu cầu, checker độc lập xem chi tiết đã khử nhạy cảm và phê duyệt/từ chối qua step-up SEC-20; tuyệt đối không gắn trên `trading-runtime`.
+- **Thay đổi đã thực hiện:**
+  - `src/trading_bot/admin/approval_schemas.py`: Tạo schema `CreateApprovalRequest` (`extra="forbid"`, chỉ nhận resource reference/revision/reason, không nhận raw payload), `ApprovalDecisionRequest`, `ApprovalCancelRequest`, `ApprovalSummaryItem`, `ApprovalDetailResponse`, `ApprovalListResponse`.
+  - `src/trading_bot/admin/approval_router.py`: Tạo `api_router` (`/api/v1/approvals`: `POST ""`, `GET ""` phân trang/lọc status/scope, `GET /{approval_id}`, `POST /{approval_id}/decision`, `POST /{approval_id}/cancel`) và `html_router` (`GET /admin/approvals`); server tự resolve payload từ DB (`_resolve_server_target`), kiểm tra CSRF, trích xuất SEC-20 step-up từ header hoặc body, và tính `can_decide`/`can_cancel` ở backend.
+  - `src/trading_bot/templates/admin/approvals.html`, `src/trading_bot/static/approvals.js`, `src/trading_bot/templates/admin/base.html`: Tạo giao diện hộp thư phê duyệt phân biệt rõ `STALE` và `CANCELLED`, ẩn nút tự duyệt đối với maker, hiển thị payload đã `[REDACTED]`, hash prefix, expiry và hỗ trợ tạo SEC-20 challenge + gửi decision/cancel từ trình duyệt.
+  - `src/trading_bot/app.py`: Khởi tạo `app.state.approval_service` và mount `approval_api_router` + `approval_html_router` chỉ khi `admin_web_role` là True.
+  - `tests/unit/test_sec21_approval_api.py` và `tests/e2e/test_sec21_approval_inbox_playwright.py`: Kiểm tra route không mount trên runtime, auth/CSRF/schema `extra="forbid"`, phân trang, redaction, step-up header/challenge, 403/404/409 và luồng trình duyệt thật Chromium không lỗi CSP.
+- **Lỗi gặp & cách xử lý:** Trong Playwright E2E phát hiện `ApprovalRequestSnapshot` dùng `slots=True` nên không có `__dict__` (đổi sang `dataclasses.replace`) và `_StubChallengeService.create_challenge` thiếu tham số `ttl_seconds` mà `auth_router` truyền vào; đã bổ sung và xác nhận pass 100%.
+- **Kiểm chứng:**
+  - `uv run mypy src/trading_bot/admin/approval_schemas.py src/trading_bot/admin/approval_router.py` -> `Success: no issues found in 2 source files`.
+  - `uv run ruff format --check` & `uv run ruff check` -> `All checks passed!`.
+  - `uv run pytest tests/unit/test_sec21_approval_api.py -q` -> `4 passed in 2.05s`.
+  - `uv run pytest tests/e2e/test_sec21_approval_inbox_playwright.py -q` -> `1 passed in 4.94s`.
+  - `uv run alembic heads` -> `h1b2c3d4e5f6 (head)`.
+- **Việc còn mở:** Mở khoá `CRY-473`..`CRY-477` (`[SEC-21/Task4..8]`: gắn approval vào settings, risk appetite, bot overlay, strategy release, role/BotGrant, runtime release/flatten).
+
 ### 2026-12-01 — CRY-471 [SEC-21/Task2] Done: Service approval dùng chung, risk policy và state machine
 - **Bối cảnh & Mục tiêu:** Triển khai lớp domain, repository và service approval dùng chung cho toàn bộ các module `SEC-21` (`CRY-472`..`CRY-477`): phân loại rủi ro fail-closed, canonical JSON + SHA-256, state machine hợp lệ, kiểm tra DB `ACTIVE` membership/user, SEC-20 step-up, khóa hàng `FOR UPDATE` tiêu thụ một lần và ghi bền vững `STALE`/`EXPIRED` trước khi trả `409`.
 - **Thay đổi đã thực hiện:**

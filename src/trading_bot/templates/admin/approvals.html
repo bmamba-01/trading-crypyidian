@@ -1,0 +1,179 @@
+{% extends "admin/base.html" %}
+{% block title %}Hộp thư phê duyệt | Crypidian{% endblock %}
+{% block heading %}Hộp thư phê duyệt độc lập (SEC-21){% endblock %}
+{% block content %}
+<div class="container-fluid px-0" id="approval-inbox-root" data-csrf-token="{{ csrf_token }}">
+  <div class="alert alert-info mb-3" role="note">
+    <strong>Nguyên tắc maker-checker:</strong> Mọi thay đổi làm tăng rủi ro đều bắt buộc có người duyệt độc lập (khác người lập) và xác thực step-up SEC-20. Hệ thống phân biệt rõ trạng thái <code>STALE</code> (đối tượng đã thay đổi sau khi duyệt) và <code>CANCELLED</code> (người lập chủ động hủy).
+  </div>
+
+  <p id="approval-status-msg" class="text-muted mb-2" role="status" aria-live="polite">
+    Tổng cộng {{ total }} yêu cầu trong không gian làm việc.
+  </p>
+  <p id="approval-error-msg" class="alert alert-danger" role="alert" hidden></p>
+
+  <form method="get" action="/admin/approvals" class="row g-2 align-items-end mb-3" id="approval-filter-form">
+    <div class="col-md-3">
+      <label for="filter-status" class="form-label">Trạng thái</label>
+      <select id="filter-status" name="status" class="form-select">
+        <option value="" {% if not filter_status %}selected{% endif %}>Tất cả trạng thái</option>
+        <option value="PENDING" {% if filter_status == "PENDING" %}selected{% endif %}>PENDING (Chờ duyệt)</option>
+        <option value="APPROVED" {% if filter_status == "APPROVED" %}selected{% endif %}>APPROVED (Đã duyệt)</option>
+        <option value="CONSUMED" {% if filter_status == "CONSUMED" %}selected{% endif %}>CONSUMED (Đã thực thi)</option>
+        <option value="REJECTED" {% if filter_status == "REJECTED" %}selected{% endif %}>REJECTED (Từ chối)</option>
+        <option value="STALE" {% if filter_status == "STALE" %}selected{% endif %}>STALE (Hết hiệu lực do đổi đối tượng)</option>
+        <option value="CANCELLED" {% if filter_status == "CANCELLED" %}selected{% endif %}>CANCELLED (Đã hủy)</option>
+        <option value="EXPIRED" {% if filter_status == "EXPIRED" %}selected{% endif %}>EXPIRED (Quá hạn)</option>
+      </select>
+    </div>
+    <div class="col-md-3">
+      <label for="filter-subject-type" class="form-label">Phạm vi đối tượng</label>
+      <input id="filter-subject-type" name="subject_type" type="text" class="form-control" value="{{ filter_subject_type }}" placeholder="vd: workspace_settings_version">
+    </div>
+    <div class="col-md-2">
+      <button type="submit" class="btn btn-primary">Lọc hộp thư</button>
+    </div>
+  </form>
+
+  <div class="row g-3">
+    <div class="col-lg-6">
+      <div class="card">
+        <div class="card-header d-flex justify-content-between align-items-center">
+          <span>Danh sách yêu cầu</span>
+          <span class="badge bg-secondary">{{ items | length }} / {{ total }}</span>
+        </div>
+        <div class="list-group list-group-flush" id="approval-list">
+          {% if items %}
+            {% for item in items %}
+              <a href="/admin/approvals?selected_id={{ item.id }}{% if filter_status %}&status={{ filter_status }}{% endif %}{% if filter_subject_type %}&subject_type={{ filter_subject_type }}{% endif %}"
+                 class="list-group-item list-group-item-action {% if selected and selected.id == item.id %}active{% endif %}"
+                 data-approval-row="{{ item.id }}">
+                <div class="d-flex w-100 justify-content-between align-items-center">
+                  <strong>{{ item.action }}</strong>
+                  {% if item.status == "STALE" %}
+                    <span class="badge bg-warning text-dark" data-status-badge="STALE">STALE — Lệch phiên bản</span>
+                  {% elif item.status == "CANCELLED" %}
+                    <span class="badge bg-secondary" data-status-badge="CANCELLED">CANCELLED — Đã hủy</span>
+                  {% elif item.status == "APPROVED" %}
+                    <span class="badge bg-success" data-status-badge="APPROVED">APPROVED</span>
+                  {% elif item.status == "REJECTED" %}
+                    <span class="badge bg-danger" data-status-badge="REJECTED">REJECTED</span>
+                  {% elif item.status == "CONSUMED" %}
+                    <span class="badge bg-info text-dark" data-status-badge="CONSUMED">CONSUMED</span>
+                  {% elif item.status == "EXPIRED" %}
+                    <span class="badge bg-dark" data-status-badge="EXPIRED">EXPIRED</span>
+                  {% else %}
+                    <span class="badge bg-primary" data-status-badge="PENDING">PENDING</span>
+                  {% endif %}
+                </div>
+                <div class="small mt-1">
+                  <span>Phạm vi: <code>{{ item.subject_type }}</code> ({{ item.environment }})</span> ·
+                  <span>Hash: <code>{{ item.payload_hash_prefix }}</code></span>
+                </div>
+                <div class="small opacity-75">Lý do: {{ item.reason or "—" }}</div>
+              </a>
+            {% endfor %}
+          {% else %}
+            <div class="list-group-item text-muted">Không có yêu cầu phê duyệt nào khớp bộ lọc.</div>
+          {% endif %}
+        </div>
+        <div class="card-footer d-flex justify-content-between">
+          {% if offset > 0 %}
+            <a class="btn btn-sm btn-outline-secondary" href="/admin/approvals?offset={{ [0, offset - limit] | max }}&limit={{ limit }}{% if filter_status %}&status={{ filter_status }}{% endif %}">Trang trước</a>
+          {% else %}
+            <span></span>
+          {% endif %}
+          {% if has_more %}
+            <a class="btn btn-sm btn-outline-secondary" href="/admin/approvals?offset={{ offset + limit }}&limit={{ limit }}{% if filter_status %}&status={{ filter_status }}{% endif %}">Trang sau</a>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+
+    <div class="col-lg-6">
+      {% if selected %}
+        <div class="card" id="approval-detail-card" data-approval-id="{{ selected.id }}" data-action="{{ selected.action }}" data-payload-hash="{{ selected.payload_hash_prefix }}" data-payload-hash-full="{{ selected.payload_hash }}">
+          <div class="card-header d-flex justify-content-between align-items-center">
+            <span>Chi tiết yêu cầu <code>{{ selected.id }}</code></span>
+            <span class="badge bg-dark" id="detail-status-badge">{{ selected.status }}</span>
+          </div>
+          <div class="card-body">
+            <dl class="row mb-3">
+              <dt class="col-sm-4">Hành động</dt>
+              <dd class="col-sm-8"><code>{{ selected.action }}</code> ({{ selected.environment }})</dd>
+
+              <dt class="col-sm-4">Người lập (Maker)</dt>
+              <dd class="col-sm-8"><code>{{ selected.requested_by }}</code></dd>
+
+              <dt class="col-sm-4">Phạm vi đối tượng</dt>
+              <dd class="col-sm-8"><code>{{ selected.subject_type }}</code> / <code>{{ selected.subject_id }}</code></dd>
+
+              <dt class="col-sm-4">Revision kỳ vọng</dt>
+              <dd class="col-sm-8">{{ selected.expected_revision if selected.expected_revision is not none else "—" }}</dd>
+
+              <dt class="col-sm-4">Hash prefix</dt>
+              <dd class="col-sm-8"><code id="detail-hash-prefix">{{ selected.payload_hash_prefix }}</code></dd>
+
+              <dt class="col-sm-4">Hạn phê duyệt</dt>
+              <dd class="col-sm-8">{{ selected.expires_at.isoformat() if selected.expires_at else "—" }}</dd>
+
+              <dt class="col-sm-4">Lý do đề xuất</dt>
+              <dd class="col-sm-8">{{ selected.reason or "—" }}</dd>
+
+              <dt class="col-sm-4">Lý do quyết định</dt>
+              <dd class="col-sm-8">{{ selected.decision_reason or "—" }}</dd>
+            </dl>
+
+            <h6>Payload chuẩn hóa (đã khử dữ liệu nhạy cảm)</h6>
+            <pre id="detail-canonical-payload" class="p-2 rounded border small">{{ selected.canonical_payload | tojson(indent=2) }}</pre>
+
+            {% if selected.can_decide %}
+              <hr>
+              <form id="approval-decision-form" class="mt-3">
+                <h6>Phê duyệt / Từ chối (Checker độc lập + Step-Up SEC-20)</h6>
+                <div class="mb-2">
+                  <label for="decision-reason" class="form-label">Lý do quyết định</label>
+                  <input id="decision-reason" name="reason" type="text" class="form-control" required placeholder="Ghi rõ lý do phê duyệt hoặc từ chối">
+                </div>
+                <div class="row g-2 mb-3">
+                  <div class="col-md-6">
+                    <label for="decision-challenge-id" class="form-label">Challenge ID (tùy chọn nếu nhập TOTP)</label>
+                    <input id="decision-challenge-id" name="challenge_id" type="text" class="form-control" placeholder="UUID challenge SEC-20">
+                  </div>
+                  <div class="col-md-6">
+                    <label for="decision-totp-code" class="form-label">Mã TOTP Step-Up</label>
+                    <input id="decision-totp-code" name="code" type="text" class="form-control" placeholder="6 chữ số TOTP">
+                  </div>
+                </div>
+                <div class="d-flex gap-2">
+                  <button type="button" class="btn btn-success" id="btn-approve-request" data-decision="APPROVE">Phê duyệt (APPROVE)</button>
+                  <button type="button" class="btn btn-danger" id="btn-reject-request" data-decision="REJECT">Từ chối (REJECT)</button>
+                </div>
+              </form>
+            {% elif selected.status == "PENDING" %}
+              <div class="alert alert-warning mt-3" id="maker-self-approval-notice">
+                Bạn là người lập yêu cầu hoặc không đủ quyền checker cho hành động này — không thể tự phê duyệt.
+              </div>
+            {% endif %}
+
+            {% if selected.can_cancel %}
+              <hr>
+              <form id="approval-cancel-form" class="mt-2">
+                <div class="input-group">
+                  <input id="cancel-reason" name="reason" type="text" class="form-control" required placeholder="Lý do hủy yêu cầu...">
+                  <button type="button" class="btn btn-outline-secondary" id="btn-cancel-request">Hủy yêu cầu (Cancel)</button>
+                </div>
+              </form>
+            {% endif %}
+          </div>
+        </div>
+      {% else %}
+        <div class="card">
+          <div class="card-body text-muted">Chọn một yêu cầu ở danh sách bên trái để xem chi tiết.</div>
+        </div>
+      {% endif %}
+    </div>
+  </div>
+</div>
+<script src="/static/approvals.js"></script>
+{% endblock %}

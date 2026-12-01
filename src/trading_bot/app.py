@@ -40,6 +40,9 @@ from trading_bot.adapters.secrets.telegram_token import (
 from trading_bot.adapters.telegram.bot_api_sender import TelegramBotApiSender
 from trading_bot.adapters.telegram.outbound_queue import ThrottledTelegramSender
 from trading_bot.adapters.telegram.recording_sender import RecordingTelegramSender
+from trading_bot.admin.approval_router import api_router as approval_api_router
+from trading_bot.admin.approval_router import html_router as approval_html_router
+from trading_bot.admin.approval_service import ApprovalService
 from trading_bot.admin.audit_router import router as audit_router
 from trading_bot.admin.backtest_replay_router import (
     api_router as scalping_validation_api_router,
@@ -439,6 +442,15 @@ def create_app(
                 and action_challenge_service is not None
             )
             application.state.action_challenge_service = action_challenge_service
+            application.state.approval_service = (
+                ApprovalService(
+                    active_session_factory,
+                    action_challenge_service=action_challenge_service,
+                    require_step_up=require_action_step_up,
+                )
+                if admin_web_role and active_session_factory is not None
+                else None
+            )
             application.state.settings_admin_service = (
                 SettingsAdminService(
                     active_session_factory,
@@ -1172,6 +1184,8 @@ def create_app(
         app.include_router(auth_router)
         app.include_router(account_security_router)
         app.include_router(settings_router)
+        app.include_router(approval_api_router)
+        app.include_router(approval_html_router)
         app.include_router(members_router)
         app.include_router(watchlist_router)
         app.include_router(incidents_router)
