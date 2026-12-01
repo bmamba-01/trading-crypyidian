@@ -426,7 +426,7 @@ asyncio.run(main())
             capture_output=True,
             text=True,
         )
-        assert "h1b2c3d4e5f6 (head)" in heads_out.stdout
+        assert "i2c3d4e5f6a7 (head)" in heads_out.stdout
         subprocess.run(
             [*base_cmd, "run", "--rm", "--no-deps", "migrator", "/app/.venv/bin/alembic", "check"],
             cwd=repo_root,

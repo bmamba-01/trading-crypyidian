@@ -13,6 +13,22 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
 
 ## Nhật ký các vòng
 
+### 2026-12-01 — CRY-236 [AI-5] Vá bug gốc `provider` vs `source_id` trong `wp06_authorize_replay_training_bundle` (migration `i2c3d4e5f6a7`), thực nghiệm 2.890 lệnh thật & khôi phục `telegram-signal-worker`
+
+- **Chẩn đoán vận hành trên `crypidian-review`:**
+  - 10 bot PAPER (`T01`..`T10`) đang `ENABLED`, `readiness='READY'`, heartbeat mới nhất `2026-12-01 05:04:28+00`, 3.000 nến mới trong 2h, 20 lệnh OPEN và 116 lệnh CLOSED (chỉ 3 bot cũ `Bot h03-donchian`/`Bot idle`/`Bot strategy-card` đang `DISABLED`).
+  - Lý do không nhận được cảnh báo/tín hiệu từ `2026-11-30 11:48+00`: sau khi `crypidian-review-postgres-1` restart 17 giờ trước, `crypidian-review-telegram-signal-worker-1` giữ pool DB cũ bị stale và bắn `OperationalError` ở cả 3 loop (`TELEGRAM_RESULT_OPERATIONALERROR`, `TELEGRAM_DELIVERY_OPERATIONALERROR`, `OperationalError`), trong khi `/health/live` vẫn trả `200 OK`. Đã `docker restart crypidian-review-telegram-signal-worker-1`, log sạch hoàn toàn `OperationalError`.
+- **Thực nghiệm AI-5 trên 2.890 lệnh thật `H03-v3-15m` (15 coin × 6 tháng, `2026-05-23` → `2026-11-17`):**
+  - Gross PnL `+575,35 USDT`, phí + trượt giá `41.859,14 USDT` (`0,192 R/lệnh`), Net PnL `-41.283,78 USDT`, Win Rate `26,78%`, Profit Factor `0,683`. Toàn bộ 2.890 mẫu hiện chỉ lưu đúng 1 feature thô (`15m:atr_14`).
+  - Chạy thử `cpu-logistic-v1` trên Holdout TEST thật (`≥ 2026-09-12`, **1.170 mẫu**: 309 Win / 861 Loss): model 1-feature thua baseline (`Log-loss 0,57939` vs `0,57738`, `AUC 0,5107`); model 5-feature (`log(atr14)`, `cost_r`, `log(exp)`, `sin/cos(hour)`) thắng baseline cả Log-loss (`0,57532`, `Δ=-0,00206`) lẫn Brier (`0,19366`), `ECE=0,0313`, `AUC=0,5573`.
+- **Thay đổi mã nguồn (vá bug chặn cứng WP-06 trên nguồn Binance thật):**
+  - `migrations/versions/i2c3d4e5f6a7_ai5_fix_training_provider_scope.py` (nối `down_revision="h1b2c3d4e5f6"`): tách `source_id` (`bundle_row.rights_provider`, ví dụ `BINANCE_USDM_REST`) khỏi `policy_row.provider` (ví dụ `BINANCE`) trong `public.wp06_authorize_replay_training_bundle(uuid,text,text)`, yêu cầu `policy_row.provider` non-empty và khớp chặt `policy_row.license_scope->>'provider'`, có `downgrade()` hoàn tác nguyên vẹn.
+  - `tests/unit/test_ai5_training_provider_scope_migration.py` & `tests/e2e/test_ai5_training_provider_scope_e2e.py`, đồng bộ sole head `i2c3d4e5f6a7 (head)` tại `tests/e2e/test_sec21_approval_lifecycle_e2e.py` và `tests/e2e/test_sec21_settings_approval_e2e.py`.
+- **Kiểm chứng:**
+  - `uv run alembic heads` → sole head `i2c3d4e5f6a7 (head)`; Ruff format/check clean.
+  - `uv run pytest -q --tb=short tests/unit/test_ai5_training_provider_scope_migration.py tests/e2e/test_ai5_training_provider_scope_e2e.py`: exit code `0`, **2 passed in 21.17s**, 0 skipped (gồm PostgreSQL Compose E2E upgrade → downgrade `h1b2c3d4e5f6` → re-upgrade `i2c3d4e5f6a7`).
+- **Còn mở:** Mở rộng `entry_features` khi replay `TRAINING_BASE` (từ 1 feature lên đa feature chuẩn hóa theo giá) và chạy so sánh walk-forward khung `1h`/`4h` để giảm chi phí/lệnh trước khi train scorer chính thức.
+
 ### 2026-12-01 — CRY-473 [SEC-21/Task4] Done: Buộc approval độc lập cho settings và risk appetite tăng rủi ro
 - **Bối cảnh & Mục tiêu:** Đóng hoàn toàn `DRAFT` bypass và `rollback` bypass trong `SettingsAdminService` và `RiskAppetiteService`: mọi thay đổi làm tăng hoặc chưa chứng minh được rủi ro (`INCREASE` / `UNKNOWN`) bắt buộc phải qua `ApprovalService` (checker độc lập) và tiêu thụ một lần trong cùng transaction; chỉ cho phép fast path khi classifier chứng minh là `REDUCTION` hoặc `NEUTRAL`.
 - **Thay đổi đã thực hiện:**
