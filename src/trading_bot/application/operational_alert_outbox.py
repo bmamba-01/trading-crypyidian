@@ -22,6 +22,10 @@ from trading_bot.adapters.database.models import (
 )
 from trading_bot.adapters.telegram.topic_sender import bind_topic
 from trading_bot.application.outbox import OutboxRepository, UnitOfWork
+from trading_bot.application.owner_telegram_delivery import (
+    OwnerDeliverySummary,
+    OwnerNotificationDeliveryService,
+)
 from trading_bot.domain.events import EventEnvelope
 from trading_bot.ports.telegram import TelegramMessageSender
 
@@ -218,6 +222,7 @@ def format_operational_alert_vi(
     lines = [
         f"[CẢNH BÁO VẬN HÀNH · {effective_mode}] {title}",
         f"Workspace: {safe_workspace}",
+        f"Mã sự kiện: {event.id}",
         f"Lý do: {reason}",
         f"Xem trên Admin Web: {link}",
     ]
@@ -350,6 +355,41 @@ class OperationalAlertOutboxConsumer:
     async def tick(self) -> OperationalAlertDispatchSummary:
         """Một lượt poll/gửi cho workspace đã cấu hình của worker."""
         return await self.process_once(workspace_id=self._workspace_id)
+
+    async def process_owner_deliveries_once(
+        self,
+        *,
+        workspace_id: UUID | None = None,
+        limit: int = 20,
+        event_types: Sequence[str] = OPERATIONAL_ALERT_EVENT_TYPES,
+    ) -> OwnerDeliverySummary:
+        """Fan-out theo recipient snapshot và gửi at-least-once độc lập từng Owner (WP-04F)."""
+        target_ws = workspace_id or self._workspace_id
+        service = OwnerNotificationDeliveryService(
+            self._sessions,
+            sender=self._sender,
+            formatter=lambda ev, mode, label, base_url: (
+                format_operational_alert_vi(
+                    ev,
+                    mode=mode,
+                    workspace_label=label,
+                    admin_base_url=base_url,
+                ).text_vi
+            ),
+            worker_id=self._worker_id,
+            consumer_name=self._consumer_name,
+            admin_base_url=self._admin_base_url,
+            lease_duration=self._lease_duration,
+            max_attempts=self._max_attempts,
+            base_delay_seconds=self._base_delay_seconds,
+            max_delay_seconds=self._max_delay_seconds,
+            now_provider=self._now,
+        )
+        return await service.process_workspace_once(
+            workspace_id=target_ws,
+            event_types=event_types,
+            limit=limit,
+        )
 
     async def process_once(
         self,

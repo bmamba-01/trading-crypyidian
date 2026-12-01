@@ -13,6 +13,24 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
 
 ## Nhật ký các vòng
 
+### 2026-12-01 — CRY-480 [WP-04F/Task2] Done: Fan-out và retry delivery at-least-once theo từng Owner
+
+- **Thay đổi:**
+  - `src/trading_bot/application/owner_telegram_delivery.py`: triển khai `OwnerNotificationDeliveryService`, `resolve_active_owner_targets`, `recheck_owner_target`, `classify_telegram_delivery_error`, `compute_retry_delay`, `DefinitiveTelegramRejectionError`, `AmbiguousTelegramDeliveryError`, `OwnerDeliverySummary`.
+    - Snapshot recipient atomic/idempotent theo `(workspace_id, outbox_event_id)` vào `owner_notification_recipient_manifest` (kể cả `recipient_count = 0` khóa tập người nhận để Owner liên kết muộn không nhận sự kiện cũ) và fan-out per-Owner sang `owner_notification_delivery` (lọc `UserMembership.status = 'ACTIVE'`, `RoleBinding.role = 'OWNER'`, `TelegramBinding.verified_at IS NOT NULL`, `revoked_at IS NULL` cùng workspace).
+    - Recheck ngay trước khi gửi: nếu Owner bị thu hồi binding, mất role `OWNER` hoặc membership không còn `ACTIVE` → chuyển `CANCELLED` (`RECIPIENT_REVOKED_OR_INELIGIBLE`) mà không gửi.
+    - Tách vòng đời gửi độc lập từng Owner (partial failure không gửi lại Owner đã `SENT`); phân biệt lỗi từ chối dứt khoát (`TELEGRAM_DEFINITIVE_REJECTION` → `DEAD` ngay sau 1 attempt), lỗi mơ hồ timeout/crash (`TELEGRAM_OUTCOME_UNKNOWN` → retry at-least-once với backoff mũ hữu hạn), và lỗi tạm (`TELEGRAM_TRANSIENT_ERROR`).
+    - Không lưu `chat_id` hay `telegram_user_id` trong payload hay `audit_event`.
+  - `src/trading_bot/application/operational_alert_outbox.py`: bổ sung dòng tham chiếu ổn định `Mã sự kiện: {event.id}` vào `format_operational_alert_vi` và phương thức `OperationalAlertOutboxConsumer.process_owner_deliveries_once(...)` (giữ nguyên tương thích ngược `process_once(...)` cho `CRY-274`).
+  - `tests/unit/test_owner_notification_delivery.py` & `tests/e2e/test_owner_notification_delivery_e2e.py`.
+- **Giới hạn đã chốt (at-least-once delivery):**
+  - Khi xảy ra timeout mạng hoặc worker crash sau khi Telegram Bot API đã chấp nhận tin nhắn nhưng trước khi worker nhận ACK và commit `SENT`, delivery mang `TELEGRAM_OUTCOME_UNKNOWN` và được retry theo ngữ nghĩa **at-least-once**, nên Owner có thể nhận 2 tin nhắn cho cùng một sự kiện. Mọi thông điệp đều gắn mã tham chiếu ổn định `Mã sự kiện: {event.id}` để Owner và hệ thống đối soát không nhầm lẫn.
+- **Ghi chú pre-existing trên `dev`:**
+  - Khi chạy regression `tests/e2e/test_cry274_operational_alert_outbox.py`, pha `admin_pause` lỗi `psycopg.errors.InsufficientPrivilege: permission denied for table outbox_event` ở role `crypidian_admin_web` do migration WP-06 trước đó (`f0a2c4e6b8d5`) đã thu hồi quyền `SELECT` trực tiếp trên `outbox_event` của `crypidian_admin_web` (không liên quan `CRY-480`; `test_cry274_operational_alert_outbox.py` unit vẫn 100% pass).
+- **Kiểm chứng:**
+  - `uv run ruff format` & `uv run ruff check` (4 files) & `uv run mypy src/trading_bot/application/owner_telegram_delivery.py src/trading_bot/application/operational_alert_outbox.py`: 0 issues; `git diff --check`: sạch; `uv run alembic heads` → sole head `k4e5f6a7b8c9 (head)`.
+  - `uv run pytest -q --tb=short tests/unit/test_owner_notification_delivery.py tests/unit/test_cry274_operational_alert_outbox.py tests/e2e/test_owner_notification_delivery_e2e.py`: exit code `0`, **9 passed in 22.82s**, 0 skipped (gồm PostgreSQL Compose E2E thật xác minh cách ly workspace A/B, loại non-OWNER, partial failure + retry không gửi lại `SENT`, empty snapshot + late link exclusion, revoke-before-send → `CANCELLED`, definitive rejection → `DEAD` 1 attempt, ambiguous crash → retry at-least-once 2 tin cùng `Mã sự kiện:`, và không rò rỉ `chat_id` trong `audit_event`).
+
 ### 2026-12-01 — CRY-474 [SEC-21/Task5] Done: Gắn approval vào bot overlay và strategy/universe release
 - **Phạm vi & quyết định kiến trúc:**
   - `src/trading_bot/domain/approvals.py`: cập nhật `ACTION_STRATEGY_RELEASE_PUBLISH` và `ACTION_STRATEGY_RELEASE_RETIRE` sang `checker_permission=Permission.RISK_PROFILE_WRITE`, `always_require_checker=False` (maker publish/retire vẫn Owner-only; checker là Owner hoặc Risk Admin, Strategy Admin không có quyền duyệt/publish; mọi DEMO/LIVE bắt buộc checker, PAPER kiểm qua classifier).
