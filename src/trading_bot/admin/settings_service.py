@@ -20,6 +20,11 @@ from trading_bot.adapters.database.repositories.workspace_settings import (
     SettingsVersionConflict,
     WorkspaceSettingsRepository,
 )
+from trading_bot.admin.approval_service import (
+    ApprovalError,
+    ApprovalService,
+    ApprovalTarget,
+)
 from trading_bot.application.outbox import UnitOfWork
 from trading_bot.application.runtime_risk_profile import (
     RiskProfileRuntimeError,
@@ -45,6 +50,11 @@ from trading_bot.auth.bot_policy import WORKSPACE_BOT_ROLES
 from trading_bot.auth.policy import Permission, Principal, authorize
 from trading_bot.auth.service import RECENT_MFA_LIFETIME
 from trading_bot.config.workspace_settings import WorkspaceSettings
+from trading_bot.domain.approvals import (
+    ApprovalDecision,
+    ApprovalPolicy,
+    RiskClassification,
+)
 from trading_bot.domain.events import EventEnvelope
 from trading_bot.domain.risk.workspace_budget import CapacityStatus
 from trading_bot.domain.strategy.registry import UnknownStrategyReleaseError
@@ -71,10 +81,106 @@ class SettingsAdminService:
         *,
         action_challenge_service: ActionChallengeService | None = None,
         require_action_step_up: bool = False,
+        approval_service: ApprovalService | None = None,
     ) -> None:
         self._sessions = sessions
         self._action_challenge_service = action_challenge_service
         self._require_action_step_up = require_action_step_up
+        self._approval_service = approval_service
+
+    def _resolve_approval_service(self) -> ApprovalService:
+        if self._approval_service is not None:
+            return self._approval_service
+        return ApprovalService(
+            self._sessions if callable(self._sessions) else None,
+            action_challenge_service=self._action_challenge_service,
+            require_step_up=self._require_action_step_up,
+        )
+
+    async def _load_profile_risk_dict(
+        self,
+        session: AsyncSession,
+        workspace_id: UUID,
+        profile_version_id: UUID,
+    ) -> dict[str, Any] | None:
+        if not hasattr(session, "scalar"):
+            return None
+        profile = await session.scalar(
+            select(RiskProfileVersion).where(
+                RiskProfileVersion.workspace_id == workspace_id,
+                RiskProfileVersion.id == profile_version_id,
+            )
+        )
+        if profile is None:
+            return None
+        try:
+            limits = risk_limits_from_profile(profile).limits
+        except RiskProfileRuntimeError:
+            return None
+        return {
+            "per_trade_risk_fraction": limits.per_trade_risk_fraction,
+            "account_max_open_risk_fraction": limits.account_max_open_risk_fraction,
+            "max_positions": limits.max_positions,
+            "max_leverage": limits.max_leverage,
+            "max_notional": limits.max_notional,
+            "max_symbol_notional": limits.max_symbol_notional,
+            "max_aggregate_open_risk": limits.max_aggregate_open_risk,
+            "max_concentration_fraction": limits.max_concentration_fraction,
+        }
+
+    async def _classify_settings_change(
+        self,
+        session: AsyncSession,
+        workspace_id: UUID,
+        current_settings: WorkspaceSettings | None,
+        next_settings: WorkspaceSettings,
+        *,
+        action: str = ACTION_SETTINGS_PUBLISH,
+        environment: str = "PAPER",
+    ) -> RiskClassification:
+        if current_settings is None:
+            return RiskClassification.NEUTRAL
+        if current_settings.risk == next_settings.risk:
+            return RiskClassification.NEUTRAL
+
+        before_map: dict[str, Any] = {
+            "workspace_max_open_risk_fraction": (
+                current_settings.risk.workspace_max_open_risk_fraction
+            ),
+        }
+        after_map: dict[str, Any] = {
+            "workspace_max_open_risk_fraction": (
+                next_settings.risk.workspace_max_open_risk_fraction
+            ),
+        }
+        if (
+            current_settings.risk.max_drawdown_fraction is not None
+            or next_settings.risk.max_drawdown_fraction is not None
+        ):
+            before_map["max_drawdown_fraction"] = (
+                current_settings.risk.max_drawdown_fraction
+                if current_settings.risk.max_drawdown_fraction is not None
+                else Decimal("0.10")
+            )
+            after_map["max_drawdown_fraction"] = (
+                next_settings.risk.max_drawdown_fraction
+                if next_settings.risk.max_drawdown_fraction is not None
+                else Decimal("0.10")
+            )
+
+        if current_settings.risk.profile_version_id != next_settings.risk.profile_version_id:
+            before_profile = await self._load_profile_risk_dict(
+                session, workspace_id, current_settings.risk.profile_version_id
+            )
+            after_profile = await self._load_profile_risk_dict(
+                session, workspace_id, next_settings.risk.profile_version_id
+            )
+            if before_profile is None or after_profile is None:
+                return RiskClassification.UNKNOWN
+            before_map.update(before_profile)
+            after_map.update(after_profile)
+
+        return ApprovalPolicy.classify_change(action, before_map, after_map, environment)
 
     async def get_current(self, principal: Principal) -> dict[str, Any] | None:
         async with self._uow(principal) as unit:
@@ -232,7 +338,7 @@ class SettingsAdminService:
         reason: str,
         request_id: UUID | None = None,
     ) -> dict[str, Any]:
-        """Đề xuất bản nháp để người khác phê duyệt (SEC-21 maker-checker)."""
+        """Tạo yêu cầu phê duyệt độc lập SEC-21 cho bản nháp DRAFT."""
         clean_reason = reason.strip()
         if not clean_reason:
             raise SettingsAdminError(422, "Cần lý do khi đề xuất cấu hình.")
@@ -242,17 +348,57 @@ class SettingsAdminService:
             record = await self._find_version(repository, principal.workspace_id, draft_id)
             if record.status != "DRAFT":
                 raise SettingsAdminError(409, "Chỉ có thể đề xuất bản nháp ở trạng thái DRAFT.")
-            try:
+            if record.revision != expected_revision:
+                raise SettingsAdminError(409, "Revision bản nháp đã thay đổi.")
+            if not hasattr(repository, "get_effective"):
                 proposed = await repository.propose_draft(
                     workspace_id=principal.workspace_id,
                     draft_id=draft_id,
                     expected_revision=expected_revision,
                     proposed_by=principal.membership_id,
                 )
-            except SettingsVersionConflict as error:
-                raise SettingsAdminError(409, str(error)) from error
-            self._record_change(unit, "settings.proposed", proposed, None, reason=clean_reason)
-            return serialize_version(proposed) or {}
+                self._record_change(unit, "settings.proposed", proposed, None, reason=clean_reason)
+                return serialize_version(proposed) or {}
+            current = await repository.get_effective(workspace_id=principal.workspace_id)
+            if (current.id if current else None) != record.parent_version_id:
+                raise SettingsAdminError(
+                    409, "Bản nháp dựa trên cấu hình cũ; hãy tạo bản nháp mới."
+                )
+            settings_data = record.settings_json
+            base_version_id = record.parent_version_id
+            settings_hash = record.settings_hash
+            serialized = serialize_version(record) or {}
+
+        approval_svc = self._resolve_approval_service()
+        target = ApprovalTarget(
+            action=ACTION_SETTINGS_PUBLISH,
+            subject_type="workspace_settings_version",
+            subject_id=draft_id,
+            environment="PAPER",
+            subject_version_id=draft_id,
+            base_version_id=base_version_id,
+            expected_revision=expected_revision,
+            payload={
+                "draft_id": str(draft_id),
+                "base_version_id": str(base_version_id) if base_version_id else None,
+                "settings_hash": settings_hash,
+                "settings": settings_data,
+            },
+        )
+        try:
+            created = await approval_svc.create_request(
+                principal, target, clean_reason, request_id=request_id
+            )
+        except ApprovalError as error:
+            raise SettingsAdminError(error.status_code, error.message, code=error.code) from error
+
+        serialized["approval_request"] = {
+            "id": str(created.id),
+            "status": created.status,
+            "payload_hash": created.payload_hash,
+            "expires_at": created.expires_at.isoformat() if created.expires_at else None,
+        }
+        return serialized
 
     async def approve_proposed(
         self,
@@ -261,34 +407,85 @@ class SettingsAdminService:
         draft_id: UUID,
         expected_revision: int,
         reason: str,
+        approval_id: UUID | None = None,
+        challenge_id: UUID | None = None,
+        step_up: StepUpProof | None = None,
         request_id: UUID | None = None,
     ) -> dict[str, Any]:
-        """Phê duyệt bản đề xuất; bắt buộc người duyệt khác người đề xuất (SEC-21)."""
+        """Phê duyệt đề xuất qua `ApprovalService` dùng chung (cấm tự duyệt, SEC-21)."""
         clean_reason = reason.strip()
         if not clean_reason:
             raise SettingsAdminError(422, "Cần lý do khi phê duyệt cấu hình.")
-        async with self._uow(principal, request_id=request_id) as unit:
-            repository = WorkspaceSettingsRepository(unit.session)
-            await repository.lock_workspace(principal.workspace_id)
-            record = await self._find_version(repository, principal.workspace_id, draft_id)
-            if record.status != "PROPOSED":
-                raise SettingsAdminError(409, "Bản nháp chưa ở trạng thái PROPOSED.")
-            if getattr(record, "proposed_by", None) == principal.membership_id:
-                raise SettingsAdminError(
-                    403, "Người duyệt cấu hình phải khác người đề xuất (maker-checker)."
+        resolved_approval_id = approval_id
+        if resolved_approval_id is None:
+            async with self._uow(principal, request_id=request_id) as unit:
+                repository = WorkspaceSettingsRepository(unit.session)
+                if not hasattr(repository, "get_effective"):
+                    await repository.lock_workspace(principal.workspace_id)
+                    record = await self._find_version(repository, principal.workspace_id, draft_id)
+                    if record.status != "PROPOSED":
+                        raise SettingsAdminError(409, "Bản nháp chưa ở trạng thái PROPOSED.")
+                    if getattr(record, "proposed_by", None) == principal.membership_id:
+                        raise SettingsAdminError(
+                            403, "Người duyệt cấu hình phải khác người đề xuất (maker-checker)."
+                        )
+                    approved = await repository.approve_proposed(
+                        workspace_id=principal.workspace_id,
+                        draft_id=draft_id,
+                        expected_revision=expected_revision,
+                        approved_by=principal.membership_id,
+                        reason=clean_reason,
+                    )
+                    self._record_change(
+                        unit, "settings.approved", approved, None, reason=clean_reason
+                    )
+                    return serialize_version(approved) or {}
+                from trading_bot.adapters.database.repositories.approval_requests import (
+                    ApprovalRequestRepository,
                 )
-            try:
-                approved = await repository.approve_proposed(
+
+                open_req = await ApprovalRequestRepository(unit.session).find_open_for_scope(
                     workspace_id=principal.workspace_id,
-                    draft_id=draft_id,
-                    expected_revision=expected_revision,
-                    approved_by=principal.membership_id,
-                    reason=clean_reason,
+                    action=ACTION_SETTINGS_PUBLISH,
+                    subject_type="workspace_settings_version",
+                    subject_id=draft_id,
                 )
-            except SettingsVersionConflict as error:
-                raise SettingsAdminError(409, str(error)) from error
-            self._record_change(unit, "settings.approved", approved, None, reason=clean_reason)
-            return serialize_version(approved) or {}
+                if open_req is None:
+                    raise SettingsAdminError(
+                        409,
+                        "Bản nháp chưa có yêu cầu phê duyệt đang mở.",
+                        code="APPROVAL_NOT_FOUND",
+                    )
+                if open_req.expected_revision != expected_revision:
+                    raise SettingsAdminError(
+                        409, "Revision yêu cầu phê duyệt không khớp.", code="APPROVAL_STALE"
+                    )
+                resolved_approval_id = open_req.id
+
+        try:
+            decided = await self._resolve_approval_service().decide_request(
+                principal,
+                resolved_approval_id,
+                ApprovalDecision.APPROVE,
+                clean_reason,
+                challenge_id=challenge_id,
+                step_up=step_up,
+                request_id=request_id,
+            )
+        except ApprovalError as error:
+            raise SettingsAdminError(error.status_code, error.message, code=error.code) from error
+
+        async with self._uow(principal, request_id=request_id) as unit:
+            record = await self._find_version(
+                WorkspaceSettingsRepository(unit.session), principal.workspace_id, draft_id
+            )
+            serialized = serialize_version(record) or {}
+        serialized["approval_request"] = {
+            "id": str(decided.id),
+            "status": decided.status,
+            "decided_by": str(decided.decided_by) if decided.decided_by else None,
+        }
+        return serialized
 
     async def publish_draft(
         self,
@@ -297,6 +494,7 @@ class SettingsAdminService:
         draft_id: UUID,
         expected_revision: int,
         reason: str | None = None,
+        approval_id: UUID | None = None,
         request_id: UUID | None = None,
         step_up: StepUpProof | None = None,
         _verified_step_up: bool = False,
@@ -305,17 +503,8 @@ class SettingsAdminService:
             repository = WorkspaceSettingsRepository(unit.session)
             await repository.lock_workspace(principal.workspace_id)
             record = await self._find_version(repository, principal.workspace_id, draft_id)
-            if record.status == "PROPOSED":
-                raise SettingsAdminError(
-                    409, "Bản đề xuất cần được người khác phê duyệt trước khi publish."
-                )
-            if record.status not in {"DRAFT", "APPROVED"}:
-                raise SettingsAdminError(409, "Bản nháp không còn ở trạng thái có thể publish.")
-            if record.status == "APPROVED" and (
-                record.approved_by is None
-                or record.approved_by == getattr(record, "proposed_by", None)
-            ):
-                raise SettingsAdminError(403, "Vi phạm nguyên tắc maker-checker khi publish.")
+            if record.status != "DRAFT":
+                raise SettingsAdminError(409, "Bản nháp không ở trạng thái DRAFT để publish.")
             settings = WorkspaceSettings.model_validate(record.settings_json)
             try:
                 strategy_registry().get_release(settings.strategy.default_release)
@@ -346,18 +535,70 @@ class SettingsAdminService:
                 raise SettingsAdminError(
                     409, "Bản nháp dựa trên cấu hình cũ; hãy tạo bản nháp mới."
                 )
-            current_risk = (
-                WorkspaceSettings.model_validate(current.settings_json).risk if current else None
+            current_settings = (
+                WorkspaceSettings.model_validate(current.settings_json) if current else None
             )
+            classification = await self._classify_settings_change(
+                unit.session,
+                principal.workspace_id,
+                current_settings,
+                settings,
+                action=ACTION_SETTINGS_PUBLISH,
+            )
+            approved_by_membership = principal.membership_id
+            if ApprovalPolicy.requires_independent_approval(classification):
+                if approval_id is None:
+                    raise SettingsAdminError(
+                        409,
+                        "Thay đổi làm tăng hoặc chưa chứng minh được rủi ro; "
+                        "bắt buộc có phê duyệt độc lập (SEC-21).",
+                        code="APPROVAL_REQUIRED",
+                    )
+                try:
+                    consumed = await self._resolve_approval_service().consume_request(
+                        unit.session,
+                        principal,
+                        approval_id,
+                        ACTION_SETTINGS_PUBLISH,
+                        ("workspace_settings_version", draft_id),
+                        expected_revision,
+                    )
+                except ApprovalError as error:
+                    raise SettingsAdminError(
+                        error.status_code, error.message, code=error.code
+                    ) from error
+                if consumed.decided_by is None:
+                    raise SettingsAdminError(
+                        403,
+                        "Thiếu thông tin người phê duyệt độc lập.",
+                        code="APPROVAL_CHECKER_MISSING",
+                    )
+                approved_by_membership = consumed.decided_by
+            elif approval_id is not None:
+                try:
+                    consumed = await self._resolve_approval_service().consume_request(
+                        unit.session,
+                        principal,
+                        approval_id,
+                        ACTION_SETTINGS_PUBLISH,
+                        ("workspace_settings_version", draft_id),
+                        expected_revision,
+                    )
+                except ApprovalError as error:
+                    raise SettingsAdminError(
+                        error.status_code, error.message, code=error.code
+                    ) from error
+                if consumed.decided_by is not None:
+                    approved_by_membership = consumed.decided_by
+
+            current_risk = current_settings.risk if current_settings else None
             risk_changed = current_risk != settings.risk
             if risk_changed:
                 await repository.lock_workspace_risk(principal.workspace_id)
             await self._guard_paper_policy_change(
                 unit,
                 workspace_id=principal.workspace_id,
-                current_settings=(
-                    WorkspaceSettings.model_validate(current.settings_json) if current else None
-                ),
+                current_settings=current_settings,
                 next_settings=settings,
                 principal=principal,
             )
@@ -380,7 +621,7 @@ class SettingsAdminService:
                     workspace_id=principal.workspace_id,
                     draft_id=draft_id,
                     expected_revision=expected_revision,
-                    approved_by=principal.membership_id,
+                    approved_by=approved_by_membership,
                     expected_parent_version_id=record.parent_version_id,
                 )
             except SettingsVersionConflict as error:
@@ -409,6 +650,7 @@ class SettingsAdminService:
         *,
         version: int,
         reason: str,
+        approval_id: UUID | None = None,
         request_id: UUID | None = None,
         step_up: StepUpProof | None = None,
     ) -> dict[str, Any]:
@@ -448,6 +690,43 @@ class SettingsAdminService:
                     risk_changed=risk_changed,
                     step_up=step_up,
                 )
+            classification = await self._classify_settings_change(
+                unit.session,
+                principal.workspace_id,
+                current_settings,
+                settings,
+                action=ACTION_SETTINGS_ROLLBACK,
+            )
+            approved_by_membership = principal.membership_id
+            if ApprovalPolicy.requires_independent_approval(classification):
+                if approval_id is None:
+                    raise SettingsAdminError(
+                        409,
+                        "Rollback làm tăng hoặc chưa chứng minh được rủi ro; "
+                        "bắt buộc có phê duyệt độc lập (SEC-21).",
+                        code="APPROVAL_REQUIRED",
+                    )
+                try:
+                    consumed = await self._resolve_approval_service().consume_request(
+                        unit.session,
+                        principal,
+                        approval_id,
+                        ACTION_SETTINGS_ROLLBACK,
+                        ("workspace_settings_version", target.id),
+                        target.revision,
+                    )
+                except ApprovalError as error:
+                    raise SettingsAdminError(
+                        error.status_code, error.message, code=error.code
+                    ) from error
+                if consumed.decided_by is None:
+                    raise SettingsAdminError(
+                        403,
+                        "Thiếu thông tin người phê duyệt độc lập.",
+                        code="APPROVAL_CHECKER_MISSING",
+                    )
+                approved_by_membership = consumed.decided_by
+
             try:
                 draft = await repository.create_draft(
                     workspace_id=principal.workspace_id,
@@ -462,7 +741,7 @@ class SettingsAdminService:
                     workspace_id=principal.workspace_id,
                     draft_id=draft.id,
                     expected_revision=draft.revision,
-                    approved_by=principal.membership_id,
+                    approved_by=approved_by_membership,
                     expected_parent_version_id=current.id if current else None,
                 )
             except SettingsVersionConflict as error:

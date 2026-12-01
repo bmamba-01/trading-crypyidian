@@ -13,6 +13,23 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
 
 ## Nhật ký các vòng
 
+### 2026-12-01 — CRY-473 [SEC-21/Task4] Done: Buộc approval độc lập cho settings và risk appetite tăng rủi ro
+- **Bối cảnh & Mục tiêu:** Đóng hoàn toàn `DRAFT` bypass và `rollback` bypass trong `SettingsAdminService` và `RiskAppetiteService`: mọi thay đổi làm tăng hoặc chưa chứng minh được rủi ro (`INCREASE` / `UNKNOWN`) bắt buộc phải qua `ApprovalService` (checker độc lập) và tiêu thụ một lần trong cùng transaction; chỉ cho phép fast path khi classifier chứng minh là `REDUCTION` hoặc `NEUTRAL`.
+- **Thay đổi đã thực hiện:**
+  - `src/trading_bot/domain/approvals.py`: Bổ sung các trường rủi ro của `WorkspaceSettings`/`RiskLimits` (`per_trade_risk_fraction`, `account_max_open_risk_fraction`, `workspace_max_open_risk_fraction`, `max_drawdown_fraction`, `max_positions`, `max_notional`, `max_symbol_notional`, `max_aggregate_open_risk`, `max_concentration_fraction`) vào `_NUMERIC_RISK_LIMIT_FIELDS`.
+  - `src/trading_bot/admin/settings_schemas.py` & `src/trading_bot/admin/settings_router.py`: Bổ sung `approval_id: UUID | None = None` vào `PublishDraftRequest` và `RollbackRequest`, truyền xuống `SettingsAdminService`.
+  - `src/trading_bot/admin/settings_service.py`: Tích hợp `ApprovalService` và `_classify_settings_change` (đọc `RiskProfileVersion` thực tế khi đổi profile); `propose_draft` tạo request trên ledger `approval_request`, `approve_proposed` đi qua `ApprovalService.decide_request`, `publish_draft` & `rollback` chặn `409 APPROVAL_REQUIRED` nếu tăng/unknown risk mà thiếu `approval_id`, và dùng `consumed.decided_by` làm `approved_by`.
+  - `src/trading_bot/admin/risk_appetite_service.py` & `src/trading_bot/admin/risk_appetite_page_router.py`: Hỗ trợ `approval_id` trong `save()`; khi tăng rủi ro mà chưa có `approval_id`, tự động tạo yêu cầu phê duyệt (`pending_approval`) và điều hướng về `/admin/approvals?selected_id=...` thay vì publish trực tiếp; giảm/giữ nguyên rủi ro vẫn đi fast path.
+  - `src/trading_bot/app.py`: Truyền `approval_service` vào `SettingsAdminService`.
+  - `tests/unit/test_sec21_approval_settings.py` & `tests/e2e/test_sec21_settings_approval_e2e.py`: Thêm unit test và Compose Postgres E2E chạy dưới role thật `crypidian_admin_web`.
+- **Lỗi gặp & cách xử lý:** Trong Compose E2E phát hiện `wp06_admin_risk_projection_assert_scope` yêu cầu chạy dưới `session_user = crypidian_admin_web` (không phải `crypidian_admin`); đã tách bước seed (`migrator`) và chạy nghiệp vụ trên container `admin-web` với role thật `crypidian_admin_web`.
+- **Kiểm chứng:**
+  - `uv run mypy src/trading_bot/domain/approvals.py src/trading_bot/admin/settings_service.py src/trading_bot/admin/settings_router.py src/trading_bot/admin/settings_schemas.py src/trading_bot/admin/risk_appetite_service.py src/trading_bot/admin/risk_appetite_page_router.py` -> `Success: no issues found in 6 source files`.
+  - `uv run ruff format --check` & `uv run ruff check` -> `All checks passed!`.
+  - `uv run pytest tests/unit/test_sec21_approval_settings.py tests/unit/test_admin_settings_service.py tests/unit/test_admin_settings_api.py tests/unit/test_wp04a_wp04c_admin_security.py -q` -> `32 passed in 3.46s` (ghi chú baseline: `test_cry428_risk_appetite.py::test_risk_appetite_breaker_reads_ledger_with_report_reader_session` vẫn lỗi sẵn do thiếu `loss_window_timezone` trong fixture cũ).
+  - `uv run pytest tests/e2e/test_sec21_settings_approval_e2e.py -q` -> `1 passed in 22.95s` (Compose Postgres thật dưới `admin-web`, `alembic heads` -> 1 head `h1b2c3d4e5f6`, `alembic check` -> clean).
+- **Việc còn mở:** Mở khoá `CRY-474`..`CRY-477` (`[SEC-21/Task5..8]`: bot overlay/strategy release, role/BotGrant, runtime release/flatten, matrix E2E).
+
 ### 2026-12-01 — CRY-472 [SEC-21/Task3] Done: API inbox và giao diện phê duyệt độc lập theo scope
 - **Bối cảnh & Mục tiêu:** Mở API HTTP và trang Admin Web `/admin/approvals` để maker lập/hủy yêu cầu, checker độc lập xem chi tiết đã khử nhạy cảm và phê duyệt/từ chối qua step-up SEC-20; tuyệt đối không gắn trên `trading-runtime`.
 - **Thay đổi đã thực hiện:**

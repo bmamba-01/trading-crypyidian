@@ -196,7 +196,9 @@ async def risk_appetite_page(
     symbol: str | None = None,
     saved: str | None = None,
 ) -> Response:
-    saved_text = saved if saved and (saved.isdigit() or saved == "unchanged") else None
+    saved_text = (
+        saved if saved and (saved.isdigit() or saved in {"unchanged", "pending_approval"}) else None
+    )
     return await _render(request, identity, symbol=symbol, saved=saved_text)
 
 
@@ -229,9 +231,27 @@ async def risk_appetite_save(
             error=error.message,
             error_field=error.field,
         )
+    raw_approval_id = (values.get("approval_id") or "").strip()
+    parsed_approval_id = None
+    if raw_approval_id:
+        from uuid import UUID
+
+        try:
+            parsed_approval_id = UUID(raw_approval_id)
+        except ValueError:
+            return await _render(
+                request,
+                identity,
+                symbol=None,
+                status_code=422,
+                form_values=submitted,
+                error="approval_id không phải UUID hợp lệ.",
+            )
     try:
         with http_step_up_scope(request, form_values=values):
-            result = await _service(request).save(identity.principal, update)
+            result = await _service(request).save(
+                identity.principal, update, approval_id=parsed_approval_id
+            )
     except (ActionChallengeError, SettingsAdminError) as error:
         message = error.message
         return await _render(
@@ -242,6 +262,15 @@ async def risk_appetite_save(
             form_values=submitted,
             error=message,
         )
+    if result.get("status") == "pending_approval":
+        approval_req = result.get("approval_request") or {}
+        req_id = approval_req.get("id")
+        if req_id:
+            return Response(
+                status_code=303,
+                headers={"Location": f"/admin/approvals?selected_id={req_id}"},
+            )
+        return Response(status_code=303, headers={"Location": "/admin/risk?saved=pending_approval"})
     saved = "unchanged" if result.get("status") == "unchanged" else str(result.get("version"))
     return Response(status_code=303, headers={"Location": f"/admin/risk?saved={saved}"})
 

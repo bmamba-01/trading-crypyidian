@@ -220,6 +220,7 @@ async def publish_settings_draft(
                 draft_id=draft_id,
                 expected_revision=body.expected_revision,
                 reason=body.reason,
+                approval_id=body.approval_id,
                 request_id=_request_id(request),
             )
     except ActionChallengeError as error:
@@ -245,6 +246,7 @@ async def rollback_settings(
                 identity.principal,
                 version=version,
                 reason=body.reason,
+                approval_id=body.approval_id,
                 request_id=_request_id(request),
             )
     except ActionChallengeError as error:

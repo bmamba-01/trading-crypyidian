@@ -540,6 +540,7 @@ class RiskAppetiteService:
         update: RiskAppetiteUpdate,
         *,
         step_up: StepUpProof | None = None,
+        approval_id: UUID | None = None,
     ) -> dict[str, Any]:
         """Lưu khẩu vị rủi ro mới; trả version settings đã publish (hoặc ``unchanged``)."""
         if not authorize(principal, Permission.RISK_PROFILE_WRITE):
@@ -668,12 +669,31 @@ class RiskAppetiteService:
         if not validation.get("valid"):
             messages = "; ".join(item["message"] for item in validation.get("errors", []))
             raise SettingsAdminError(422, f"Cấu hình mới không hợp lệ: {messages}")
-        published = await self._settings.publish_draft(
-            principal,
-            draft_id=UUID(draft["id"]),
-            expected_revision=int(draft["revision"]),
-            _verified_step_up=True,
-        )
+        try:
+            published = await self._settings.publish_draft(
+                principal,
+                draft_id=UUID(draft["id"]),
+                expected_revision=int(draft["revision"]),
+                reason=update.reason,
+                approval_id=approval_id,
+                _verified_step_up=True,
+            )
+        except SettingsAdminError as error:
+            if error.code != "APPROVAL_REQUIRED" or approval_id is not None:
+                raise
+            proposed = await self._settings.propose_draft(
+                principal,
+                draft_id=UUID(draft["id"]),
+                expected_revision=int(draft["revision"]),
+                reason=update.reason,
+            )
+            return {
+                "status": "pending_approval",
+                "draft_id": draft["id"],
+                "approval_request": proposed.get("approval_request"),
+                "version": current.version,
+                "risk_profile_changed": profile_changed,
+            }
         async with self._uow(principal) as unit:
             unit.record_audit(
                 action="risk_appetite.published",

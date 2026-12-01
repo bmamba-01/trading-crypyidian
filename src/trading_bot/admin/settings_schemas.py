@@ -40,9 +40,11 @@ class PublishDraftRequest(BaseModel):
 
     expected_revision: int = Field(ge=1)
     reason: str | None = Field(default=None, min_length=1, max_length=500)
+    approval_id: UUID | None = None
 
 
 class RollbackRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     reason: str = Field(min_length=1, max_length=500)
+    approval_id: UUID | None = None
