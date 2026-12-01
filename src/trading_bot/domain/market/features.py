@@ -104,6 +104,21 @@ def atr(
     return tuple(output)
 
 
+def atr_pct(
+    high: Sequence[float], low: Sequence[float], close: Sequence[float], period: int
+) -> FeatureSeries:
+    """Tính ATR tương đối (`ATR / close`) bất biến theo quy mô giá tài sản."""
+    closes = _values(close, "Giá đóng")
+    atr_series = atr(high, low, closes, period)
+    output: list[float | None] = []
+    for atr_val, close_val in zip(atr_series, closes, strict=True):
+        if atr_val is None or close_val <= 0.0:
+            output.append(None)
+        else:
+            output.append(atr_val / close_val)
+    return tuple(output)
+
+
 def adx_dmi(
     high: Sequence[float], low: Sequence[float], close: Sequence[float], period: int
 ) -> tuple[FeatureSeries, FeatureSeries, FeatureSeries, FeatureSeries]:

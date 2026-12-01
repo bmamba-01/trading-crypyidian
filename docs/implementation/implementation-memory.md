@@ -29,6 +29,22 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - `uv run pytest -q --tb=short tests/unit/test_ai5_training_provider_scope_migration.py tests/e2e/test_ai5_training_provider_scope_e2e.py`: exit code `0`, **2 passed in 21.17s**, 0 skipped (gồm PostgreSQL Compose E2E upgrade → downgrade `h1b2c3d4e5f6` → re-upgrade `i2c3d4e5f6a7`).
 - **Còn mở:** Mở rộng `entry_features` khi replay `TRAINING_BASE` (từ 1 feature lên đa feature chuẩn hóa theo giá) và chạy so sánh walk-forward khung `1h`/`4h` để giảm chi phí/lệnh trước khi train scorer chính thức.
 
+### 2026-12-01 — CRY-236 [AI-5] Bộ 11 feature bất biến theo quy mô giá (`ai5-scale-invariant-v1`) & backtest lịch sử thật 20 coin × 12 tháng (`15m` vs `1h` vs `4h`)
+
+- **Thay đổi:**
+  - `src/trading_bot/domain/market/features.py`: bổ sung `atr_pct(high, low, close, period)` tính `ATR / close` bất biến theo quy mô giá.
+  - `src/trading_bot/domain/learning/normalized_features.py`: triển khai `ScaleInvariantFeatureVector`, `scale_invariant_schema_hash()`, `extract_scale_invariant_features_from_bars()` và `extract_scale_invariant_features()` với 11 đặc trưng chuẩn hóa (`atr_pct_14`, `adx_14_norm`, `efficiency_ratio_40`, `rsi_14_norm`, `realized_volatility_20`, `ema_distance_20_pct`, `volume_ratio_20`, `bar_return_1`, `hour_sin`, `hour_cos`, `estimated_cost_r`), chống lookahead (`available_at <= decision_time`) và đảm bảo parity giữa replay offline và runtime.
+  - `tests/unit/test_scale_invariant_learning_features.py`: kiểm chứng bất biến quy mô giá (`scale=0.0001` cho BTCUSDT khớp tới `1e-10`), chống lookahead và fail-closed khi thiếu warmup/cost âm.
+  - `docs/research/ai5-strategy-and-feature-study-2026-12-01.md` & `docs/research/glossary-vi.md` (thêm `Scale-invariant feature`).
+- **Kết quả backtest thật trên `crypidian-review-postgres-1` (`BINANCE_USDM_REST_BACKFILL`, 20 coin × 12 tháng):**
+  - `h03-v3-1h`: `n=1.507`, WR `28,73%`, Expectancy `-0,1781 R`, PF `0,705`, Net `-23.890,24 USDT` (Cost `21.611,67`).
+  - `h03-v4-1h`: `n=703`, WR `28,45%`, Expectancy `-0,1657 R`, PF `0,723`, Net `-11.233,61 USDT` (Cost `10.149,33`; riêng 5 coin lớn 6 tháng đạt `+0,016 R` / `+292,38 USDT`).
+  - `h03-v3-4h`: `n=366`, WR `29,23%`, Expectancy `-0,0505 R`, PF `0,913`, Net `-1.838,98 USDT` (Cost `3.312,92`).
+  - **`h03-v4-4h`:** `n=161`, WR **`33,54%`**, Expectancy **`+0,1665 R`**, Profit Factor **`1,308`**, Net **`+2.693,22 USDT`** (Cost `1.286,71` — giảm 32× so với `h03-v3-15m`).
+- **Kiểm chứng:**
+  - `uv run ruff format` & `uv run ruff check` & `uv run mypy` trên `features.py`, `normalized_features.py`: 100% clean.
+  - `uv run pytest -q --tb=short tests/unit/test_scale_invariant_learning_features.py tests/unit/test_market_features.py`: **23 passed in 0.13s**, 0 skipped.
+
 ### 2026-12-01 — CRY-473 [SEC-21/Task4] Done: Buộc approval độc lập cho settings và risk appetite tăng rủi ro
 - **Bối cảnh & Mục tiêu:** Đóng hoàn toàn `DRAFT` bypass và `rollback` bypass trong `SettingsAdminService` và `RiskAppetiteService`: mọi thay đổi làm tăng hoặc chưa chứng minh được rủi ro (`INCREASE` / `UNKNOWN`) bắt buộc phải qua `ApprovalService` (checker độc lập) và tiêu thụ một lần trong cùng transaction; chỉ cho phép fast path khi classifier chứng minh là `REDUCTION` hoặc `NEUTRAL`.
 - **Thay đổi đã thực hiện:**
