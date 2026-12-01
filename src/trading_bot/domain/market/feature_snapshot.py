@@ -25,11 +25,13 @@ from trading_bot.domain.market.anchored_vwap import (
     anchored_vwap_week_utc,
 )
 from trading_bot.domain.market.features import (
+    HURST_DFA_FORMULA_VERSION,
     adx_dmi,
     atr,
     bollinger_bands,
     efficiency_ratio,
     ema,
+    hurst_dfa,
     macd,
     obv,
     realized_volatility,
@@ -80,6 +82,21 @@ EXTRA_FEATURE_REGISTRY: Mapping[str, ExtraFeatureSpec] = MappingProxyType(
                 "direction_source": "close_diff",
             },
             description_vi="On-Balance Volume tích lũy nhân quả trên chuỗi nến đóng.",
+        ),
+        "hurst_dfa_100": ExtraFeatureSpec(
+            name="hurst_dfa_100",
+            formula_version=HURST_DFA_FORMULA_VERSION,
+            formula_spec={
+                "formula_version": HURST_DFA_FORMULA_VERSION,
+                "period": 100,
+                "min_box": 4,
+                "detrend_order": 1,
+                "input": "log_returns",
+            },
+            description_vi=(
+                "Chỉ số Hurst ước lượng bằng DFA bậc 1 trên 100 log-return "
+                "(bổ sung bộ lọc ER40 của H06; H < 0.5: hồi quy, H > 0.5: xu hướng)."
+            ),
         ),
         "macd_line": ExtraFeatureSpec(
             name="macd_line",
@@ -493,6 +510,8 @@ def _feature_names(settings: FeatureSettings) -> tuple[str, ...]:
 def _extra_warmup_bars(name: str, settings: FeatureSettings) -> int:
     if name in ("obv", "anchored_vwap_week_utc", "anchored_vwap_month_utc"):
         return 1
+    if name == "hurst_dfa_100":
+        return 101
     if name == "macd_line":
         return settings.warmup_multiplier * 26
     if name in ("macd_signal", "macd_histogram"):
@@ -648,6 +667,8 @@ def _compute_extra_features(
     if "obv" in requested:
         volumes = tuple(float(bar.volume) for bar in bars)
         output["obv"] = obv(closes, volumes)[-1]
+    if "hurst_dfa_100" in requested:
+        output["hurst_dfa_100"] = hurst_dfa(closes, period=100)[-1]
     if requested & {"macd_line", "macd_signal", "macd_histogram"}:
         macd_line, macd_signal, macd_hist = macd(closes)
         if "macd_line" in requested:

@@ -13,6 +13,17 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
 
 ## Nhật ký các vòng
 
+### 2026-12-01 — CRY-73 [IND-5] Done: Hurst (DFA) bổ sung bộ lọc ER40 của H06
+- **Phạm vi & quyết định:**
+  - `src/trading_bot/domain/market/features.py`: cài đặt `hurst_dfa(close, period=100, min_box=4)` dùng Detrended Fluctuation Analysis (DFA bậc 1) trên chuỗi log-return với phiên bản công thức `HURST_DFA_FORMULA_VERSION = "ind5-hurst-dfa-v1"`.
+  - `src/trading_bot/domain/market/feature_snapshot.py`: đăng ký opt-in `"hurst_dfa_100"` trong `EXTRA_FEATURE_REGISTRY`, `_extra_warmup_bars` (`101` nến tương ứng `100` log-returns) và `_compute_extra_features`. Không thay đổi `schema_hash` mặc định hay sửa rule H06 production trước khi owner duyệt kết quả BT-1.
+  - `docs/research/glossary-vi.md`: bổ sung mục `BW` định nghĩa EN→VI `Detrended Fluctuation Analysis (DFA) & Hurst Exponent` kèm nguồn Peng et al. (1994) (`https://doi.org/10.1103/PhysRevE.49.1685`, kiểm tra 01/12/2026).
+- **Kiểm tra & lưu ý:**
+  - `uv run mypy src/trading_bot/domain/market/features.py src/trading_bot/domain/market/feature_snapshot.py`: 0 issues.
+  - `uv run ruff format --check` & `uv run ruff check` (3 files): pass.
+  - `uv run pytest tests/unit/test_ind5_hurst_dfa.py tests/unit/test_fx6_warmup_3x.py tests/unit/test_backtest_dataset_replay.py tests/unit/test_backtest_dataset_replay_execution.py -q`: `28 passed in 1.10s` (gồm thử nghiệm BT-1 `BacktestRunner` so sánh H06 ER40 có/không lọc `hurst_dfa_100 < 0.50`).
+  - Ghi nhận: khi chạy thử `tests/e2e/test_backtest_persistence.py`, Compose profile `paper` dừng ở `ingestion-worker-1 is unhealthy` (do worktree hiện đang có thay đổi song song chưa commit của WP-04F/Task3 trên disk, không liên quan đến `CRY-73`).
+
 ### 2026-12-01 — CRY-481 [WP-04F/Task3] Done: Event producer cho runtime, settings, risk appetite và strategy release
 
 - **Thay đổi:**

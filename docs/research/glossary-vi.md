@@ -1249,6 +1249,12 @@ Bảng nguồn cho bộ fixture `tests/unit/test_cry241_golden_feature_formulas.
 | Supertrend | Chỉ báo Supertrend | Lớp chỉ báo bám xu hướng dựa trên dải `HL2 ± multiplier × ATR(10)` (mặc định `period=10`, `multiplier=3.0`). Trên Crypidian chỉ là lớp hiển thị tùy chọn (mặc định tắt) trên `/admin/chart`, không đưa vào rule giao dịch. | [chart_overlays.py](../../src/trading_bot/domain/market/chart_overlays.py) · [TradingView Supertrend Reference](https://www.tradingview.com/support/solutions/43000634738-supertrend/) (kiểm tra 01/12/2026) |
 | Ichimoku Cloud (Tenkan-sen / Kijun-sen / Senkou Span A & B / Chikou Span) | Mây Ichimoku (Đường chuyển đổi / Đường cơ sở / Đường dẫn A & B / Đường trễ) | Hệ thống cân bằng gồm `Tenkan-sen` (trung bình đỉnh/đáy 9 kỳ), `Kijun-sen` (26 kỳ), `Senkou Span A/B` (dịch tiến 26 nến tạo mây) và `Chikou Span` (giá đóng cửa hiện tại vẽ lùi 26 nến). **Giới hạn bắt buộc:** `Chikou Span` chỉ để tham khảo trực quan trên `/admin/chart` (mặc định tắt), tuyệt đối không dùng làm tín hiệu tại nến quá khứ (lookahead bias) và không đưa vào rule. | [chart_overlays.py](../../src/trading_bot/domain/market/chart_overlays.py) · [StockCharts Ichimoku Cloud](https://school.stockcharts.com/doku.php?id=technical_indicators:ichimoku_cloud) (kiểm tra 01/12/2026) |
 
+## BW. Chỉ số Hurst theo DFA (IND-5/CRY-73, 01/12/2026)
+
+| Thuật ngữ (EN) | Tiếng Việt | Định nghĩa và giới hạn | Nguồn |
+|---|---|---|---|
+| Detrended Fluctuation Analysis (DFA) & Hurst Exponent | Phân tích dao động khử xu hướng (DFA) & Chỉ số Hurst | Phương pháp ước lượng độ tự tương quan dài hạn của chuỗi lợi suất logarit bằng cách đo biên độ dao động phần dư $F(s)$ sau khi khử xu hướng tuyến tính cục bộ trên từng hộp kích thước $s$, rồi lấy hệ số góc $\ln F(s)$ theo $\ln s$. Tránh được độ chệch mẫu nhỏ của phương pháp R/S cổ điển. $H < 0.5$: chuỗi hồi quy trung bình (anti-persistent); $H \approx 0.5$: bước ngẫu nhiên; $H > 0.5$: bám xu hướng (persistent). Được đăng ký opt-in `hurst_dfa_100` (`ind5-hurst-dfa-v1`) để thử nghiệm qua BT-1 bổ sung bộ lọc `ER40` của H06 trước khi đưa vào rule. | [features.py](../../src/trading_bot/domain/market/features.py) · [Peng et al. (1994) — Mosaic organization of DNA nucleotides](https://doi.org/10.1103/PhysRevE.49.1685) (kiểm tra 01/12/2026) |
+
 
 
 Bảng này đã phủ golden fixture cho mọi công thức `FeatureCalculator` (kể cả MACD và z-score inclusive). Chữ ký semantic review của owner vẫn chờ — fixture này chỉ là bằng chứng đối chiếu kỹ thuật, không thay thế reviewers.

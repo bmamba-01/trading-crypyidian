@@ -384,3 +384,98 @@ def obv(close: Sequence[float], volume: Sequence[float]) -> FeatureSeries:
             total -= volumes[index]
         output.append(total)
     return tuple(output)
+
+
+HURST_DFA_FORMULA_VERSION = "ind5-hurst-dfa-v1"
+
+
+def _dfa_window_scales(window: int, min_box: int, max_box: int | None) -> tuple[int, ...]:
+    upper = max_box if max_box is not None else max(min_box + 2, window // 4)
+    upper = min(upper, window // 2)
+    if upper < min_box + 2:
+        raise ValueError("Cửa sổ DFA quá ngắn so với kích thước hộp tối thiểu.")
+    scales: list[int] = []
+    # Dãy log-spaced duy nhất để tránh nặng trọng số ở các hộp lớn.
+    steps = 10
+    ratio = (upper / min_box) ** (1.0 / (steps - 1))
+    for i in range(steps):
+        size = int(round(min_box * (ratio**i)))
+        if min_box <= size <= upper and (not scales or size > scales[-1]):
+            scales.append(size)
+    if len(scales) < 3:
+        scales = sorted({min_box, (min_box + upper) // 2, upper})
+    return tuple(scales)
+
+
+def _dfa_exponent(returns_window: Sequence[float], scales: Sequence[int]) -> float:
+    n = len(returns_window)
+    mean_r = math.fsum(returns_window) / n
+    profile: list[float] = []
+    acc = 0.0
+    for val in returns_window:
+        acc += val - mean_r
+        profile.append(acc)
+
+    log_s: list[float] = []
+    log_f: list[float] = []
+    for box in scales:
+        num_boxes = n // box
+        if num_boxes < 2:
+            continue
+        x_mean = (box - 1) / 2.0
+        sxx = box * (box * box - 1) / 12.0
+        total_sq = 0.0
+        for b_idx in range(num_boxes):
+            seg = profile[b_idx * box : (b_idx + 1) * box]
+            y_mean = math.fsum(seg) / box
+            sxy = math.fsum((j - x_mean) * (y - y_mean) for j, y in enumerate(seg))
+            slope = sxy / sxx
+            intercept = y_mean - slope * x_mean
+            total_sq += math.fsum((y - (slope * j + intercept)) ** 2 for j, y in enumerate(seg))
+        rms = math.sqrt(total_sq / (num_boxes * box))
+        if rms > 1e-15:
+            log_s.append(math.log(box))
+            log_f.append(math.log(rms))
+
+    if len(log_s) < 2:
+        return 0.5
+    mx = math.fsum(log_s) / len(log_s)
+    my = math.fsum(log_f) / len(log_f)
+    denom = math.fsum((x - mx) ** 2 for x in log_s)
+    if denom <= 0.0:
+        return 0.5
+    numer = math.fsum((x - mx) * (y - my) for x, y in zip(log_s, log_f, strict=True))
+    return numer / denom
+
+
+def hurst_dfa(
+    close: Sequence[float],
+    period: int = 100,
+    *,
+    min_box: int = 4,
+    max_box: int | None = None,
+) -> FeatureSeries:
+    """Tính chỉ số Hurst bằng Detrended Fluctuation Analysis (DFA bậc 1) trên log-return.
+
+    Khắc phục độ chệch mẫu nhỏ của R/S truyền thống (Peng et al., 1994). Cần tối thiểu
+    ``period >= 16`` lợi suất (tương ứng ``period + 1`` giá đóng cửa) để đủ các kích
+    thước hộp ``[min_box, period // 4]``. Dùng làm đặc trưng bổ sung cho ``ER40`` của
+    H06 (``H < 0.5``: hồi quy trung bình; ``H ~ 0.5``: bước ngẫu nhiên; ``H > 0.5``: bám xu hướng).
+    """
+    if period < 16:
+        raise ValueError("period của hurst_dfa phải >= 16 để đủ hộp DFA.")
+    if min_box < 4:
+        raise ValueError("min_box của hurst_dfa phải >= 4.")
+    prices = _values(close, "Giá đóng cửa")
+    if any(price <= 0.0 for price in prices):
+        raise ValueError("Giá đóng cửa phải lớn hơn 0 để tính log-return.")
+
+    scales = _dfa_window_scales(period, min_box, max_box)
+    returns = tuple(
+        math.log(prices[index]) - math.log(prices[index - 1]) for index in range(1, len(prices))
+    )
+    output: list[float | None] = [None] * len(prices)
+    for index in range(period, len(prices)):
+        sample = returns[index - period : index]
+        output[index] = _dfa_exponent(sample, scales)
+    return tuple(output)
