@@ -13,6 +13,17 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
 
 ## Nhật ký các vòng
 
+### 2026-12-01 — CRY-479 [WP-04F/Task1] Done: Snapshot recipient manifest, delivery ledger & migration `j3d4e5f6a7b8`
+
+- **Thay đổi:**
+  - `src/trading_bot/adapters/database/models/telegram_entities.py` & `models/__init__.py`: bổ sung `OwnerNotificationRecipientManifest` (`owner_notification_recipient_manifest`: unique `(workspace_id, outbox_event_id)`, `recipient_count >= 0` cho phép ghi manifest rỗng khóa tập người nhận, composite FK sang `outbox_event`) và `OwnerNotificationDelivery` (`owner_notification_delivery`: unique `(workspace_id, outbox_event_id, telegram_binding_id)`, composite FKs sang `manifest`/`outbox_event`/`telegram_binding`/`user_membership`, CHECK cho `state`/`attempts`/`completed_at`/`lease`, index claim-ready `ix_owner_notif_delivery_claim_ready`).
+  - `migrations/versions/j3d4e5f6a7b8_wp04f_owner_notification_ledger.py` (sole head nối `i2c3d4e5f6a7`): tạo hai bảng, bật `ENABLE` & `FORCE ROW LEVEL SECURITY` theo `app.workspace_id`, `REVOKE ALL` từ `PUBLIC`/`crypidian_app`, `crypidian_admin_web` chỉ `SELECT` trong workspace, `crypidian_signal_worker` chỉ `SELECT, INSERT` trên manifest và `SELECT, INSERT, UPDATE (state, attempts, available_at, lease_owner, lease_expires_at, completed_at, last_error_code)` trên delivery; `downgrade()` fail-closed với `WP04F_DOWNGRADE_BLOCKED_EVIDENCE_PRESENT` khi còn bản ghi.
+  - `tests/unit/test_owner_notification_migration.py` & `tests/e2e/test_owner_notification_schema_e2e.py`, đồng bộ sole head `j3d4e5f6a7b8 (head)` tại `test_sec21_approval_lifecycle_e2e.py` và `test_sec21_settings_approval_e2e.py`.
+- **Kiểm chứng:**
+  - `uv run ruff check` & `uv run ruff format` & `uv run mypy src/trading_bot/adapters/database/models/telegram_entities.py`: 100% clean.
+  - `uv run alembic heads` → sole head `j3d4e5f6a7b8 (head)`; `alembic check` → `No new upgrade operations detected`.
+  - `uv run pytest -q --tb=short tests/unit/test_owner_notification_migration.py tests/e2e/test_owner_notification_schema_e2e.py`: exit code `0`, **3 passed in 36.63s**, 0 skipped (xác minh trên PostgreSQL Compose thật: upgrade có CRY-274 history, giữ nguyên `outbox_event`/`consumer_receipt`, manifest rỗng & non-empty, chặn duplicate/cross-workspace FK/UPDATE-DELETE trái quyền, FORCE RLS cách ly workspace A/B, downgrade fail-closed khi còn evidence và downgrade/re-upgrade sạch khi rỗng).
+
 ### 2026-12-01 — CRY-236 [AI-5] Vá bug gốc `provider` vs `source_id` trong `wp06_authorize_replay_training_bundle` (migration `i2c3d4e5f6a7`), thực nghiệm 2.890 lệnh thật & khôi phục `telegram-signal-worker`
 
 - **Chẩn đoán vận hành trên `crypidian-review`:**

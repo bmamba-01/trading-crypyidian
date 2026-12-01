@@ -453,6 +453,131 @@ class TelegramSignalLifecycleNotification(UuidPrimaryKey, CreatedAt, Base):
     last_error_code: Mapped[str | None] = mapped_column(String(120), nullable=True)
 
 
+class OwnerNotificationRecipientManifest(UuidPrimaryKey, CreatedAt, Base):
+    """Snapshot tập Owner recipient cho mỗi outbox event (WP-04F / CRY-479).
+
+    Luôn ghi manifest kể cả khi ``recipient_count = 0`` để khóa cứng tập người nhận
+    (late link không được nhận sự kiện đã resolve trước đó).
+    """
+
+    __tablename__ = "owner_notification_recipient_manifest"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "id", name="uq_owner_notif_manifest_workspace_id"),
+        UniqueConstraint("workspace_id", "outbox_event_id", name="uq_owner_notif_manifest_event"),
+        ForeignKeyConstraint(
+            ["workspace_id"],
+            ["workspace.id"],
+            ondelete="CASCADE",
+            name="fk_owner_notif_manifest_workspace",
+        ),
+        ForeignKeyConstraint(
+            ["workspace_id", "outbox_event_id"],
+            ["outbox_event.workspace_id", "outbox_event.id"],
+            ondelete="CASCADE",
+            name="fk_owner_notif_manifest_outbox_event",
+        ),
+        CheckConstraint(
+            "recipient_count >= 0",
+            name="owner_notif_manifest_recipient_count_nonnegative",
+        ),
+        Index("ix_owner_notif_manifest_resolved", "workspace_id", "resolved_at"),
+    )
+
+    workspace_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    outbox_event_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    resolved_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+    recipient_count: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
+class OwnerNotificationDelivery(UuidPrimaryKey, CreatedAt, Base):
+    """Delivery ledger riêng theo từng Owner Telegram binding (WP-04F / CRY-479)."""
+
+    __tablename__ = "owner_notification_delivery"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "id", name="uq_owner_notif_delivery_workspace_id"),
+        UniqueConstraint(
+            "workspace_id",
+            "outbox_event_id",
+            "telegram_binding_id",
+            name="uq_owner_notif_delivery_event_binding",
+        ),
+        ForeignKeyConstraint(
+            ["workspace_id"],
+            ["workspace.id"],
+            ondelete="CASCADE",
+            name="fk_owner_notif_delivery_workspace",
+        ),
+        ForeignKeyConstraint(
+            ["workspace_id", "manifest_id"],
+            [
+                "owner_notification_recipient_manifest.workspace_id",
+                "owner_notification_recipient_manifest.id",
+            ],
+            ondelete="CASCADE",
+            name="fk_owner_notif_delivery_manifest",
+        ),
+        ForeignKeyConstraint(
+            ["workspace_id", "outbox_event_id"],
+            ["outbox_event.workspace_id", "outbox_event.id"],
+            ondelete="CASCADE",
+            name="fk_owner_notif_delivery_outbox_event",
+        ),
+        ForeignKeyConstraint(
+            ["workspace_id", "telegram_binding_id"],
+            ["telegram_binding.workspace_id", "telegram_binding.id"],
+            ondelete="CASCADE",
+            name="fk_owner_notif_delivery_binding",
+        ),
+        ForeignKeyConstraint(
+            ["workspace_id", "membership_id"],
+            ["user_membership.workspace_id", "user_membership.id"],
+            ondelete="CASCADE",
+            name="fk_owner_notif_delivery_membership",
+        ),
+        CheckConstraint(
+            "state IN ('PENDING', 'PROCESSING', 'SENT', 'DEAD', 'CANCELLED')",
+            name="owner_notif_delivery_state_valid",
+        ),
+        CheckConstraint("attempts >= 0", name="owner_notif_delivery_attempts_nonnegative"),
+        CheckConstraint(
+            "(state IN ('SENT', 'DEAD', 'CANCELLED')) = (completed_at IS NOT NULL)",
+            name="owner_notif_delivery_completed_consistent",
+        ),
+        CheckConstraint(
+            "(state = 'PROCESSING') = (lease_owner IS NOT NULL AND lease_expires_at IS NOT NULL)",
+            name="owner_notif_delivery_lease_consistent",
+        ),
+        Index(
+            "ix_owner_notif_delivery_claim_ready",
+            "workspace_id",
+            "state",
+            "available_at",
+            "created_at",
+        ),
+    )
+
+    workspace_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    manifest_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    outbox_event_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    telegram_binding_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    membership_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    state: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="PENDING", server_default=text("'PENDING'")
+    )
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    available_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+    lease_owner: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    lease_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error_code: Mapped[str | None] = mapped_column(String(120), nullable=True)
+
+
 # Tên bí danh chuẩn hóa tương thích ngược
 TelegramSignalSubscriptionRecord = TelegramSignalSubscription
 TelegramSignalDeliveryRecord = TelegramSignalDelivery

@@ -220,6 +220,8 @@ from trading_bot.adapters.database.models.source_license_evidence_entities impor
 )
 from trading_bot.adapters.database.models.strategy_card_entities import StrategyCardRecord
 from trading_bot.adapters.database.models.telegram_entities import (
+    OwnerNotificationDelivery,
+    OwnerNotificationRecipientManifest,
     TelegramBindingChallenge,
     TelegramLinkRequest,
     TelegramPaperReportDelivery,
@@ -365,6 +367,8 @@ __all__ = [
     "SharedSignalEvidenceRecord",
     "StrategyRelease",
     "TelegramBinding",
+    "OwnerNotificationDelivery",
+    "OwnerNotificationRecipientManifest",
     "TelegramBindingChallenge",
     "TelegramLinkRequest",
     "TelegramSignalDelivery",
