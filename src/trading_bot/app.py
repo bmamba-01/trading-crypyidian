@@ -90,6 +90,9 @@ from trading_bot.admin.learning_training_page_router import (
 from trading_bot.admin.learning_training_router import router as learning_training_router
 from trading_bot.admin.live_monitor_router import router as live_monitor_router
 from trading_bot.admin.members_router import router as members_router
+from trading_bot.admin.owner_notifications_router import (
+    router as owner_notifications_router,
+)
 from trading_bot.admin.research_source_router import admin_router as research_source_admin_router
 from trading_bot.admin.research_source_router import router as research_source_router
 from trading_bot.admin.risk_appetite_page_router import router as risk_appetite_page_router
@@ -485,7 +488,10 @@ def create_app(
                 else None
             )
             application.state.bot_grant_service = (
-                BotGrantAdminService(active_session_factory)
+                BotGrantAdminService(
+                    active_session_factory,
+                    approval_service=application.state.approval_service,
+                )
                 if admin_web_role and active_session_factory is not None
                 else None
             )
@@ -1202,6 +1208,7 @@ def create_app(
         app.include_router(scalping_validation_api_router)
         app.include_router(bot_control_router)
         app.include_router(telegram_binding_router)
+        app.include_router(owner_notifications_router)
         app.include_router(telegram_signal_router)
         app.include_router(research_source_router)
         app.include_router(research_source_admin_router)

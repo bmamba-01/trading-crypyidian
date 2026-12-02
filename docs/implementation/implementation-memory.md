@@ -13,6 +13,20 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
 
 ## Nhật ký các vòng
 
+### 2026-12-02 — CRY-483 [WP-04F/Task5] Done: Owner-only notification API theo workspace & least-privilege DB read scope
+
+- **Thay đổi:**
+  - `src/trading_bot/application/owner_notifications.py`: triển khai `list_owner_notifications` (phân trang cursor `(created_at, event_id)`, mặc định `limit=20`, tối đa `100`, lọc `category` / `delivery_status`) và `get_owner_notification` (404 đồng nhất cho missing/cross-workspace); truy vấn chỉ chọn đúng 9 cột allowlist trên `outbox_event` và join `owner_notification_delivery` theo `membership_id` hiện tại; serializer dùng allowlist `summary_fields` và tuyệt đối không trả `chat_id`, `telegram_user_id`, `telegram_binding_id`, raw `payload` hay danh tính Owner khác.
+  - `src/trading_bot/admin/owner_notifications_router.py` & `src/trading_bot/app.py`: mount `GET /api/v1/owner-notifications` và `GET /api/v1/owner-notifications/{event_id}` trên `admin-web` với `Role.OWNER` + `Permission.WORKSPACE_READ`, `Cache-Control: no-store` (kể cả trên 404), tenant scope chỉ lấy từ `current_identity`.
+  - `migrations/versions/n7b8c9d0e1f2_wp04f_owner_notification_read_scope.py` (sole head nối `m6a7b8c9d0e1`): tạo helper `public.wp04f_is_active_owner(uuid, uuid)` (`SECURITY DEFINER`), cấp `SELECT` theo đúng 9 cột allowlist trên `outbox_event` + RLS 28 event allowlist cho `crypidian_admin_web`, siết RLS `owner_notification_delivery` theo `membership_id` hiện tại, thu hồi `SELECT` trực tiếp trên `owner_notification_recipient_manifest` của `crypidian_admin_web`, và `downgrade()` khôi phục nguyên trạng.
+  - `tests/unit/test_owner_notification_api.py`, `tests/unit/test_owner_notification_read_scope_migration.py`, `tests/e2e/test_owner_notification_scope_e2e.py`, cập nhật `tests/e2e/test_owner_notification_schema_e2e.py` (cấp `role_binding='owner'` khi seed và kiểm tra manifest revoke trên `head`), đồng bộ head pin `n7b8c9d0e1f2 (head)` tại `test_sec21_approval_lifecycle_e2e.py` và `test_sec21_settings_approval_e2e.py`.
+- **Vận hành `crypidian-review`:**
+  - Chẩn đoán nguyên nhân không nổ Telegram: `crypidian-review-telegram-signal-worker-1` cấu hình `TRADING_BOT_SIGNAL_WORKSPACE_ID=00000000-0000-0000-0000-000000000000` (trong khi 10 bot PAPER `T01`..`T10` và `telegram_binding` thuộc `c486b52b-912a-446f-aeed-99685c06cad6`) và giữ pool DB stale (`OperationalError`). Đã cập nhật `.env` local + recreate `crypidian-review-telegram-signal-worker-1` với đúng `TRADING_BOT_SIGNAL_WORKSPACE_ID=c486b52b-912a-446f-aeed-99685c06cad6`.
+- **Kiểm chứng:**
+  - `uv run ruff format --check` & `uv run ruff check` & `uv run mypy` (`owner_notifications.py`, `owner_notifications_router.py`): 0 issues; `uv run alembic heads` → sole head `n7b8c9d0e1f2 (head)`; `git diff --check`: sạch.
+  - `uv run pytest tests/unit/test_owner_notification_api.py tests/unit/test_owner_notification_read_scope_migration.py -q`: **7 passed in 1.04s**, 0 skipped.
+  - `uv run pytest tests/e2e/test_owner_notification_scope_e2e.py tests/e2e/test_owner_notification_schema_e2e.py -q --tb=short`: **2 passed in 67.20s (0:01:07)**, 0 skipped (xác minh `crypidian_admin_web` thật, column-level GRANT, RLS A1/A2/B/non-Owner, manifest revoke, pagination 20+cursor, `alembic check`, downgrade `m6a7b8c9d0e1` & `i2c3d4e5f6a7` rồi re-upgrade `n7b8c9d0e1f2`).
+
 ### 2026-12-02 — CRY-33 [SC-2] Done: Thẻ mẫu trung thực VOL-BREAKOUT-001 v1.1.0 & MEAN-REVERT-002 v1.3.0
 - **Quyết định owner & thay đổi:**
   - Owner chốt Phương án A cho `VOL-BREAKOUT-001`: không trùng với `H03` (Donchian breakout); nâng lên `version="1.1.0"` trong `src/trading_bot/application/strategy_pipeline/demo_cards.py` với tên `"Wick Rejection & ATR Volatility"`, node `l5_trigger` dùng `threshold_trigger` tường minh (`threshold=0.5`, `direction="LONG"`), bổ sung `ParameterBound("min_wick_ratio", 0.35, 0.75, 0.05, 0.50)`.

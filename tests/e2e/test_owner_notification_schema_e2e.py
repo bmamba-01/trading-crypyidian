@@ -110,6 +110,10 @@ async def main() -> None:
                 {"id": mid, "ws": ws, "uid": uid},
             )
             await conn.execute(
+                text("INSERT INTO role_binding (id, workspace_id, membership_id, role) VALUES (:id, :ws, :mid, 'owner')"),
+                {"id": uuid4(), "ws": ws, "mid": mid},
+            )
+            await conn.execute(
                 text(
                     "INSERT INTO telegram_binding (id, workspace_id, membership_id, telegram_user_id, verified_at) "
                     "VALUES (:id, :ws, :mid, :tuid, :now)"
@@ -295,13 +299,24 @@ async def main() -> None:
         (ProgrammingError,),
     )
 
-    # 4. Admin web: chỉ SELECT trong scope workspace (chặn ghi, RLS ẩn WS_A khi set WS_B)
+    # 4. Admin web: bị thu hồi SELECT manifest ở n7b8c9d0e1f2; delivery chỉ đọc được với app.membership_id của Owner
+    await expect_error(
+        web_eng,
+        WS_A,
+        "SELECT count(*) FROM owner_notification_recipient_manifest",
+        {},
+        (ProgrammingError,),
+    )
     async with web_eng.connect() as conn:
-        await conn.execute(text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": str(WS_A)})
-        assert await conn.scalar(text("SELECT count(*) FROM owner_notification_recipient_manifest")) == 2
+        await conn.execute(
+            text(
+                "SELECT set_config('app.workspace_id', :ws, true), "
+                "set_config('app.membership_id', :mem, true)"
+            ),
+            {"ws": str(WS_A), "mem": str(MEM_A)},
+        )
         assert await conn.scalar(text("SELECT count(*) FROM owner_notification_delivery")) == 1
         await conn.execute(text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": str(WS_B)})
-        assert await conn.scalar(text("SELECT count(*) FROM owner_notification_recipient_manifest")) == 0
         assert await conn.scalar(text("SELECT count(*) FROM owner_notification_delivery")) == 0
 
     await expect_error(
@@ -419,7 +434,7 @@ asyncio.run(main())
             text=True,
             check=True,
         )
-        assert "m6a7b8c9d0e1 (head)" in heads.stdout, heads.stdout
+        assert "n7b8c9d0e1f2 (head)" in heads.stdout, heads.stdout
         subprocess.run(
             [
                 *base_cmd,
