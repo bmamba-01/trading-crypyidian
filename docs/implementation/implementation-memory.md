@@ -13,6 +13,18 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
 
 ## Nhật ký các vòng
 
+### 2026-12-02 — CRY-477 [SEC-21/Task8] & Epic CRY-140 [SEC-21] Done: Khóa bypass và nghiệm thu ma trận approval liên module
+
+- **Thay đổi:**
+  - `tests/unit/test_sec21_approval_route_matrix.py`: lập ma trận nghiệm thu `SEC21_APPROVAL_ROUTE_MATRIX` ánh xạ đầy đủ `action -> writer_permission -> allowed_checker_roles -> scope -> sec20_step_up -> binding_fields -> route_paths` cho toàn bộ 15 action SEC-21 (`settings.publish/rollback`, `risk_appetite.save`, `bot.config.publish/rollback`, `strategy_release.publish/retire`, `member.role.write`, `bot_grant.write`, `bot.enable`, `bot.runtime.resume`, `workspace.runtime.release`, `workspace.flatten.confirm`, `environment.demo.enable`, `environment.live.enable`); xác minh fail-closed cho `RiskClassification.UNKNOWN`, không có direct bypass, và `pause_bot`/`kill_workspace` giữ fast path.
+  - `tests/e2e/test_sec21_approval_regression_e2e.py`: Compose PostgreSQL E2E regression tổng hợp dưới role `crypidian_admin_web` (0 network request Binance): kiểm tra legacy unbound (`LEGACY_UNBOUND` -> `409 APPROVAL_LEGACY_UNBOUND` + `STALE`), concurrent consume (`asyncio.gather` -> đúng 1 `OK` và 1 `409 APPROVAL_ALREADY_CONSUMED`), runtime release + cross-workspace (`404`), audit append-only (`UPDATE audit_event` bị DB chặn), và checker revocation (`migrator` hạ role checker -> `403 APPROVAL_CHECKER_REVOKED`).
+  - Ghi chú phạm vi còn mở ngoài `CRY-140`: `CRY-460` sẽ tiếp tục đối chiếu toàn bộ Live action coverage khi mở pha Live. (Tài liệu `paper-to-live-readiness-matrix.md` không có trong repo; trạng thái đã đồng bộ trực tiếp vào `project-status.md` và `implementation-memory.md`).
+- **Kiểm chứng:**
+  - `uv run ruff check` & `uv run ruff format --check` (`test_sec21_approval_route_matrix.py`, `test_sec21_approval_regression_e2e.py`): 0 issues.
+  - Unit SEC-21 (9 files: `test_sec21_approval_route_matrix.py`, `test_sec21_approval_domain.py`, `test_sec21_approval_service.py`, `test_sec21_approval_api.py`, `test_sec21_approval_settings.py`, `test_sec21_approval_strategy.py`, `test_sec21_approval_grants.py`, `test_sec21_approval_runtime.py`, `test_sec21_approval_migration.py`): **36 passed in 2.67s**, 0 skipped.
+  - Playwright E2E (`tests/e2e/test_sec21_approval_inbox_playwright.py`): **1 passed in 5.64s**, 0 skipped.
+  - Compose Postgres E2E regression (`tests/e2e/test_sec21_approval_regression_e2e.py`): **1 passed in 27.38s**, 0 skipped (cùng chuỗi Compose E2E `CRY-470`..`CRY-476` đều đã pass 0 skipped).
+
 ### 2026-12-02 — CRY-476 [SEC-21/Task7] Done: Bảo vệ runtime release và flatten bằng approval một lần
 
 - **Thay đổi:**
