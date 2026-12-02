@@ -24,6 +24,7 @@ from trading_bot.adapters.database.repositories.bot_grants import BotGrantReposi
 from trading_bot.adapters.database.repositories.bot_runtime_controls import (
     BotRuntimeControlRepository,
 )
+from trading_bot.admin.approval_service import ApprovalError, ApprovalService, ApprovalTarget
 from trading_bot.application.operational_alert_outbox import enqueue_operational_alert
 from trading_bot.application.outbox import UnitOfWork
 from trading_bot.auth.action_challenge import (
@@ -80,6 +81,7 @@ class BotRuntimeControlService:
         bot_visibility: Callable[..., Awaitable[bool]] = bot_is_visible,
         action_challenge_service: ActionChallengeService | None = None,
         require_action_step_up: bool = False,
+        approval_service: ApprovalService | None = None,
     ) -> None:
         self._sessions = sessions
         self._clock = clock or (lambda: datetime.now(UTC))
@@ -89,6 +91,7 @@ class BotRuntimeControlService:
         self._bot_visibility = bot_visibility
         self._action_challenge_service = action_challenge_service
         self._require_action_step_up = require_action_step_up
+        self._approval_service = approval_service
 
     def for_principal(self, principal: Principal) -> PrincipalRuntimeControl:
         return PrincipalRuntimeControl(self, principal)
@@ -122,6 +125,7 @@ class PrincipalRuntimeControl:
         expected_revision: int | None,
         *,
         step_up: StepUpProof | None = None,
+        approval_id: UUID | None = None,
     ) -> BotControlResult:
         """Tăng rủi ro: quyền resume riêng, step-up/MFA gần đây, lý do, `expected_revision`."""
         return await self._bot_change(
@@ -134,6 +138,7 @@ class PrincipalRuntimeControl:
             action="bot.runtime.resumed",
             reason_code="OPERATOR_RESUME",
             step_up=step_up,
+            approval_id=approval_id,
         )
 
     # --- workspace -----------------------------------------------------------------------
@@ -154,6 +159,7 @@ class PrincipalRuntimeControl:
         expected_revision: int | None,
         *,
         step_up: StepUpProof | None = None,
+        approval_id: UUID | None = None,
     ) -> WorkspaceControlResult:
         """Release kill: owner/risk_admin + step-up/MFA gần đây + lý do + `expected_revision`."""
         return await self._workspace_change(
@@ -164,6 +170,7 @@ class PrincipalRuntimeControl:
             action="workspace.runtime.released",
             reason_code="WORKSPACE_RELEASE",
             step_up=step_up,
+            approval_id=approval_id,
         )
 
     # --- nội bộ --------------------------------------------------------------------------
@@ -218,6 +225,7 @@ class PrincipalRuntimeControl:
         action: str,
         reason_code: str,
         step_up: StepUpProof | None = None,
+        approval_id: UUID | None = None,
     ) -> BotControlResult:
         correlation_id = uuid4()
         principal = self._principal
@@ -246,6 +254,30 @@ class PrincipalRuntimeControl:
                         step_up=step_up,
                     )
                 self._require_reason(reason)
+                if target is BotEntryState.ENABLED and self._service._approval_service is not None:
+                    if approval_id is None:
+                        raise ApprovalError(
+                            409,
+                            "APPROVAL_REQUIRED",
+                            "Thao tác resume bot cần phê duyệt hai người (SEC-21).",
+                        )
+                    await self._service._approval_service.consume_request(
+                        uow.session,
+                        principal,
+                        approval_id,
+                        expected_action=ACTION_BOT_RUNTIME_RESUME,
+                        expected_target=ApprovalTarget(
+                            action=ACTION_BOT_RUNTIME_RESUME,
+                            subject_type="bot_instance",
+                            subject_id=bot_id,
+                            expected_revision=expected_revision,
+                            payload={
+                                "bot_id": str(bot_id),
+                                "expected_revision": expected_revision,
+                            },
+                        ),
+                        expected_revision=expected_revision,
+                    )
                 result: BotControlResult = await self._service._control_repository_factory(
                     uow.session
                 ).append_bot_control(
@@ -303,6 +335,7 @@ class PrincipalRuntimeControl:
         action: str,
         reason_code: str,
         step_up: StepUpProof | None = None,
+        approval_id: UUID | None = None,
     ) -> WorkspaceControlResult:
         correlation_id = uuid4()
         principal = self._principal
@@ -320,6 +353,33 @@ class PrincipalRuntimeControl:
                 )
             self._require_reason(reason)
             async with self._uow(correlation_id) as uow:
+                if (
+                    target is WorkspaceKillState.ACTIVE
+                    and self._service._approval_service is not None
+                ):
+                    if approval_id is None:
+                        raise ApprovalError(
+                            409,
+                            "APPROVAL_REQUIRED",
+                            "Thao tác release workspace cần phê duyệt hai người (SEC-21).",
+                        )
+                    await self._service._approval_service.consume_request(
+                        uow.session,
+                        principal,
+                        approval_id,
+                        expected_action=ACTION_WORKSPACE_RUNTIME_RELEASE,
+                        expected_target=ApprovalTarget(
+                            action=ACTION_WORKSPACE_RUNTIME_RELEASE,
+                            subject_type="workspace",
+                            subject_id=principal.workspace_id,
+                            expected_revision=expected_revision,
+                            payload={
+                                "workspace_id": str(principal.workspace_id),
+                                "expected_revision": expected_revision,
+                            },
+                        ),
+                        expected_revision=expected_revision,
+                    )
                 result: WorkspaceControlResult = await self._service._control_repository_factory(
                     uow.session
                 ).append_workspace_control(

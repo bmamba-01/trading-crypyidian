@@ -13,6 +13,22 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
 
 ## Nhật ký các vòng
 
+### 2026-12-02 — CRY-476 [SEC-21/Task7] Done: Bảo vệ runtime release và flatten bằng approval một lần
+
+- **Thay đổi:**
+  - `src/trading_bot/domain/approvals.py`: bổ sung contract policy `ACTION_ENVIRONMENT_DEMO_ENABLE` (`Permission.WORKSPACE_KILL` — Owner/Risk Admin) và `ACTION_ENVIRONMENT_LIVE_ENABLE` (`Permission.MEMBER_WRITE` — Owner-only) với `SHORT_RUNTIME_APPROVAL_TTL` (5 phút), `always_require_checker=True`, không mở Live hay tạo connector/credential mới; export đầy đủ action constants runtime/flatten/environment trong `__all__`.
+  - `src/trading_bot/application/bot_runtime_control.py` & `src/trading_bot/application/bot_operations.py`: nối `ApprovalService` vào `resume_bot` (`ACTION_BOT_RUNTIME_RESUME`), `release_workspace` (`ACTION_WORKSPACE_RUNTIME_RELEASE`) và `enable_bot` (`ACTION_BOT_ENABLE`); bind `expected_revision` vào cả `ApprovalTarget` và `consume_request` trong cùng transaction `UnitOfWork` trước `append_*_control`/`enable_account` + outbox; giữ nguyên fast path cho `pause_bot` và `pause_workspace` (`kill_workspace`).
+  - `src/trading_bot/application/flatten_all.py`: nối `ApprovalService` vào `confirm` (`ACTION_WORKSPACE_FLATTEN_CONFIRM`), kiểm tra `snapshot.content_hash == preview.snapshot_hash` (`409 FLATTEN_PREVIEW_STALE` nếu drift) trước khi consume `approval_id` (bind `preview_id`, `preview_hash`, `snapshot_hash`, `idempotency_key`) trong cùng transaction với `create_operation`.
+  - `src/trading_bot/admin/bot_control_router.py`, `src/trading_bot/admin/web_router.py`, `src/trading_bot/app.py`: thêm `approval_id` vào `ControlResumeRequest`, `ControlEnableRequest`, `FlattenConfirmRequest`, và `flatten_confirm_form`; map `ApprovalError` -> HTTP status/detail; wire `approval_service=application.state.approval_service` cho `BotOperationsService` và `FlattenAllService`.
+  - Tests: thêm `tests/unit/test_sec21_approval_runtime.py` và `tests/e2e/test_sec21_runtime_approval_e2e.py`; cập nhật `_StubSettingsService.publish_draft` trong `tests/unit/test_sec20_action_challenge.py` để nhận `approval_id: UUID | None = None`.
+- **Lỗi gặp phải & cách xử lý:**
+  1. Trong `test_sec20_action_challenge.py`, fake `_FakeBotOps` cũ không nhận keyword `approval_id` -> chỉ truyền `approval_id` từ router/form khi `approval_id is not None` (giữ tương thích fake test cũ; service thật vẫn check `approval_id is None` -> `409 APPROVAL_REQUIRED`).
+  2. Trong Compose E2E đầu (`task-15862`), `release_workspace` báo `APPROVAL_STALE: payload_hash` do `BotRuntimeControlService` chưa truyền `expected_revision=expected_revision` vào `ApprovalTarget(...)` khi gọi `consume_request`; đã bổ sung `expected_revision` vào `ApprovalTarget` cho cả `resume_bot` và `release_workspace`.
+- **Kiểm chứng:**
+  - `uv run ruff check` & `uv run ruff format --check` (9 file) & `uv run mypy` (6 source files): 0 issues.
+  - `uv run pytest tests/unit/test_sec21_approval_runtime.py tests/unit/test_sec20_action_challenge.py tests/unit/test_flatten_all_domain.py tests/unit/test_flatten_all_service.py tests/unit/test_mb07b_flatten_migration.py -q`: **33 passed in 2.60s**, 0 skipped.
+  - `uv run pytest tests/e2e/test_sec21_runtime_approval_e2e.py -q`: **1 passed in 24.92s**, 0 skipped (Postgres thật với `crypidian_admin_web`, 0 network request Binance).
+
 ### 2026-12-02 — CRY-475 [SEC-21/Task6] Done: Approval hai người cho role escalation & BotGrant cấp mới/mở rộng
 
 - **Thay đổi:**

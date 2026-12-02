@@ -16,6 +16,7 @@ from trading_bot.adapters.database.repositories.flatten_all import (
     FlattenAllRepository,
     FlattenOperationReceipt,
 )
+from trading_bot.admin.approval_service import ApprovalError, ApprovalService, ApprovalTarget
 from trading_bot.application.bot_runtime_control import BotRuntimeControlError
 from trading_bot.application.operational_alert_outbox import enqueue_operational_alert
 from trading_bot.application.outbox import UnitOfWork
@@ -82,6 +83,7 @@ class FlattenAllService:
         clock: Callable[[], datetime] | None = None,
         action_challenge_service: ActionChallengeService | None = None,
         require_action_step_up: bool = False,
+        approval_service: ApprovalService | None = None,
     ) -> None:
         self._sessions = sessions
         self._snapshot_provider = snapshot_provider
@@ -91,6 +93,7 @@ class FlattenAllService:
         self._clock = clock or (lambda: datetime.now(UTC))
         self._action_challenge_service = action_challenge_service
         self._require_action_step_up = require_action_step_up
+        self._approval_service = approval_service
 
     def for_principal(self, principal: Principal) -> PrincipalFlattenAll:
         return PrincipalFlattenAll(self, principal)
@@ -174,6 +177,7 @@ class PrincipalFlattenAll:
         idempotency_key: str,
         reason: str,
         step_up: StepUpProof | None = None,
+        approval_id: UUID | None = None,
     ) -> FlattenConfirmResult:
         principal = self._principal
         now = self._service._clock()
@@ -251,6 +255,31 @@ class PrincipalFlattenAll:
                 snapshot = await _capture_snapshot(self._service._snapshot_provider, uow)
                 if snapshot.content_hash != preview.snapshot_hash:
                     raise FlattenAllError("FLATTEN_PREVIEW_STALE")
+                if self._service._approval_service is not None:
+                    if approval_id is None:
+                        raise ApprovalError(
+                            409,
+                            "APPROVAL_REQUIRED",
+                            "Thao tác flatten workspace cần phê duyệt hai người (SEC-21).",
+                        )
+                    await self._service._approval_service.consume_request(
+                        uow.session,
+                        principal,
+                        approval_id,
+                        expected_action=ACTION_WORKSPACE_FLATTEN_CONFIRM,
+                        expected_target=ApprovalTarget(
+                            action=ACTION_WORKSPACE_FLATTEN_CONFIRM,
+                            subject_type="flatten_preview",
+                            subject_id=preview_id,
+                            payload={
+                                "preview_id": str(preview_id),
+                                "preview_hash": preview_hash,
+                                "snapshot_hash": snapshot.content_hash,
+                                "idempotency_key": idempotency_key,
+                            },
+                        ),
+                        expected_revision=None,
+                    )
                 operation = await repository.create_operation(
                     uow,
                     membership_id=principal.membership_id,

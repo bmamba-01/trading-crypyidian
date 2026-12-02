@@ -29,6 +29,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from trading_bot.adapters.database.repositories.operational_telemetry import (
     AdminTelemetryScopeDenied,
 )
+from trading_bot.admin.approval_service import ApprovalError
 from trading_bot.admin.bot_schemas import CreateBotRequest
 from trading_bot.admin.bot_service import BotAdminError, BotConfigAdminService
 from trading_bot.admin.form_choices import (
@@ -2944,6 +2945,8 @@ async def flatten_confirm_form(
     values = await _parse_form(request)
     await _verify_form_csrf(request, values)
     try:
+        raw_approval_id = (values.get("approval_id") or "").strip()
+        kwargs = {"approval_id": UUID(raw_approval_id)} if raw_approval_id else {}
         with http_step_up_scope(request, form_values=values):
             result = (
                 await _flatten_service(request)
@@ -2953,8 +2956,13 @@ async def flatten_confirm_form(
                     preview_hash=values.get("preview_hash", ""),
                     idempotency_key=values.get("idempotency_key", ""),
                     reason=values.get("reason", ""),
+                    **kwargs,
                 )
             )
+    except ApprovalError as error:
+        raise AdminHTTPException(
+            error.status_code, error.message, reason_code=error.code
+        ) from error
     except ActionChallengeError as error:
         raise AdminHTTPException(
             error.status_code, error.message, reason_code=error.code
