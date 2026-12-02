@@ -13,6 +13,17 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
 
 ## Nhật ký các vòng
 
+### 2026-12-02 — CRY-493 [WP-04F/Review6] Done: Giới hạn payload notification bằng projection DB Owner
+
+- **Thay đổi (đối soát & nghiệm thu phần đã hợp nhất từ `o1b2c3d4e5f6` / `ab6d3640` trên `dev`):**
+  - `migrations/versions/o1b2c3d4e5f6_wp04f_legacy_delivery_projection.py` & `r1a2b3c4d5e6`: tạo `public.wp04f_owner_notification_event_projection(uuid, uuid, uuid)` (`SECURITY DEFINER`, khóa `app.workspace_id`, `app.membership_id`, `wp04f_is_active_owner`) chỉ trả metadata sự kiện và JSON các key hiển thị đã duyệt, đồng thời `REVOKE SELECT (payload) ON TABLE public.outbox_event FROM crypidian_admin_web`.
+  - `src/trading_bot/application/owner_notifications.py`: `_base_notification_query` dùng `wp04f_owner_notification_event_projection` qua LATERAL join, kết hợp lọc/che URL & bí mật tại Python như defense-in-depth.
+  - `tests/e2e/test_owner_notification_schema_e2e.py`: xác nhận `crypidian_admin_web` không có `has_column_privilege(..., 'public.outbox_event', 'payload', 'SELECT')` và đọc qua `wp04f_owner_notification_event_projection`.
+- **Kiểm chứng (trên worktree `feat/cry493-review6` từ `origin/dev` `4b724f4f`):**
+  - `alembic heads` → `r1a2b3c4d5e6 (head)`.
+  - Unit suite (8 files WP-04F / CRY-274): **26 passed in 2.82s** (0 skipped).
+  - Compose PostgreSQL E2E (`test_owner_notification_scope_e2e.py` + `test_owner_notification_schema_e2e.py`): **2 passed in 71.88s (0:01:11)** (0 skipped).
+
 ### 2026-12-02 — CRY-490 [WP-04F/Review3] Done: Cấu hình delivery cho mọi workspace có Owner Telegram
 
 - **Thay đổi:**
