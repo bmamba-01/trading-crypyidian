@@ -19,6 +19,9 @@ from trading_bot.auth.cookies import (
     set_session_cookie,
 )
 from trading_bot.auth.dependencies import (
+    assert_same_origin,
+)
+from trading_bot.auth.dependencies import (
     current_identity as current_identity,
 )
 from trading_bot.auth.dependencies import (
@@ -370,6 +373,7 @@ async def verify_bootstrap(
     service: Annotated[AuthService, Depends(get_auth_service)],
     limiter: Annotated[SharedAuthRateLimiter, Depends(get_rate_limiter)],
 ) -> dict[str, str]:
+    assert_same_origin(request)
     email = body.email.strip().casefold()
     scope = login_account_scope(body.workspace_slug)
     address = client_address(request)
@@ -420,6 +424,7 @@ async def login(
     service: Annotated[AuthService, Depends(get_auth_service)],
     limiter: Annotated[SharedAuthRateLimiter, Depends(get_rate_limiter)],
 ) -> dict[str, object]:
+    assert_same_origin(request)
     result = await authenticate_login(
         workspace_slug=body.workspace_slug,
         email=body.email,
@@ -447,11 +452,11 @@ async def get_current_identity(
     return identity_body(identity.email, identity.principal)
 
 
-@router.get("/auth/csrf", dependencies=[authenticated_route()])
-async def get_csrf_token(
+@router.post("/auth/csrf", dependencies=[authenticated_route(csrf=CsrfMode.HEADER)])
+async def rotate_csrf_token(
     request: Request,
     response: Response,
-    identity: Annotated[AuthIdentity, Depends(current_identity)],
+    identity: Annotated[AuthIdentity, Depends(require_csrf)],
     service: Annotated[AuthService, Depends(get_auth_service)],
 ) -> dict[str, str]:
     del identity

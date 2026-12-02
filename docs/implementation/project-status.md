@@ -473,3 +473,7 @@ Hoàn thành triển khai và kiểm chứng `CRY-134`: tách `crypidian_migrato
 ### CRY-133 [SEC-03+07+17] — E2E least-privilege, RLS và SECURITY DEFINER trên `dev` — 02/12/2026
 
 Đã xác minh `b2d4f6a8c0e3` trên `dev` và cập nhật `tests/e2e/test_db_role_least_privilege.py` + `tests/e2e/probes/wp06_admin_acl_catalog.py` tương thích với `crypidian_migrator` không-superuser (tách fixture superuser sang `db-provisioner`). Kiểm chứng: `ruff check`/`format` đạt, Compose E2E `test_db_role_least_privilege.py` **1 passed, 11 subtests passed/70.37s**.
+
+### CRY-142 [SEC-28+31] — Origin/Sec-Fetch-Site cho mutation & chuyển xoay CSRF sang POST — 02/12/2026
+
+Hoàn thiện phần còn lại của `CRY-142`: thêm `verify_request_origin` / `assert_same_origin` (`Origin` + `Sec-Fetch-Site: same-origin`) cho toàn bộ API mutation (`require_csrf`), form HTML (`_verify_form_csrf`) và public auth mutation (`login`, `bootstrap/verify`, `recovery-login`); đổi `/api/v1/auth/csrf` từ `GET` sang `POST` kèm `CsrfMode.HEADER` để không đổi state qua `GET`. Kiểm chứng: `ruff` (5 files), `mypy` (3 auth files), unit + regression **153 passed/33.92s**, Playwright `test_sec21_approval_inbox_playwright.py` **1 passed/5.57s**. Ghi nhận GAP riêng cho `multibot_runtime_harness.py` khi chạy `seed` bằng `migrator` `NOBYPASSRLS`.

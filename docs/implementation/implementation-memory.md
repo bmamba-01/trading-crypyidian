@@ -7801,3 +7801,19 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - `ruff check` & `ruff format --check` (2 files): đạt (`All checks passed!`, `2 files already formatted`).
   - Compose E2E (`tests/e2e/test_db_role_least_privilege.py`): **1 passed, 11 subtests passed in 70.37s** (0 skipped).
 - **Còn mở:** Không; chuyển `CRY-133` sang `Done`.
+
+### 2026-12-02 — CRY-142 [SEC-28+31]: Kiểm tra `Origin`/`Sec-Fetch-Site` cho mutation và không xoay CSRF qua `GET`
+
+- **Bối cảnh:** Hoàn thiện phần còn lại của `CRY-142` (`SEC-28`): bổ sung kiểm tra `Origin` và `Sec-Fetch-Site` cho các request thay đổi trạng thái (API `CsrfMode.HEADER`, form HTML `_verify_form_csrf`, public auth login/bootstrap/recovery-login), đồng thời bỏ xoay CSRF token qua `GET /api/v1/auth/csrf`.
+- **Thay đổi triển khai:**
+  - `src/trading_bot/auth/dependencies.py`: thêm `verify_request_origin(request)` (từ chối `403` `CSRF_ORIGIN_REJECTED` nếu `Sec-Fetch-Site` khác `same-origin`, `Origin == "null"`, hoặc `Origin` không khớp scheme/host thực kể cả qua `X-Forwarded-Proto`/`X-Forwarded-Host`) và `assert_same_origin(request)`; gọi `verify_request_origin(request)` trong `require_csrf` (tự động ghi security audit `SECURITY_ACTION_CSRF_FAILED` và kích hoạt anomaly detector khi sai).
+  - `src/trading_bot/admin/web_router.py`: gọi `verify_request_origin(request)` trong `_verify_form_csrf` cho toàn bộ form HTML.
+  - `src/trading_bot/auth/router.py`, `src/trading_bot/auth/account_security_router.py`: đổi `GET /api/v1/auth/csrf` sang `POST /api/v1/auth/csrf` (`authenticated_route(csrf=CsrfMode.HEADER)`, `Depends(require_csrf)`) để `GET` không bao giờ thay đổi state (`405 Method Not Allowed`); gắn `assert_same_origin(request)` vào `verify_bootstrap`, `login`, `recovery_login`.
+  - Tests: thêm `tests/unit/test_sec28_origin_and_csrf.py`.
+- **Kiểm chứng cuối:**
+  - `ruff check` & `ruff format --check` (5 files): đạt (`All checks passed!`, `5 files already formatted`).
+  - `mypy` (`dependencies.py`, `router.py`, `account_security_router.py`): `Success: no issues found in 3 source files` *(ghi chú: `web_router.py` có 1 lỗi tiền tồn tại tại dòng 2962 ở `PrincipalFlattenAll.confirm` không thuộc `_verify_form_csrf`)*.
+  - Unit & regression (`test_sec28_origin_and_csrf.py`, `test_sec18_route_policy.py`, `test_auth_routes.py`, `test_auth_security.py`, `test_auth_cookies.py`, `test_auth_throttle_routes.py`): **153 passed in 33.92s**.
+  - Playwright E2E (`tests/e2e/test_sec21_approval_inbox_playwright.py`): **1 passed in 5.57s**.
+- **GAP phát hiện khi chạy regression E2E:** `tests/e2e/test_admin_web_workflows.py` (7 cases) fail ở bước `harness.probe("seed", "migrator", ...)` của `tests/e2e/multibot_runtime_harness.py` với lỗi `new row violates row-level security policy for table "user_membership"` do `migrator` đã chuyển sang `crypidian_migrator` (`NOBYPASSRLS`) ở `CRY-134` (lỗi harness seed, không phải lỗi `SEC-28`; bước `bootstrap` và `bootstrap/verify` HTTP đã pass). Cần ticket cập nhật `multibot_runtime_harness.py` dùng `db-provisioner` hoặc `SET app.workspace_id` khi seed.
+- **Còn mở:** Không cho phạm vi `CRY-142`; sẵn sàng commit, push `origin/dev` và đóng `CRY-142`.
