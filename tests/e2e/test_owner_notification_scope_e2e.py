@@ -211,20 +211,39 @@ async def run_drill() -> None:
                 await conn.rollback()
             assert failed, f"Expected permission denied for: {sql}"
 
-        # Delivery RLS: A1 chỉ thấy 1 dòng delivery của chính mình (state=SENT), không thấy của A2 (DEAD)
+        # Direct SELECT trên owner_notification_delivery bị từ chối; đọc qua projection cho đúng Owner A1
+        failed_deliv = False
+        try:
+            await conn.execute(text("SELECT state FROM owner_notification_delivery LIMIT 1"))
+        except ProgrammingError:
+            failed_deliv = True
+            await conn.rollback()
+        assert failed_deliv, "Expected permission denied for direct owner_notification_delivery SELECT"
+
         await conn.execute(
             text("SELECT set_config('app.workspace_id', :ws, true), set_config('app.membership_id', :mem, true)"),
             {"ws": str(ws_a), "mem": str(m_a1)},
         )
-        states = (await conn.scalars(text("SELECT state FROM owner_notification_delivery"))).all()
+        states = (
+            await conn.scalars(
+                text("SELECT delivery_status FROM public.wp04f_project_owner_deliveries(:ws, :mem, NULL)"),
+                {"ws": ws_a, "mem": m_a1},
+            )
+        ).all()
         assert states == ["SENT"], states
 
-        # Non-Owner (Operator) bị RLS chặn đọc owner_notification_delivery
+        # Non-Owner (Operator) hoặc sai scope trả 0 dòng từ projection
         await conn.execute(
             text("SELECT set_config('app.workspace_id', :ws, true), set_config('app.membership_id', :mem, true)"),
             {"ws": str(ws_a), "mem": str(m_op)},
         )
-        assert await conn.scalar(text("SELECT count(*) FROM owner_notification_delivery")) == 0
+        op_rows = (
+            await conn.scalars(
+                text("SELECT delivery_status FROM public.wp04f_project_owner_deliveries(:ws, :mem, NULL)"),
+                {"ws": ws_a, "mem": m_op},
+            )
+        ).all()
+        assert op_rows == []
 
     # 2. Kiểm tra qua FastAPI router + crypidian_admin_web thật
     active_identity = [None]

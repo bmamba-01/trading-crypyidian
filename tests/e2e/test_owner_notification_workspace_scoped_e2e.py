@@ -522,7 +522,7 @@ asyncio.run(run_drill())
             text=True,
             check=True,
         )
-        assert heads_res.stdout.strip() == "p9d0e1f2a3b4 (head)", heads_res.stdout
+        assert heads_res.stdout.strip() == "q0e1f2a3b4c5 (head)", heads_res.stdout
         subprocess.run(
             [
                 *base_cmd,

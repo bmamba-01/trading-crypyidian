@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import Select, and_, func, or_, select
+from sqlalchemy import Select, and_, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from trading_bot.adapters.database.models import (
@@ -163,6 +163,18 @@ def _extract_summary_fields(raw_payload: object) -> dict[str, Any]:
     return result
 
 
+def _is_postgres_session(session: AsyncSession) -> bool:
+    target = getattr(session, "sync_session", session)
+    bind = getattr(target, "bind", None)
+    if bind is None and callable(getattr(target, "get_bind", None)):
+        try:
+            bind = target.get_bind()
+        except Exception:  # noqa: BLE001
+            bind = None
+    dialect = getattr(bind, "dialect", None)
+    return getattr(dialect, "name", None) == "postgresql"
+
+
 def _serialize_item(
     event: OutboxEvent,
     delivery: OwnerNotificationDelivery | None,
@@ -170,6 +182,7 @@ def _serialize_item(
     mode: str,
     workspace_label: str,
     admin_base_url: str,
+    delivery_projection: Any | None = None,
 ) -> OwnerNotificationItem:
     formatted = format_operational_alert_vi(
         event,
@@ -182,6 +195,21 @@ def _serialize_item(
     delivery_mode = (
         "HISTORY_ONLY" if event.event_type in HISTORY_ONLY_ALERT_EVENT_TYPES else "TELEGRAM_PUSH"
     )
+    if delivery_projection is not None:
+        delivery_status = delivery_projection.delivery_status
+        delivery_attempts = delivery_projection.delivery_attempts
+        delivery_last_error_code = delivery_projection.delivery_last_error_code
+        delivery_completed_at = delivery_projection.delivery_completed_at
+    elif delivery is not None:
+        delivery_status = delivery.state
+        delivery_attempts = delivery.attempts
+        delivery_last_error_code = delivery.last_error_code
+        delivery_completed_at = delivery.completed_at
+    else:
+        delivery_status = None
+        delivery_attempts = None
+        delivery_last_error_code = None
+        delivery_completed_at = None
     return OwnerNotificationItem(
         event_id=event.id,
         event_type=event.event_type,
@@ -195,10 +223,10 @@ def _serialize_item(
         occurred_at=event.occurred_at,
         created_at=event.created_at,
         delivery_mode=delivery_mode,
-        delivery_status=delivery.state if delivery is not None else None,
-        delivery_attempts=delivery.attempts if delivery is not None else None,
-        delivery_last_error_code=delivery.last_error_code if delivery is not None else None,
-        delivery_completed_at=delivery.completed_at if delivery is not None else None,
+        delivery_status=delivery_status,
+        delivery_attempts=delivery_attempts,
+        delivery_last_error_code=delivery_last_error_code,
+        delivery_completed_at=delivery_completed_at,
         summary_fields=_extract_summary_fields(event.payload),
     )
 
@@ -220,31 +248,20 @@ def _base_notification_query(
     membership_id: UUID,
     allowed_event_types: tuple[str, ...],
 ) -> Select[Any]:
-    return (
-        select(
-            OutboxEvent.id,
-            OutboxEvent.workspace_id,
-            OutboxEvent.event_type,
-            OutboxEvent.aggregate_type,
-            OutboxEvent.aggregate_id,
-            OutboxEvent.occurred_at,
-            OutboxEvent.created_at,
-            OutboxEvent.payload,
-            OutboxEvent.status,
-            OwnerNotificationDelivery,
-        )
-        .outerjoin(
-            OwnerNotificationDelivery,
-            and_(
-                OwnerNotificationDelivery.workspace_id == workspace_id,
-                OwnerNotificationDelivery.outbox_event_id == OutboxEvent.id,
-                OwnerNotificationDelivery.membership_id == membership_id,
-            ),
-        )
-        .where(
-            OutboxEvent.workspace_id == workspace_id,
-            OutboxEvent.event_type.in_(allowed_event_types),
-        )
+    del membership_id
+    return select(
+        OutboxEvent.id,
+        OutboxEvent.workspace_id,
+        OutboxEvent.event_type,
+        OutboxEvent.aggregate_type,
+        OutboxEvent.aggregate_id,
+        OutboxEvent.occurred_at,
+        OutboxEvent.created_at,
+        OutboxEvent.payload,
+        OutboxEvent.status,
+    ).where(
+        OutboxEvent.workspace_id == workspace_id,
+        OutboxEvent.event_type.in_(allowed_event_types),
     )
 
 
@@ -264,7 +281,29 @@ def _row_to_event_and_delivery(
         payload=row[7],
         status=row[8],
     )
-    return ev, row[9]
+    return ev, row[9] if len(row) > 9 else None
+
+
+async def _fetch_delivery_projections(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    membership_id: UUID,
+    event_ids: list[UUID],
+) -> dict[UUID, Any]:
+    if not event_ids or not _is_postgres_session(session):
+        return {}
+    rows = (
+        await session.execute(
+            text(
+                "SELECT outbox_event_id, delivery_status, delivery_attempts, "
+                "delivery_last_error_code, delivery_completed_at "
+                "FROM public.wp04f_project_owner_deliveries(:ws, :mem, :ids)"
+            ),
+            {"ws": workspace_id, "mem": membership_id, "ids": event_ids},
+        )
+    ).all()
+    return {row.outbox_event_id: row for row in rows}
 
 
 async def list_owner_notifications(
@@ -296,8 +335,14 @@ async def list_owner_notifications(
     )
     if clean_status == "HISTORY_ONLY":
         stmt = stmt.where(OutboxEvent.event_type.in_(tuple(HISTORY_ONLY_ALERT_EVENT_TYPES)))
-    elif clean_status is not None:
-        stmt = stmt.where(OwnerNotificationDelivery.state == clean_status)
+    elif clean_status is not None and _is_postgres_session(session):
+        stmt = stmt.where(
+            text(
+                "outbox_event.id IN ("
+                "SELECT outbox_event_id FROM public.wp04f_project_owner_deliveries("
+                ":proj_ws, :proj_mem, NULL) WHERE delivery_status = :proj_status)"
+            ).bindparams(proj_ws=workspace_id, proj_mem=membership_id, proj_status=clean_status)
+        )
 
     if cursor is not None and cursor.strip():
         cursor_dt, cursor_id = _decode_cursor(cursor.strip())
@@ -311,7 +356,6 @@ async def list_owner_notifications(
     stmt = stmt.order_by(OutboxEvent.created_at.desc(), OutboxEvent.id.desc()).limit(limit + 1)
     rows = (await session.execute(stmt)).all()
 
-    # Khử trùng nếu một membership có nhiều binding (ưu tiên dòng mới nhất theo created_at).
     deduped: list[tuple[OutboxEvent, OwnerNotificationDelivery | None]] = []
     seen_event_ids: set[UUID] = set()
     for row in rows:
@@ -324,6 +368,12 @@ async def list_owner_notifications(
     has_more = len(deduped) > limit
     page_rows = deduped[:limit]
     workspace_label, mode = await _workspace_meta(session, workspace_id)
+    proj_by_id = await _fetch_delivery_projections(
+        session,
+        workspace_id=workspace_id,
+        membership_id=membership_id,
+        event_ids=[ev.id for ev, _ in page_rows],
+    )
     items = tuple(
         _serialize_item(
             event,
@@ -331,6 +381,7 @@ async def list_owner_notifications(
             mode=mode,
             workspace_label=workspace_label,
             admin_base_url=admin_base_url,
+            delivery_projection=proj_by_id.get(event.id),
         )
         for event, delivery in page_rows
     )
@@ -356,9 +407,6 @@ async def get_owner_notification(
             allowed_event_types=OPERATIONAL_ALERT_EVENT_TYPES,
         )
         .where(OutboxEvent.id == event_id)
-        .order_by(
-            func.coalesce(OwnerNotificationDelivery.created_at, OutboxEvent.created_at).desc()
-        )
         .limit(1)
     )
     row = (await session.execute(stmt)).one_or_none()
@@ -366,12 +414,19 @@ async def get_owner_notification(
         return None
     event, delivery = _row_to_event_and_delivery(row)
     workspace_label, mode = await _workspace_meta(session, workspace_id)
+    proj_by_id = await _fetch_delivery_projections(
+        session,
+        workspace_id=workspace_id,
+        membership_id=membership_id,
+        event_ids=[event.id],
+    )
     return _serialize_item(
         event,
         delivery,
         mode=mode,
         workspace_label=workspace_label,
         admin_base_url=admin_base_url,
+        delivery_projection=proj_by_id.get(event.id),
     )
 
 
