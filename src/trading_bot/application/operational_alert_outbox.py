@@ -57,6 +57,27 @@ OPERATIONAL_ALERT_EVENT_TYPES: tuple[str, ...] = (
     "strategy_release.published",
     "strategy_release.retired",
     "watchlist.version_created",
+    "approval.requested",
+    "approval.approved",
+    "approval.rejected",
+    "approval.stale",
+    "approval.consumed",
+    "approval.cancelled",
+    "approval.expired",
+)
+
+# Các sự kiện chỉ lưu lịch sử trên Admin Web, tuyệt đối không tạo Telegram delivery.
+HISTORY_ONLY_ALERT_EVENT_TYPES: frozenset[str] = frozenset(
+    {
+        "approval.cancelled",
+        "approval.expired",
+    }
+)
+
+TELEGRAM_PUSH_ALERT_EVENT_TYPES: tuple[str, ...] = tuple(
+    event_type
+    for event_type in OPERATIONAL_ALERT_EVENT_TYPES
+    if event_type not in HISTORY_ONLY_ALERT_EVENT_TYPES
 )
 
 _EVENT_TITLES_VI: dict[str, str] = {
@@ -81,6 +102,13 @@ _EVENT_TITLES_VI: dict[str, str] = {
     "strategy_release.published": "Công bố phiên bản chiến lược",
     "strategy_release.retired": "Thu hồi phiên bản chiến lược",
     "watchlist.version_created": "Cập nhật danh sách cặp giao dịch (Universe)",
+    "approval.requested": "Yêu cầu phê duyệt mới",
+    "approval.approved": "Yêu cầu phê duyệt đã được chấp thuận",
+    "approval.rejected": "Yêu cầu phê duyệt bị từ chối",
+    "approval.stale": "Yêu cầu phê duyệt đã lỗi thời (STALE)",
+    "approval.consumed": "Yêu cầu phê duyệt đã được thực thi",
+    "approval.cancelled": "Yêu cầu phê duyệt đã bị hủy",
+    "approval.expired": "Yêu cầu phê duyệt đã hết hạn",
 }
 
 _SECRET_PATTERNS: tuple[re.Pattern[str], ...] = (
@@ -211,6 +239,8 @@ def _admin_link_for_event(event: OutboxEvent, *, admin_base_url: str) -> str:
         return f"{base}/admin/strategy-releases"
     if event.event_type.startswith("watchlist."):
         return f"{base}/admin/watchlist"
+    if event.event_type.startswith("approval."):
+        return f"{base}/admin/notifications/{event.id}"
     return f"{base}/admin/incidents"
 
 
@@ -320,6 +350,24 @@ async def list_operational_alerts(
     return tuple(views)
 
 
+def validate_telegram_push_event_types(event_types: Sequence[str]) -> tuple[str, ...]:
+    """Xác thực danh sách sự kiện push Telegram: chặn history-only và sự kiện ngoài allowlist."""
+    allowed = frozenset(TELEGRAM_PUSH_ALERT_EVENT_TYPES)
+    normalized = tuple(event_types)
+    disallowed_history = [item for item in normalized if item in HISTORY_ONLY_ALERT_EVENT_TYPES]
+    if disallowed_history:
+        raise ValueError(
+            "Không được bật sự kiện history-only cho Telegram worker: "
+            + ", ".join(disallowed_history)
+        )
+    unknown = [item for item in normalized if item not in allowed]
+    if unknown:
+        raise ValueError(
+            "Sự kiện nằm ngoài push allowlist của Telegram worker: " + ", ".join(unknown)
+        )
+    return normalized
+
+
 class OperationalAlertOutboxConsumer:
     """Consumer outbox → Telegram cho sự kiện vận hành: backoff hữu hạn, idempotent, chịu lỗi."""
 
@@ -383,9 +431,10 @@ class OperationalAlertOutboxConsumer:
         *,
         workspace_id: UUID | None = None,
         limit: int = 20,
-        event_types: Sequence[str] = OPERATIONAL_ALERT_EVENT_TYPES,
+        event_types: Sequence[str] = TELEGRAM_PUSH_ALERT_EVENT_TYPES,
     ) -> OwnerDeliverySummary:
         """Fan-out theo recipient snapshot và gửi at-least-once độc lập từng Owner (WP-04F)."""
+        validated_types = validate_telegram_push_event_types(event_types)
         target_ws = workspace_id or self._workspace_id
         service = OwnerNotificationDeliveryService(
             self._sessions,
@@ -409,7 +458,7 @@ class OperationalAlertOutboxConsumer:
         )
         return await service.process_workspace_once(
             workspace_id=target_ws,
-            event_types=event_types,
+            event_types=validated_types,
             limit=limit,
         )
 
@@ -418,9 +467,10 @@ class OperationalAlertOutboxConsumer:
         *,
         workspace_id: UUID,
         limit: int = 20,
-        event_types: Sequence[str] = OPERATIONAL_ALERT_EVENT_TYPES,
+        event_types: Sequence[str] = TELEGRAM_PUSH_ALERT_EVENT_TYPES,
     ) -> OperationalAlertDispatchSummary:
         """Claim event sẵn sàng trong transaction ngắn, gửi Telegram ngoài transaction, rồi chốt."""
+        validated_types = validate_telegram_push_event_types(event_types)
         now = self._now()
         claimed_events: list[OutboxEvent] = []
         destinations: list[tuple[int, int | None]] = []
@@ -437,7 +487,7 @@ class OperationalAlertOutboxConsumer:
                 lease_duration=self._lease_duration,
                 max_attempts=self._max_attempts,
                 limit=limit,
-                event_types=event_types,
+                event_types=validated_types,
             )
             if not claimed_events:
                 return OperationalAlertDispatchSummary(0, 0, 0, 0, 0)
@@ -585,9 +635,11 @@ class OperationalAlertOutboxConsumer:
 
 
 __all__ = [
+    "HISTORY_ONLY_ALERT_EVENT_TYPES",
     "OPERATIONAL_ALERT_CONSUMER",
     "enqueue_operational_alert",
     "OPERATIONAL_ALERT_EVENT_TYPES",
+    "TELEGRAM_PUSH_ALERT_EVENT_TYPES",
     "OperationalAlertDispatchSummary",
     "OperationalAlertMessage",
     "OperationalAlertOutboxConsumer",
@@ -596,4 +648,5 @@ __all__ = [
     "format_operational_alert_vi",
     "list_operational_alerts",
     "sanitize_alert_text",
+    "validate_telegram_push_event_types",
 ]

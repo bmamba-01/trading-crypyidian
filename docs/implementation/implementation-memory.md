@@ -13,6 +13,18 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
 
 ## Nhật ký các vòng
 
+### 2026-12-02 — CRY-482 [WP-04F/Task4] Done: Notification cho vòng đời approval SEC-21
+
+- **Thay đổi:**
+  - `src/trading_bot/application/operational_alert_outbox.py`: bổ sung taxonomy `HISTORY_ONLY_ALERT_EVENT_TYPES` (`approval.cancelled`, `approval.expired`) và `TELEGRAM_PUSH_ALERT_EVENT_TYPES` (26 sự kiện gồm 5 push approval events: `approval.requested`, `approval.approved`, `approval.rejected`, `approval.stale`, `approval.consumed`); thêm `validate_telegram_push_event_types` chặn bật history-only hoặc sự kiện ngoài allowlist qua custom `event_types`; định tuyến `_admin_link_for_event` cho `approval.*` sang `/admin/notifications/{event.id}`.
+  - `src/trading_bot/admin/approval_service.py`: thêm `_enqueue_approval_event_on_session` enqueue các transition `approval.requested`, `approval.approved`, `approval.rejected`, `approval.stale`, `approval.consumed`, `approval.cancelled`, `approval.expired` cùng transaction audit/mutation (kể cả `_persist_terminal_before_409`); idempotency key `ops-alert:{event_type}:{approval_id}:{from}->{to}`; payload tối thiểu (`workspace_id`, `approval_id`, `action`, `environment`, `mode`, `subject_type`, `subject_id`, `status`, `reason` đã sanitize), không có `payload_hash`, raw diff hay secret; duplicate `create_request` (no-op) không enqueue lặp.
+  - `migrations/versions/m6a7b8c9d0e1_wp04f_approval_alert_outbox_events.py` (sole head nối `l5f6a7b8c9d0`): mở rộng RLS policy `operational_alert_outbox_select` & `operational_alert_outbox_update` của `crypidian_signal_worker` lên 26 push events (loại trừ `approval.cancelled`/`approval.expired` ngay ở tầng DB RLS), có `downgrade()` về 21 events.
+  - `tests/unit/test_owner_approval_notification_events.py`, `tests/unit/test_sec21_owner_approval_outbox_migration.py`, `tests/e2e/test_owner_approval_notification_e2e.py`, và cập nhật head pin `m6a7b8c9d0e1 (head)` tại `test_owner_notification_schema_e2e.py`, `test_sec21_approval_lifecycle_e2e.py`, `test_sec21_settings_approval_e2e.py`.
+- **Kiểm chứng:**
+  - `uv run ruff format --check` & `uv run ruff check` & `uv run mypy` (`operational_alert_outbox.py`, `approval_service.py`): 0 issues; `uv run alembic heads` → sole head `m6a7b8c9d0e1 (head)`; `git diff --check`: sạch.
+  - `uv run pytest tests/unit/test_owner_approval_notification_events.py tests/unit/test_sec21_approval_service.py tests/unit/test_sec21_owner_approval_outbox_migration.py tests/unit/test_owner_notification_delivery.py tests/unit/test_cry274_operational_alert_outbox.py -q --tb=short`: **18 passed in 1.12s**, 0 skipped.
+  - `uv run pytest tests/e2e/test_owner_approval_notification_e2e.py tests/e2e/test_sec21_approval_lifecycle_e2e.py tests/e2e/test_sec21_settings_approval_e2e.py tests/e2e/test_owner_notification_producers_e2e.py tests/e2e/test_owner_notification_schema_e2e.py -q --tb=short`: **5 passed in 122.33s (0:02:02)**, 0 skipped (xác minh với `crypidian_admin_web` + `crypidian_signal_worker` thật, `alembic upgrade head` + `alembic check`, 5 kịch bản approve/consume, reject, cancel, expire, stale, outage không rollback approval, và history-only không tạo manifest/delivery).
+
 ### 2026-12-01 — CRY-73 [IND-5] Done: Hurst (DFA) bổ sung bộ lọc ER40 của H06
 - **Phạm vi & quyết định:**
   - `src/trading_bot/domain/market/features.py`: cài đặt `hurst_dfa(close, period=100, min_box=4)` dùng Detrended Fluctuation Analysis (DFA bậc 1) trên chuỗi log-return với phiên bản công thức `HURST_DFA_FORMULA_VERSION = "ind5-hurst-dfa-v1"`.
