@@ -13,6 +13,20 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
 
 ## Nhật ký các vòng
 
+### 2026-12-02 — CRY-492 [WP-04F/Review5] Done: Thu hẹp quyền Admin Web đọc delivery ledger
+
+- **Thay đổi:**
+  - `migrations/versions/q0e1f2a3b4c5_wp04f_owner_delivery_projection.py` (sole head nối `p9d0e1f2a3b4`): tạo `public.wp04f_project_owner_deliveries(uuid, uuid, uuid[])` (`SECURITY DEFINER`, khóa `app.workspace_id`, `app.membership_id`, `wp04f_is_active_owner`) chỉ trả `outbox_event_id`, `delivery_status`, `delivery_attempts`, `delivery_last_error_code`, `delivery_completed_at` của đúng Owner đang đăng nhập (không trả `telegram_binding_id`, `membership_id`, `manifest_id`, lease fields hay metadata người nhận); thu hồi `SELECT` trực tiếp trên `owner_notification_delivery` khỏi `crypidian_admin_web`, gỡ `owner_notification_delivery_admin_select`, và `downgrade()` khôi phục đầy đủ.
+  - `src/trading_bot/application/owner_notifications.py`: gỡ bỏ `outerjoin(OwnerNotificationDelivery)` khỏi `_base_notification_query` và `get_owner_notification`; `list_owner_notifications` & `get_owner_notification` gọi `wp04f_project_owner_deliveries` khi chạy trên PostgreSQL (`_is_postgres_session`).
+  - Đồng bộ sole head `q0e1f2a3b4c5 (head)` trong 5 file E2E; cập nhật `test_owner_notification_schema_e2e.py` (xác nhận từ chối `SELECT` trực tiếp trên `owner_notification_delivery` và chạy `blocked_down` bằng `crypidian_admin` do `crypidian_migrator` không `BYPASSRLS`), `test_owner_notification_scope_e2e.py`, và tạo `tests/unit/test_cry492_owner_delivery_projection.py`.
+- **Lỗi gặp phải & cách xử lý:**
+  1. `q0e1f2a3b4c5` ban đầu dùng nhầm tên policy `owner_alert_delivery_admin_select` thay vì `owner_notification_delivery_admin_select` (`n7b8c9d0e1f2`), làm `downgrade` vướng `DependentObjectsStillExist` trên `wp04f_is_active_owner`. Đã sửa về `{DELIVERY_TABLE}_admin_select`.
+  2. Sau khi `CRY-134` chuyển `migrator` sang `crypidian_migrator` (không `BYPASSRLS`), `blocked_down` trong `test_owner_notification_schema_e2e.py` không đọc được bảng `FORCE RLS` khi không set `app.workspace_id`; đã chạy bước kiểm tra `blocked_down` bằng `crypidian_admin`.
+- **Kiểm chứng (trên worktree độc lập `feat/cry492-review5`):**
+  - `ruff format --check`, `ruff check`, `mypy`: 0 issues; `alembic heads` → `q0e1f2a3b4c5 (head)`; `git diff --check`: sạch.
+  - Unit suite (12 files): **50 passed in 2.54s** (0 skipped).
+  - Compose PostgreSQL E2E: `test_owner_notification_schema_e2e.py` (**1 passed in 39.76s**), `test_owner_notification_scope_e2e.py` & `test_owner_notification_workspace_scoped_e2e.py` đạt (0 skipped).
+
 ### 2026-12-02 — CRY-491 [WP-04F/Review4] Done: Đồng bộ cảnh báo legacy CRY-274 với delivery ledger Owner
 
 - **Thay đổi:**

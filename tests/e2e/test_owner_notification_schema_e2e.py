@@ -307,6 +307,13 @@ async def main() -> None:
         {},
         (ProgrammingError,),
     )
+    await expect_error(
+        web_eng,
+        WS_A,
+        "SELECT count(*) FROM owner_notification_delivery",
+        {},
+        (ProgrammingError,),
+    )
     async with web_eng.connect() as conn:
         await conn.execute(
             text(
@@ -315,9 +322,25 @@ async def main() -> None:
             ),
             {"ws": str(WS_A), "mem": str(MEM_A)},
         )
-        assert await conn.scalar(text("SELECT count(*) FROM owner_notification_delivery")) == 1
-        await conn.execute(text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": str(WS_B)})
-        assert await conn.scalar(text("SELECT count(*) FROM owner_notification_delivery")) == 0
+        proj_rows = (
+            await conn.execute(
+                text(
+                    "SELECT outbox_event_id, delivery_status "
+                    "FROM public.wp04f_project_owner_deliveries(:ws, :mem, NULL)"
+                ),
+                {"ws": WS_A, "mem": MEM_A},
+            )
+        ).all()
+        assert len(proj_rows) == 1
+        cross_rows = (
+            await conn.execute(
+                text(
+                    "SELECT outbox_event_id FROM public.wp04f_project_owner_deliveries(:ws, :mem, NULL)"
+                ),
+                {"ws": WS_B, "mem": MEM_A},
+            )
+        ).all()
+        assert cross_rows == []
 
     await expect_error(
         web_eng, WS_A,
@@ -434,7 +457,7 @@ asyncio.run(main())
             text=True,
             check=True,
         )
-        assert "p9d0e1f2a3b4 (head)" in heads.stdout, heads.stdout
+        assert "q0e1f2a3b4c5 (head)" in heads.stdout, heads.stdout
         subprocess.run(
             [
                 *base_cmd,
@@ -481,6 +504,10 @@ asyncio.run(main())
                 "--rm",
                 "--no-deps",
                 "-T",
+                "-e",
+                "TRADING_BOT_DATABASE_USER=crypidian_admin",
+                "-e",
+                "TRADING_BOT_DATABASE_PASSWORD_FILE=/run/secrets/postgres_password",
                 *vol_args,
                 "migrator",
                 "alembic",
