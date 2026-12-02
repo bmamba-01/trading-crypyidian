@@ -7832,3 +7832,14 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - Playwright E2E (`tests/e2e/test_sec21_approval_inbox_playwright.py`): **1 passed in 5.57s**.
 - **GAP phát hiện khi chạy regression E2E:** `tests/e2e/test_admin_web_workflows.py` (7 cases) fail ở bước `harness.probe("seed", "migrator", ...)` của `tests/e2e/multibot_runtime_harness.py` với lỗi `new row violates row-level security policy for table "user_membership"` do `migrator` đã chuyển sang `crypidian_migrator` (`NOBYPASSRLS`) ở `CRY-134` (lỗi harness seed, không phải lỗi `SEC-28`; bước `bootstrap` và `bootstrap/verify` HTTP đã pass). Cần ticket cập nhật `multibot_runtime_harness.py` dùng `db-provisioner` hoặc `SET app.workspace_id` khi seed.
 - **Còn mở:** Không cho phạm vi `CRY-142`; sẵn sàng commit, push `origin/dev` và đóng `CRY-142`.
+
+### 2026-12-02 — CRY-495 [SEC-04/GAP]: Đồng bộ `multibot_runtime_harness.py` với migrator `NOBYPASSRLS`
+
+- **Bối cảnh:** Sau khi `CRY-134` chuyển `migrator` sang `crypidian_migrator` (`NOSUPERUSER NOBYPASSRLS`), `ComposeHarness.probe(..., "migrator", ...)` trong `tests/e2e/multibot_runtime_harness.py` bị lỗi RLS khi `seed` trên bảng đa tenant (`user_membership`).
+- **Thay đổi triển khai:**
+  - `tests/e2e/multibot_runtime_harness.py`: trong `ComposeHarness.probe`, chuyển `target_service` sang `"db-provisioner"` (`crypidian_admin` có `BYPASSRLS`) khi caller truyền `"migrator"`, đồng thời giữ nguyên `alembic upgrade head` chạy bằng `migrator` không-superuser.
+- **Kiểm chứng cuối:**
+  - `ruff check` & `ruff format --check` (`tests/e2e/multibot_runtime_harness.py`): đạt.
+  - Compose E2E (`tests/e2e/test_multibot_runtime_lease.py`): **1 passed in 100.86s** (0 skipped).
+- **GAP mới phát hiện khi chạy `test_admin_web_workflows.py`:** `src/trading_bot/adapters/database/repositories/bot_operations.py:145` (`bot_status`) truy vấn `SELECT max(bot_decision.created_at)` dưới role `crypidian_admin_web` (đã bị `f0a2c4e6b8d4` thu hồi `SELECT` trên `bot_decision`), gây `InsufficientPrivilege: permission denied for table bot_decision` và trả `503` ở `GET /admin/dashboard/bots/{id}/snapshot`. Đã tạo ticket GAP riêng để sửa `bot_operations.py` / `report_reader`.
+- **Còn mở:** Không cho `CRY-495`; chuyển `CRY-495` sang `Done`.

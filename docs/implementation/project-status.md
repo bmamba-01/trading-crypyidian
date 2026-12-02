@@ -478,3 +478,7 @@ Hoàn thành triển khai và kiểm chứng `CRY-134`: tách `crypidian_migrato
 ### CRY-142 [SEC-28+31] — Origin/Sec-Fetch-Site cho mutation & chuyển xoay CSRF sang POST — 02/12/2026
 
 Hoàn thiện phần còn lại của `CRY-142`: thêm `verify_request_origin` / `assert_same_origin` (`Origin` + `Sec-Fetch-Site: same-origin`) cho toàn bộ API mutation (`require_csrf`), form HTML (`_verify_form_csrf`) và public auth mutation (`login`, `bootstrap/verify`, `recovery-login`); đổi `/api/v1/auth/csrf` từ `GET` sang `POST` kèm `CsrfMode.HEADER` để không đổi state qua `GET`. Kiểm chứng: `ruff` (5 files), `mypy` (3 auth files), unit + regression **153 passed/33.92s**, Playwright `test_sec21_approval_inbox_playwright.py` **1 passed/5.57s**. Ghi nhận GAP riêng cho `multibot_runtime_harness.py` khi chạy `seed` bằng `migrator` `NOBYPASSRLS`.
+
+### CRY-495 [SEC-04/GAP] — Đồng bộ `multibot_runtime_harness.py` với migrator `NOBYPASSRLS` — 02/12/2026
+
+Cập nhật `ComposeHarness.probe` trong `tests/e2e/multibot_runtime_harness.py` chuyển các lệnh probe `migrator` sang `db-provisioner` (`crypidian_admin` có `BYPASSRLS`), giữ `alembic upgrade head` chạy bằng `crypidian_migrator`. Kiểm chứng: `ruff check`/`format` đạt, Compose E2E `test_multibot_runtime_lease.py` **1 passed/100.86s**. Ghi nhận GAP mới: `bot_operations.py:145` đọc `max(bot_decision.created_at)` bằng `crypidian_admin_web` gây `503` ở `/admin/dashboard/bots/{id}/snapshot` sau `f0a2c4e6b8d4`.
