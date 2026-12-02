@@ -27,6 +27,7 @@ services:
   telegram-signal-worker:
     environment:
       TRADING_BOT_SIGNAL_WORKSPACE_ID: ${TRADING_BOT_TELEGRAM_WORKSPACE_ID:?Cần workspace cho Telegram}
+      TRADING_BOT_OWNER_NOTIFICATION_WORKSPACE_IDS: ${TRADING_BOT_OWNER_NOTIFICATION_WORKSPACE_IDS:-}
 
 secrets:
   telegram_webhook_secret:

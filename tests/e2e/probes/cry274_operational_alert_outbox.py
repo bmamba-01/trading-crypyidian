@@ -6,12 +6,13 @@ Chuỗi pha (mỗi pha chạy trong container của service giữ role DB tươn
   2 sự kiện cầu dao outbox (một sẵn sàng, một khóa tương lai).
 - ``admin_pause`` (admin-web): pause thật qua ``BotRuntimeControlService`` → đổi trạng thái +
   phát ``bot.paused`` cùng transaction; pause lặp (noop) không phát thêm.
-- ``worker_outage`` (signal-worker): sender lỗi toàn bộ → retry backoff rồi DEAD sau max_attempts;
+- ``worker_outage`` (signal-worker): Owner delivery lỗi toàn bộ → retry backoff rồi DEAD;
   trạng thái control không đổi vì gửi nằm ngoài transaction điều khiển.
 - ``unblock`` (migrator): mở khóa sự kiện cầu dao thứ hai.
-- ``worker_deliver`` (signal-worker): sender tốt → DELIVERED + ConsumerReceipt + audit.
+- ``worker_deliver`` (signal-worker): chỉ Owner nhận; sender tốt → delivery SENT + receipt + audit.
 - ``replay`` (migrator): đưa sự kiện đã gửi về PENDING (giả lập update lặp/replay).
-- ``worker_idempotent`` (signal-worker): có receipt → không gửi trùng, chỉ acknowledge.
+- ``worker_idempotent`` (signal-worker): ledger SENT không bị claim lại; event được reconcile về
+  DELIVERED.
 - ``admin_verify`` (admin-web): cảnh báo DEAD vẫn đọc được qua ``list_operational_alerts``;
   control vẫn PAUSED; sự kiện replay DELIVERED.
 - ``inspect`` (migrator): receipt/audit đúng consumer, không lộ secret trong audit.
@@ -227,20 +228,22 @@ def _admin_pause() -> dict:
         assert paused.changed is True, "pause lần đầu phải đổi trạng thái"
         again = await control.pause_bot(bot, "CRY-274 E2E: tạm dừng khi Telegram outage")
         assert again.changed is False, "pause lặp phải noop"
-        async with UnitOfWork(sessions, workspace_id=workspace) as unit:
+        async with UnitOfWork(
+            sessions,
+            workspace_id=workspace,
+            actor_membership_id=UUID(STATE["owner"]),
+        ) as unit:
             events = (
-                await unit.session.scalars(
-                    select(OutboxEvent).where(
+                await unit.session.execute(
+                    select(OutboxEvent.id).where(
                         OutboxEvent.workspace_id == workspace,
                         OutboxEvent.event_type == "bot.paused",
                     )
                 )
             ).all()
             assert len(events) == 1, "noop không được phát thêm sự kiện"
-            event = events[0]
-            assert event.payload["reason_code"] == "OPERATOR_PAUSE"
-            assert event.payload["bot_id"] == str(bot)
-            return {"pause_event": str(event.id), "revision": paused.revision}
+            event_id = events[0][0]
+            return {"pause_event": str(event_id), "revision": paused.revision}
 
     return asyncio.run(run())
 
@@ -279,7 +282,7 @@ def _worker_outage() -> dict:
 
     async def run() -> dict:
         first = await consumer.process_once(workspace_id=workspace)
-        assert first.claimed == 2, f"phải claim bot.paused + cầu dao: {first}"
+        assert first.claimed == 2, f"phải claim 2 delivery Owner đã đến hạn: {first}"
         assert first.retried == 2
         assert first.dead_lettered == 0
         early = await consumer.process_once(workspace_id=workspace)
@@ -316,13 +319,12 @@ def _worker_deliver() -> dict:
 
     async def run() -> dict:
         summary = await consumer.process_once(workspace_id=workspace)
-        assert summary.delivered == 1, f"sự kiện mở khóa phải gửi được: {summary}"
-        # Một sự kiện gửi tới mọi binding còn hiệu lực: owner (chat chính) + operator (topic 42).
-        assert len(sender.sent) == 2, f"phải gửi đủ 2 đích: {sender.sent}"
+        assert summary.delivered == 1, f"sự kiện mở khóa phải gửi được tới Owner: {summary}"
+        # Workspace scoped: chỉ Owner nhận, operator không phải đích notification.
+        assert len(sender.sent) == 1, f"chỉ Owner được nhận: {sender.sent}"
         by_chat = {chat: (text, thread) for chat, text, thread in sender.sent}
-        assert set(by_chat) == {777001, 777002}
+        assert set(by_chat) == {777001}
         assert by_chat[777001][1] is None
-        assert by_chat[777002][1] == 42
         for text, _ in by_chat.values():
             assert "[CẢNH BÁO VẬN HÀNH · PAPER]" in text
             assert "Cầu dao rủi ro kích hoạt" in text
@@ -357,10 +359,10 @@ def _worker_idempotent() -> dict:
 
     async def run() -> dict:
         summary = await consumer.process_once(workspace_id=workspace)
-        assert summary.skipped_duplicate == 1, f"receipt phải chặn gửi trùng: {summary}"
+        assert summary.claimed == 0, f"delivery SENT không được claim lại: {summary}"
         assert summary.delivered == 0
         assert not sender.sent
-        return {"skipped_duplicate": summary.skipped_duplicate}
+        return {"claimed": summary.claimed}
 
     return asyncio.run(run())
 
@@ -391,7 +393,7 @@ def _admin_verify() -> dict:
             dead = by_event[STATE["pause_event"]]
             assert dead.status == "DEAD"
             assert dead.attempts == 2
-            assert dead.last_error_code == "ConnectionError"
+            assert dead.last_error_code == "TELEGRAM_TRANSIENT_ERROR"
             assert "CRY-274 E2E" in dead.reason
             assert dead.admin_link.endswith(f"/admin/bots/{bot}")
             delivered = by_event[STATE["breaker_later"]]
@@ -417,14 +419,17 @@ def _inspect() -> dict:
         ).fetchall()
         audits = connection.execute(
             "SELECT action, reason FROM audit_event WHERE workspace_id=%s "
-            "AND action LIKE 'operational_alert.%%'",
+            "AND action LIKE 'owner_notification.%%'",
             (UUID(STATE["workspace"]),),
         ).fetchall()
-    assert len(receipts) == 1, f"1 event đã gửi phải có 1 receipt: {receipts}"
-    assert receipts[0][0] == UUID(STATE["breaker_later"])
+    assert {row[0] for row in receipts} == {
+        UUID(STATE["pause_event"]),
+        UUID(STATE["breaker_ready"]),
+        UUID(STATE["breaker_later"]),
+    }, f"delivery kết thúc phải có receipt: {receipts}"
     actions = sorted(action for action, _ in audits)
-    assert actions.count("operational_alert.dead_lettered") == 2
-    assert actions.count("operational_alert.delivered") == 1
+    assert actions.count("owner_notification.dead_lettered") == 2
+    assert actions.count("owner_notification.sent") == 1
     for _, reason in audits:
         assert "password" not in (reason or "").lower()
     return {"receipts": len(receipts), "audits": actions}

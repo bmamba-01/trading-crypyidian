@@ -108,6 +108,78 @@ def test_enqueue_sanitizes_secret_in_reason() -> None:
     assert "[ĐÃ ẨN BÍ MẬT]" in env.payload["reason"]  # type: ignore[attr-defined]
 
 
+def test_enqueue_protects_scope_and_sanitizes_extra_payload_recursively() -> None:
+    workspace_id = uuid4()
+    other_workspace_id = uuid4()
+    captured: list[object] = []
+    uow = MagicMock()
+    uow.workspace_id = workspace_id
+    uow.enqueue.side_effect = captured.append
+
+    enqueue_operational_alert(
+        uow,
+        event_type="settings.published",
+        aggregate_type="workspace_settings_version",
+        aggregate_id=uuid4(),
+        occurred_at=datetime.now(UTC),
+        correlation_id=uuid4(),
+        idempotency_key="ops-alert:settings:secure-payload",
+        reason="Công bố https://evil.example/path?token=leak",
+        reason_code="PUBLISHED",
+        extra_payload={
+            "workspace_id": str(other_workspace_id),
+            "reason": "override https://attacker.example",
+            "reason_code": "OVERRIDE",
+            "telegram_user_id": "812345678",
+            "api_token": "sensitive-value",
+            "external_url": "www.evil.example/credential",
+            "details": {
+                "access_token": "nested-secret",
+                "comment": "See https://nested.evil.example/report",
+                "count": 3,
+            },
+            "version": 7,
+            "risk_profile_changed": True,
+        },
+    )
+
+    env = captured[0]
+    payload = env.payload  # type: ignore[attr-defined]
+    assert payload["workspace_id"] == str(workspace_id)
+    assert payload["reason_code"] == "PUBLISHED"
+    assert payload["reason"] == "Công bố [LIÊN KẾT ĐÃ ẨN]"
+    assert "telegram_user_id" not in payload
+    assert "api_token" not in payload
+    assert payload["external_url"] == "[LIÊN KẾT ĐÃ ẨN]"
+    assert payload["details"] == {
+        "comment": "See [LIÊN KẾT ĐÃ ẨN]",
+        "count": 3,
+    }
+    assert payload["version"] == 7
+    assert payload["risk_profile_changed"] is True
+    assert "leak" not in repr(payload)
+    assert "nested-secret" not in repr(payload)
+
+
+def test_formatter_removes_external_links_from_reason_but_keeps_admin_link() -> None:
+    ev = _outbox_event(
+        "settings.published",
+        {"reason": "Xem https://evil.example, www.phish.test hoặc phish.example/path"},
+    )
+
+    message = format_operational_alert_vi(
+        ev,
+        workspace_label="WS an toàn",
+        admin_base_url="https://admin.example.test",
+    )
+
+    assert "evil.example" not in message.text_vi
+    assert "phish.test" not in message.text_vi
+    assert message.text_vi.count("[LIÊN KẾT ĐÃ ẨN]") == 3
+    assert message.admin_link == "https://admin.example.test/admin/settings"
+    assert message.admin_link in message.text_vi
+
+
 @pytest.mark.parametrize(
     ("event_type", "expected_path"),
     [

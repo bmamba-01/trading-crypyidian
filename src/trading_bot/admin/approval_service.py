@@ -25,6 +25,7 @@ from trading_bot.adapters.database.repositories.approval_requests import (
     ActorMembershipState,
     ApprovalRequestRepository,
 )
+from trading_bot.application.operational_alert_outbox import enqueue_approval_notification
 from trading_bot.application.outbox import UnitOfWork
 from trading_bot.auth.action_challenge import ActionChallengeService, StepUpProof
 from trading_bot.auth.policy import ROLE_PERMISSIONS, Permission, Principal, Role
@@ -205,6 +206,35 @@ def _record_audit_on_session(
     )
 
 
+def _enqueue_approval_transition(
+    event_sink: Any,
+    *,
+    record: ApprovalRequest,
+    event_type: str,
+    previous_status: str | None,
+    status: ApprovalStatus,
+    reason: str,
+    occurred_at: datetime,
+    correlation_id: UUID | None = None,
+) -> None:
+    """Ghi metadata tối thiểu của transition cùng transaction hiện hành."""
+    enqueue_approval_notification(
+        event_sink,
+        workspace_id=record.workspace_id,
+        event_type=event_type,
+        approval_id=record.id,
+        action=record.action,
+        environment=record.environment,
+        subject_type=record.subject_type,
+        subject_id=record.subject_id,
+        previous_status=previous_status,
+        status=status.value,
+        occurred_at=occurred_at,
+        correlation_id=correlation_id or uuid4(),
+        reason=reason,
+    )
+
+
 class ApprovalService:
     """Điều phối vòng đời request approval độc lập theo SEC-21."""
 
@@ -278,6 +308,7 @@ class ApprovalService:
         """Lưu bền vững trạng thái terminal (`STALE`/`EXPIRED`) trước khi ném 409."""
         if self._sessions is None:
             repo = self._repository_factory(session)
+            prev_status = record.status
             if target_status is ApprovalStatus.EXPIRED:
                 await repo.mark_expired(record, reason=reason)
             else:
@@ -292,6 +323,19 @@ class ApprovalService:
                 before_state={"status": record.status},
                 after_state={"status": target_status.value},
                 created_at=now,
+            )
+            _enqueue_approval_transition(
+                session,
+                record=record,
+                event_type=(
+                    "approval.expired"
+                    if target_status is ApprovalStatus.EXPIRED
+                    else "approval.stale"
+                ),
+                previous_status=prev_status,
+                status=target_status,
+                reason=reason,
+                occurred_at=now,
             )
             return
 
@@ -323,6 +367,19 @@ class ApprovalService:
                     before_state={"status": prev_status},
                     after_state={"status": target_status.value},
                     created_at=now,
+                )
+                _enqueue_approval_transition(
+                    unit,
+                    record=locked,
+                    event_type=(
+                        "approval.expired"
+                        if target_status is ApprovalStatus.EXPIRED
+                        else "approval.stale"
+                    ),
+                    previous_status=prev_status,
+                    status=target_status,
+                    reason=reason,
+                    occurred_at=now,
                 )
 
     async def create_request(
@@ -423,6 +480,16 @@ class ApprovalService:
                 created_at=now,
                 request_id=request_id,
             )
+            _enqueue_approval_transition(
+                unit,
+                record=record,
+                event_type="approval.requested",
+                previous_status=None,
+                status=ApprovalStatus.PENDING,
+                reason=clean_reason,
+                occurred_at=now,
+                correlation_id=request_id,
+            )
             return _to_snapshot(record)
 
     async def decide_request(
@@ -464,7 +531,31 @@ class ApprovalService:
 
             if record.payload_hash == LEGACY_UNBOUND_HASH or record.schema_version < 1:
                 if record.status == ApprovalStatus.PENDING.value:
+                    previous_status = record.status
+                    stale_reason = "Yêu cầu legacy thiếu ràng buộc SEC-21."
                     await repo.mark_stale(record, reason="Yêu cầu legacy thiếu ràng buộc SEC-21.")
+                    _record_audit_on_session(
+                        unit.session,
+                        workspace_id=actor.workspace_id,
+                        actor_membership_id=actor_state.membership_id,
+                        action="approval.stale",
+                        target_id=record.id,
+                        reason=stale_reason,
+                        before_state={"status": previous_status},
+                        after_state={"status": ApprovalStatus.STALE.value},
+                        created_at=now,
+                        request_id=request_id,
+                    )
+                    _enqueue_approval_transition(
+                        unit,
+                        record=record,
+                        event_type="approval.stale",
+                        previous_status=previous_status,
+                        status=ApprovalStatus.STALE,
+                        reason=stale_reason,
+                        occurred_at=now,
+                        correlation_id=request_id,
+                    )
                 deferred_error = ApprovalError(
                     409,
                     "APPROVAL_LEGACY_UNBOUND",
@@ -489,6 +580,16 @@ class ApprovalService:
                     after_state={"status": ApprovalStatus.EXPIRED.value},
                     created_at=now,
                     request_id=request_id,
+                )
+                _enqueue_approval_transition(
+                    unit,
+                    record=record,
+                    event_type="approval.expired",
+                    previous_status=ApprovalStatus.PENDING.value,
+                    status=ApprovalStatus.EXPIRED,
+                    reason="Yêu cầu đã hết hạn phê duyệt.",
+                    occurred_at=now,
+                    correlation_id=request_id,
                 )
                 deferred_error = ApprovalError(
                     409, "APPROVAL_EXPIRED", "Yêu cầu phê duyệt đã hết hạn."
@@ -574,6 +675,20 @@ class ApprovalService:
                     created_at=now,
                     request_id=request_id,
                 )
+                _enqueue_approval_transition(
+                    unit,
+                    record=record,
+                    event_type=(
+                        "approval.approved"
+                        if next_status is ApprovalStatus.APPROVED
+                        else "approval.rejected"
+                    ),
+                    previous_status=ApprovalStatus.PENDING.value,
+                    status=next_status,
+                    reason=clean_reason,
+                    occurred_at=now,
+                    correlation_id=request_id,
+                )
                 snapshot = _to_snapshot(record)
 
         if deferred_error is not None:
@@ -636,6 +751,16 @@ class ApprovalService:
                 after_state={"status": ApprovalStatus.CANCELLED.value},
                 created_at=now,
                 request_id=request_id,
+            )
+            _enqueue_approval_transition(
+                unit,
+                record=record,
+                event_type="approval.cancelled",
+                previous_status=prev_status,
+                status=ApprovalStatus.CANCELLED,
+                reason=clean_reason,
+                occurred_at=now,
+                correlation_id=request_id,
             )
             return _to_snapshot(record)
 
@@ -804,6 +929,15 @@ class ApprovalService:
                 "payload_hash": record.payload_hash,
             },
             created_at=now,
+        )
+        _enqueue_approval_transition(
+            session,
+            record=record,
+            event_type="approval.consumed",
+            previous_status=ApprovalStatus.APPROVED.value,
+            status=ApprovalStatus.CONSUMED,
+            reason=f"Thực thi {record.action}",
+            occurred_at=now,
         )
         return _to_snapshot(record)
 

@@ -63,6 +63,10 @@ class _FakeUnitOfWork:
         self.actor_membership_id = actor_membership_id
         self.request_id = request_id or uuid4()
         self.session = _FakeSession()
+        self.pending_events: list[Any] = []
+
+    def enqueue(self, event: Any) -> None:
+        self.pending_events.append(event)
 
     async def __aenter__(self) -> _FakeUnitOfWork:
         return self
@@ -72,6 +76,7 @@ class _FakeUnitOfWork:
             self.store.audit_events.extend(
                 obj for obj in self.session.added if isinstance(obj, AuditEvent)
             )
+            self.store.outbox_events.extend(self.pending_events)
             await self.session.commit()
         else:
             await self.session.rollback()
@@ -82,6 +87,7 @@ class _FakeStore:
     records: dict[UUID, ApprovalRequest] = field(default_factory=dict)
     actors: dict[UUID, ActorMembershipState] = field(default_factory=dict)
     audit_events: list[AuditEvent] = field(default_factory=list)
+    outbox_events: list[Any] = field(default_factory=list)
 
 
 class _FakeRepository:
@@ -293,6 +299,11 @@ async def test_create_decide_consume_happy_path_and_no_secret_in_audit() -> None
     created = await service.create_request(maker, target, "Tăng đòn bẩy theo kế hoạch")
     assert created.status == ApprovalStatus.PENDING.value
     assert created.canonical_payload["payload"]["api_secret"] == "[REDACTED]"
+    assert [event.event_type for event in store.outbox_events] == ["approval.requested"]
+
+    replayed_request = await service.create_request(maker, target, "Tăng đòn bẩy theo kế hoạch")
+    assert replayed_request.id == created.id
+    assert [event.event_type for event in store.outbox_events] == ["approval.requested"]
 
     challenge_id = uuid4()
     approved = await service.decide_request(
@@ -305,6 +316,10 @@ async def test_create_decide_consume_happy_path_and_no_secret_in_audit() -> None
     assert approved.status == ApprovalStatus.APPROVED.value
     assert approved.decided_by == checker.membership_id
     challenge_service.consume_proof.assert_awaited_once()
+    assert [event.event_type for event in store.outbox_events] == [
+        "approval.requested",
+        "approval.approved",
+    ]
 
     tx_session = _FakeSession()
     consumed = await service.consume_request(
@@ -317,6 +332,11 @@ async def test_create_decide_consume_happy_path_and_no_secret_in_audit() -> None
     )
     assert consumed.status == ApprovalStatus.CONSUMED.value
     assert consumed.consumed_at == now[0]
+    consume_notifications = [obj for obj in tx_session.added if getattr(obj, "event_type", None)]
+    assert [event.event_type for event in consume_notifications] == ["approval.consumed"]
+    assert consume_notifications[0].payload["approval_id"] == str(created.id)
+    assert "payload_hash" not in consume_notifications[0].payload
+    assert "diff" not in consume_notifications[0].payload
 
     # Không có secret thô nào lọt vào audit log
     consume_audits = [obj for obj in tx_session.added if isinstance(obj, AuditEvent)]
@@ -490,6 +510,7 @@ async def test_expiry_stale_replay_and_legacy_unbound_rejected() -> None:
     assert stale_err.value.status_code == 409
     assert stale_err.value.code == "APPROVAL_STALE"
     assert store.records[created.id].status == ApprovalStatus.STALE.value
+    assert [event.event_type for event in store.outbox_events][-1] == "approval.stale"
 
     # 2. Expiry khi quá 5 phút với runtime action -> ghi EXPIRED trước 409
     runtime_target = ApprovalTarget(
@@ -505,6 +526,7 @@ async def test_expiry_stale_replay_and_legacy_unbound_rejected() -> None:
     assert exp_err.value.status_code == 409
     assert exp_err.value.code == "APPROVAL_EXPIRED"
     assert store.records[rt_req.id].status == ApprovalStatus.EXPIRED.value
+    assert [event.event_type for event in store.outbox_events][-1] == "approval.expired"
 
     # 3. Legacy unbound -> bị từ chối 409
     legacy_id = uuid4()
@@ -547,3 +569,46 @@ async def test_expiry_stale_replay_and_legacy_unbound_rejected() -> None:
         )
     assert leg_err.value.status_code == 409
     assert leg_err.value.code == "APPROVAL_LEGACY_UNBOUND"
+
+
+@pytest.mark.asyncio
+async def test_rejected_and_cancelled_requests_emit_single_transition_events() -> None:
+    now = [datetime(2026, 12, 1, 10, 0, tzinfo=UTC)]
+    ws = uuid4()
+    store = _FakeStore()
+    maker = _make_principal(workspace_id=ws, roles=frozenset({Role.STRATEGY_ADMIN}), now=now[0])
+    checker = _make_principal(workspace_id=ws, roles=frozenset({Role.OWNER}), now=now[0])
+    _register_actor(store, maker)
+    _register_actor(store, checker)
+    service = _build_service(store, clock=now, require_step_up=False)
+
+    rejected = await service.create_request(
+        maker,
+        ApprovalTarget(
+            action="settings.publish",
+            subject_type="workspace_settings_version",
+            subject_id=uuid4(),
+            expected_revision=1,
+        ),
+        "Đề xuất cần xem xét",
+    )
+    await service.decide_request(checker, rejected.id, ApprovalDecision.REJECT, "Không chấp thuận")
+
+    cancelled = await service.create_request(
+        maker,
+        ApprovalTarget(
+            action="settings.publish",
+            subject_type="workspace_settings_version",
+            subject_id=uuid4(),
+            expected_revision=2,
+        ),
+        "Đề xuất khác",
+    )
+    await service.cancel_request(maker, cancelled.id, "Người đề xuất đã rút lại")
+
+    assert [event.event_type for event in store.outbox_events] == [
+        "approval.requested",
+        "approval.rejected",
+        "approval.requested",
+        "approval.cancelled",
+    ]

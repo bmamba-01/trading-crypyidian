@@ -123,7 +123,14 @@ async def run_drill() -> None:
     u_a1, u_a2, u_op, u_b1 = uuid4(), uuid4(), uuid4(), uuid4()
     m_a1, m_a2, m_op, m_b1 = uuid4(), uuid4(), uuid4(), uuid4()
     b_a1, b_a2, b_op, b_b1 = uuid4(), uuid4(), uuid4(), uuid4()
-    evt_a1, evt_a2, evt_a3, evt_a4, evt_b1 = uuid4(), uuid4(), uuid4(), uuid4(), uuid4()
+    evt_a1, evt_a2, evt_a3, evt_a4, evt_a_future, evt_b1 = (
+        uuid4(),
+        uuid4(),
+        uuid4(),
+        uuid4(),
+        uuid4(),
+        uuid4(),
+    )
 
     # 1. Seed Workspace A (2 Owners: A1=70001, A2=70002; 1 OPERATOR=70003) & Workspace B (chưa có Owner verified)
     async with engine.begin() as conn:
@@ -166,10 +173,25 @@ async def run_drill() -> None:
         await conn.execute(
             text(
                 "INSERT INTO outbox_event (id, workspace_id, event_type, aggregate_type, aggregate_id, occurred_at, "
-                "correlation_id, idempotency_key, schema_version, payload, status, attempts) "
-                "VALUES (:id, :ws, 'ops.circuit_breaker.tripped', 'workspace', :ws, :now, :corr, 'ik-a1', 1, '{\"reason\":\"Drawdown 3%\"}'::jsonb, 'PENDING', 0)"
+                "correlation_id, idempotency_key, schema_version, payload, status, attempts, available_at) "
+                "VALUES (:id, :ws, 'ops.circuit_breaker.tripped', 'workspace', :ws, :now, :corr, 'ik-a1', 1, '{\"reason\":\"Drawdown 3%\"}'::jsonb, 'PENDING', 0, :now)"
             ),
             {"id": evt_a1, "ws": ws_a, "now": clock_now[0], "corr": uuid4()},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO outbox_event (id, workspace_id, event_type, aggregate_type, aggregate_id, occurred_at, "
+                "correlation_id, idempotency_key, schema_version, payload, status, attempts, available_at) "
+                "VALUES (:id, :ws, 'bot.paused', 'bot', :aggregate, :now, :corr, 'ik-a-future', 1, '{\"reason\":\"Scheduled later\"}'::jsonb, 'PENDING', 0, :available)"
+            ),
+            {
+                "id": evt_a_future,
+                "ws": ws_a,
+                "aggregate": uuid4(),
+                "now": clock_now[0],
+                "corr": uuid4(),
+                "available": clock_now[0] + timedelta(hours=1),
+            },
         )
 
         # Workspace B: Owner B1 chưa verify telegram_binding -> snapshot rỗng
@@ -185,8 +207,8 @@ async def run_drill() -> None:
         await conn.execute(
             text(
                 "INSERT INTO outbox_event (id, workspace_id, event_type, aggregate_type, aggregate_id, occurred_at, "
-                "correlation_id, idempotency_key, schema_version, payload, status, attempts) "
-                "VALUES (:id, :ws, 'bot.paused', 'bot', :agg, :now, :corr, 'ik-b1', 1, '{\"reason\":\"Empty snapshot test\"}'::jsonb, 'PENDING', 0)"
+                "correlation_id, idempotency_key, schema_version, payload, status, attempts, available_at) "
+                "VALUES (:id, :ws, 'bot.paused', 'bot', :agg, :now, :corr, 'ik-b1', 1, '{\"reason\":\"Empty snapshot test\"}'::jsonb, 'PENDING', 0, :now)"
             ),
             {"id": evt_b1, "ws": ws_b, "agg": uuid4(), "now": clock_now[0], "corr": uuid4()},
         )
@@ -200,16 +222,29 @@ async def run_drill() -> None:
         sender=sender,
         workspace_id=ws_a,
         admin_base_url="https://admin.local",
+        admin_allowed_hosts=("admin.local",),
         max_attempts=3,
         base_delay_seconds=5,
         now_provider=lambda: clock_now[0],
     )
-    s1 = await consumer_a.process_owner_deliveries_once()
-    assert s1.manifests_created == 1, s1
-    assert s1.deliveries_enqueued == 2, s1  # Chỉ A1 & A2, loại OPERATOR (70003) và WS_B
-    assert s1.sent == 1 and s1.retried == 1, s1
+    # Entry point legacy phải giữ workspace scope và Owner-only delivery.
+    s1 = await consumer_a.process_once(workspace_id=ws_a)
+    assert s1.claimed == 2 and s1.delivered == 1 and s1.retried == 1, s1
     assert [c for c, _, _ in sender.sent] == [70001]
     assert f"Mã sự kiện: {evt_a1}" in sender.sent[0][1]
+    assert all(str(evt_a_future) not in body for _, body, _ in sender.sent)
+    async with sessions() as sess:
+        await sess.execute(text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": str(ws_a)})
+        assert await sess.scalar(
+            select(OwnerNotificationRecipientManifest).where(
+                OwnerNotificationRecipientManifest.outbox_event_id == evt_a_future
+            )
+        ) is None
+        assert await sess.scalar(
+            select(OwnerNotificationDelivery).where(
+                OwnerNotificationDelivery.outbox_event_id == evt_a_future
+            )
+        ) is None
 
     # Xác nhận A2 mang TELEGRAM_OUTCOME_UNKNOWN
     async with sessions() as sess:
@@ -228,6 +263,25 @@ async def run_drill() -> None:
     s2 = await consumer_a.process_owner_deliveries_once()
     assert s2.sent == 1 and s2.claimed == 1, s2
     assert [c for c, _, _ in sender.sent] == [70001, 70002]
+
+    # Requeue một event đã hoàn tất: Owner ledger ngăn gửi trùng và service sửa event-level state.
+    async with engine.begin() as conn:
+        await conn.execute(text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": str(ws_a)})
+        await conn.execute(
+            text(
+                "UPDATE outbox_event SET status='PENDING', completed_at=NULL, available_at=:now "
+                "WHERE id=:event_id"
+            ),
+            {"now": clock_now[0], "event_id": evt_a1},
+        )
+    sent_before_replay = len(sender.sent)
+    replay = await consumer_a.process_once(workspace_id=ws_a)
+    assert replay.claimed == 0 and replay.delivered == 0, replay
+    assert len(sender.sent) == sent_before_replay
+    async with sessions() as sess:
+        await sess.execute(text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": str(ws_a)})
+        replayed_event = await sess.scalar(select(OutboxEvent).where(OutboxEvent.id == evt_a1))
+        assert replayed_event is not None and replayed_event.status == "DELIVERED"
 
     # Kịch bản 2: Snapshot rỗng ở WS_B -> late link sau đó KHÔNG nhận sự kiện cũ evt_b1
     consumer_b = OperationalAlertOutboxConsumer(
@@ -254,8 +308,8 @@ async def run_drill() -> None:
         await conn.execute(
             text(
                 "INSERT INTO outbox_event (id, workspace_id, event_type, aggregate_type, aggregate_id, occurred_at, "
-                "correlation_id, idempotency_key, schema_version, payload, status, attempts) "
-                "VALUES (:id, :ws, 'bot.killed', 'bot', :agg, :now, :corr, 'ik-a2', 1, '{\"reason\":\"Kill switch\"}'::jsonb, 'PENDING', 0)"
+                "correlation_id, idempotency_key, schema_version, payload, status, attempts, available_at) "
+                "VALUES (:id, :ws, 'bot.killed', 'bot', :agg, :now, :corr, 'ik-a2', 1, '{\"reason\":\"Kill switch\"}'::jsonb, 'PENDING', 0, :now)"
             ),
             {"id": evt_a2, "ws": ws_a, "agg": uuid4(), "now": clock_now[0], "corr": uuid4()},
         )
@@ -289,8 +343,8 @@ async def run_drill() -> None:
         await conn.execute(
             text(
                 "INSERT INTO outbox_event (id, workspace_id, event_type, aggregate_type, aggregate_id, occurred_at, "
-                "correlation_id, idempotency_key, schema_version, payload, status, attempts) "
-                "VALUES (:id, :ws, 'workspace.flatten.failed', 'workspace', :ws, :now, :corr, 'ik-a3', 1, '{\"reason\":\"Definitive test\"}'::jsonb, 'PENDING', 0)"
+                "correlation_id, idempotency_key, schema_version, payload, status, attempts, available_at) "
+                "VALUES (:id, :ws, 'workspace.flatten.failed', 'workspace', :ws, :now, :corr, 'ik-a3', 1, '{\"reason\":\"Definitive test\"}'::jsonb, 'PENDING', 0, :now)"
             ),
             {"id": evt_a3, "ws": ws_a, "now": clock_now[0], "corr": uuid4()},
         )
@@ -314,8 +368,8 @@ async def run_drill() -> None:
         await conn.execute(
             text(
                 "INSERT INTO outbox_event (id, workspace_id, event_type, aggregate_type, aggregate_id, occurred_at, "
-                "correlation_id, idempotency_key, schema_version, payload, status, attempts) "
-                "VALUES (:id, :ws, 'bot.resumed', 'bot', :agg, :now, :corr, 'ik-a4', 1, '{\"reason\":\"Ambiguous test\"}'::jsonb, 'PENDING', 0)"
+                "correlation_id, idempotency_key, schema_version, payload, status, attempts, available_at) "
+                "VALUES (:id, :ws, 'bot.resumed', 'bot', :agg, :now, :corr, 'ik-a4', 1, '{\"reason\":\"Ambiguous test\"}'::jsonb, 'PENDING', 0, :now)"
             ),
             {"id": evt_a4, "ws": ws_a, "agg": uuid4(), "now": clock_now[0], "corr": uuid4()},
         )

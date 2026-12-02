@@ -111,3 +111,100 @@ async def test_signal_outcome_worker_can_be_disabled() -> None:
     with TestClient(app) as client:
         assert client.get("/health/ready").json() == {"status": "ready"}
         assert getattr(app.state, "signal_outcome_task", None) is None
+
+
+@pytest.mark.asyncio
+async def test_signal_worker_starts_and_stops_alert_consumer_per_configured_workspace() -> None:
+    workspace_a = UUID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
+    workspace_b = UUID("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb")
+    alert_calls: list[dict[str, object]] = []
+
+    class AlertWorker(_IdleWorker):
+        def __init__(self, *, workspace_id: UUID) -> None:
+            self.workspace_id = workspace_id
+            self.last_tick_succeeded = True
+            self.stopped = False
+
+        async def run(self, stopping: asyncio.Event) -> None:
+            await stopping.wait()
+            self.stopped = True
+
+    def alert_factory(_session_factory, **kwargs):
+        alert_calls.append(kwargs)
+        return AlertWorker(workspace_id=kwargs["workspace_id"])
+
+    app = create_app(
+        AppSettings(
+            app_env="local",
+            process_role="signal-worker",
+            signal_workspace_id=workspace_a,
+            owner_notification_workspace_ids=f"{workspace_a},{workspace_b}",
+            signal_worker_local_recording_sender=True,
+            telegram_trade_results_enabled=False,
+            telegram_report_interval_minutes=0,
+        ),
+        session_factory=object(),  # type: ignore[arg-type]
+        database_probe=lambda: _ready(),
+        signal_worker_factory=lambda **_: _IdleWorker(),
+        operational_alert_worker_factory=alert_factory,
+    )
+
+    with TestClient(app) as client:
+        assert client.get("/health/ready").json() == {"status": "ready"}
+        assert [worker.workspace_id for worker in app.state.operational_alert_workers] == [
+            workspace_a,
+            workspace_b,
+        ]
+        assert app.state.operational_alert_worker is app.state.operational_alert_workers[0]
+        assert len(app.state.operational_alert_worker_tasks) == 2
+
+    assert [call["workspace_id"] for call in alert_calls] == [workspace_a, workspace_b]
+    assert all(worker.stopped for worker in app.state.operational_alert_workers)
+    assert all(task.done() for task in app.state.operational_alert_worker_tasks)
+
+
+@pytest.mark.asyncio
+async def test_alert_worker_failure_isolated_and_reported_without_exposing_workspace_ids() -> None:
+    workspace_a = UUID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
+    workspace_b = UUID("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb")
+
+    class AlertWorker:
+        last_tick_succeeded = True
+
+        def __init__(self, workspace_id: UUID) -> None:
+            self.workspace_id = workspace_id
+
+        async def run(self, stopping: asyncio.Event) -> None:
+            if self.workspace_id == workspace_a:
+                raise RuntimeError("simulated workspace-specific worker failure")
+            await stopping.wait()
+
+    app = create_app(
+        AppSettings(
+            app_env="local",
+            process_role="signal-worker",
+            signal_workspace_id=workspace_a,
+            owner_notification_workspace_ids=f"{workspace_a},{workspace_b}",
+            signal_worker_local_recording_sender=True,
+            telegram_trade_results_enabled=False,
+            telegram_report_interval_minutes=0,
+        ),
+        session_factory=object(),  # type: ignore[arg-type]
+        database_probe=lambda: _ready(),
+        signal_worker_factory=lambda **_: _IdleWorker(),
+        operational_alert_worker_factory=lambda _sessions, *, workspace_id, **_: AlertWorker(
+            workspace_id
+        ),
+    )
+
+    with TestClient(app) as client:
+        response = client.get("/health/ready")
+        assert response.status_code == 200
+        assert response.json() == {
+            "status": "degraded",
+            "reasons": {"operational_alert_workers_not_ready": "1"},
+        }
+        assert app.state.operational_alert_worker_tasks[0].done()
+        assert not app.state.operational_alert_worker_tasks[1].done()
+        assert str(workspace_a) not in response.text
+        assert str(workspace_b) not in response.text

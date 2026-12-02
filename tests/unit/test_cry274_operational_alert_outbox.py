@@ -9,7 +9,6 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from trading_bot.adapters.database.models import (
@@ -20,12 +19,13 @@ from trading_bot.adapters.database.models import (
     Workspace,
 )
 from trading_bot.application.operational_alert_outbox import (
-    OPERATIONAL_ALERT_CONSUMER,
+    LEGACY_OPERATIONAL_ALERT_EVENT_TYPES,
+    TELEGRAM_PUSH_EVENT_TYPES,
     OperationalAlertOutboxConsumer,
     format_operational_alert_vi,
-    list_operational_alerts,
     sanitize_alert_text,
 )
+from trading_bot.application.owner_telegram_delivery import OwnerDeliverySummary
 from trading_bot.auth.bot_policy import BotPermission
 
 
@@ -76,6 +76,33 @@ class _FakeUnitSession:
 
     async def execute(self, statement: Any, params: Any = None) -> Any:
         sql = str(statement)
+        if "wp04f_legacy_operational_alerts" in sql:
+            query = params or {}
+            events = [
+                event
+                for event in self._store["events"]
+                if event.workspace_id == query.get("workspace_id")
+                and event.event_type in LEGACY_OPERATIONAL_ALERT_EVENT_TYPES
+                and (query.get("include_delivered") or event.status != "DELIVERED")
+            ]
+            events.sort(key=lambda event: (event.created_at, event.id), reverse=True)
+            rows = [
+                {
+                    "event_id": event.id,
+                    "event_type": event.event_type,
+                    "mode": event.payload.get("mode"),
+                    "bot_id": event.payload.get("bot_id"),
+                    "reason": event.payload.get("reason"),
+                    "status": event.status,
+                    "attempts": event.attempts,
+                    "last_error_code": event.last_error_code,
+                    "created_at": event.created_at,
+                    "available_at": event.available_at,
+                    "completed_at": event.completed_at,
+                }
+                for event in events[: query.get("max_rows", 50)]
+            ]
+            return _ExecuteResult(rows=rows)
         if "FROM workspace" in sql:
             ws = self._store["workspace"]
             return _ExecuteResult(row=SimpleNamespace(name=ws.name, mode=ws.mode))
@@ -168,6 +195,17 @@ class _ExecuteResult:
         return self._row
 
     def all(self) -> list[Any]:
+        return list(self._rows)
+
+    def mappings(self) -> _MappingResult:
+        return _MappingResult(self._rows)
+
+
+class _MappingResult:
+    def __init__(self, rows: list[Any]) -> None:
+        self._rows = rows
+
+    def all(self) -> list[dict[str, Any]]:
         return list(self._rows)
 
 
@@ -267,105 +305,59 @@ def test_format_operational_alert_vi_includes_required_fields_and_redacts_secret
 
 
 @pytest.mark.asyncio
-async def test_consumer_delivers_idempotently_and_audits() -> None:
-    """Gửi thành công tạo ConsumerReceipt + AuditEvent; chạy lặp lại không gửi trùng."""
-    ws_id = uuid4()
-    now = datetime(2026, 11, 19, 10, 0, tzinfo=UTC)
-    store, sessions = _make_store(ws_id)
-    event = _make_event(
-        ws_id,
-        "bot.killed",
-        {"bot_id": str(uuid4()), "reason": "Vượt ngưỡng drawdown"},
-        now=now,
-    )
-    store["events"].append(event)
+async def test_legacy_process_once_delegates_to_owner_scoped_delivery(monkeypatch) -> None:
+    """Entry point cũ phải dùng delivery theo Owner thay vì broadcast binding."""
+    workspace_id = uuid4()
     sender = _StubSender()
     consumer = OperationalAlertOutboxConsumer(
-        sessions,
+        None,  # type: ignore[arg-type]
         sender=sender,
-        workspace_id=ws_id,
-        admin_base_url="https://admin.local",
-        now_provider=lambda: now,
+        workspace_id=workspace_id,
     )
+    calls: list[dict[str, Any]] = []
 
-    first = await consumer.process_once(workspace_id=ws_id)
-    assert first.claimed == 1
-    assert first.delivered == 1
-    assert first.skipped_duplicate == 0
-    assert len(sender.sent) == 1
-    assert sender.sent[0][0] == 99887766
-    assert sender.sent[0][2] == 42
-    assert event.status == "DELIVERED"
-    assert len(store["receipts"]) == 1
-    assert any(a.action == "operational_alert.delivered" for a in store["audits"])
+    async def process_owner_deliveries_once(**kwargs: Any) -> OwnerDeliverySummary:
+        calls.append(kwargs)
+        return OwnerDeliverySummary(
+            manifests_created=1,
+            deliveries_enqueued=2,
+            claimed=2,
+            sent=1,
+            cancelled=0,
+            retried=1,
+            dead_lettered=0,
+        )
 
-    # Giả lập event bị đưa lại PENDING (replay/update lặp): có receipt nên không gửi trùng
-    event.status = "PENDING"
-    event.available_at = now - timedelta(seconds=1)
-    event.attempts = 0
-    second = await consumer.process_once(workspace_id=ws_id)
-    assert second.claimed == 1
-    assert second.delivered == 0
-    assert second.skipped_duplicate == 1
-    assert len(sender.sent) == 1
+    monkeypatch.setattr(consumer, "process_owner_deliveries_once", process_owner_deliveries_once)
+
+    result = await consumer.process_once(workspace_id=workspace_id, limit=7)
+
+    assert len(calls) == 1
+    assert calls[0] == {
+        "workspace_id": workspace_id,
+        "limit": 7,
+        "event_types": TELEGRAM_PUSH_EVENT_TYPES,
+    }
+    assert result.claimed == 2
+    assert result.delivered == 1
+    assert result.skipped_duplicate == 0
+    assert result.retried == 1
+    assert result.dead_lettered == 0
+    assert not sender.sent
 
 
 @pytest.mark.asyncio
-async def test_telegram_outage_retries_then_dead_letters_and_remains_visible_on_web() -> None:
-    """Telegram outage áp backoff, chuyển DEAD sau max_attempts và vẫn hiển thị trên Admin Web."""
-    ws_id = uuid4()
-    current_time = [datetime(2026, 11, 19, 10, 0, tzinfo=UTC)]
-    store, sessions = _make_store(ws_id)
-    event = _make_event(
-        ws_id,
-        "ops.circuit_breaker.tripped",
-        {"reason": "Lỗ ngày chạm trần 3%"},
-        now=current_time[0],
-    )
-    store["events"].append(event)
-    sender = _StubSender(fail_times=5, error=TimeoutError("Telegram timeout"))
+async def test_owner_delivery_rejects_workspace_override_outside_worker_scope() -> None:
+    """Worker bind vào một workspace không được phép override sang tenant khác."""
+    workspace_id = uuid4()
     consumer = OperationalAlertOutboxConsumer(
-        sessions,
-        sender=sender,
-        workspace_id=ws_id,
-        max_attempts=2,
-        base_delay_seconds=10,
-        max_delay_seconds=60,
-        now_provider=lambda: current_time[0],
+        None,  # type: ignore[arg-type]
+        sender=_StubSender(),
+        workspace_id=workspace_id,
     )
 
-    # Lần 1 thất bại -> quay về PENDING với backoff 10s
-    r1 = await consumer.process_once(workspace_id=ws_id)
-    assert r1.retried == 1
-    assert r1.dead_lettered == 0
-    assert event.status == "PENDING"
-    assert event.last_error_code == "TimeoutError"
-    assert event.available_at == current_time[0] + timedelta(seconds=10)
-
-    # Trước khi hết backoff -> không claim sớm
-    r_early = await consumer.process_once(workspace_id=ws_id)
-    assert r_early.claimed == 0
-
-    # Hết backoff, lần 2 thất bại -> chuyển DEAD + ghi audit dead_lettered
-    current_time[0] = current_time[0] + timedelta(seconds=15)
-    r2 = await consumer.process_once(workspace_id=ws_id)
-    assert r2.dead_lettered == 1
-    assert event.status == "DEAD"
-    assert any(a.action == "operational_alert.dead_lettered" for a in store["audits"])
-
-    # Admin Web vẫn đọc được cảnh báo DEAD từ outbox dù Telegram outage
-    web_alerts = await list_operational_alerts(
-        _FakeUnitSession(store),  # type: ignore[arg-type]
-        workspace_id=ws_id,
-        include_delivered=False,
-    )
-    assert len(web_alerts) == 1
-    assert web_alerts[0].event_id == event.id
-    assert web_alerts[0].status == "DEAD"
-    assert web_alerts[0].last_error_code == "TimeoutError"
-    assert "Lỗ ngày chạm trần 3%" in web_alerts[0].reason
-    assert web_alerts[0].admin_link == "/admin/live"
-    _ = (OPERATIONAL_ALERT_CONSUMER, select)
+    with pytest.raises(ValueError, match="workspace đã cấu hình"):
+        await consumer.process_owner_deliveries_once(workspace_id=uuid4())
 
 
 def test_control_pause_emits_outbox_alert_once_and_noop_emits_nothing() -> None:

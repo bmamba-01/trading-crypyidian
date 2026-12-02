@@ -53,14 +53,20 @@ from uuid import UUID, uuid4
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from trading_bot.adapters.database.models import OutboxEvent, OwnerNotificationDelivery
+from trading_bot.adapters.database.models import (
+    OutboxEvent,
+    OwnerNotificationDelivery,
+    OwnerNotificationRecipientManifest,
+)
 from trading_bot.admin.risk_appetite_service import RiskAppetiteService, RiskAppetiteUpdate
 from trading_bot.admin.settings_service import SettingsAdminService
 from trading_bot.admin.strategy_release_service import StrategyReleaseAdminService
 from trading_bot.application.operational_alert_outbox import (
     OPERATIONAL_ALERT_EVENT_TYPES,
     OperationalAlertOutboxConsumer,
+    enqueue_operational_alert,
 )
+from trading_bot.application.outbox import UnitOfWork
 from trading_bot.auth.policy import Principal, Role
 from trading_bot.config.workspace_settings import WorkspaceSettings
 
@@ -211,7 +217,7 @@ async def run_drill() -> None:
         principal_a,
         draft_id=UUID(str(d1["id"])),
         expected_revision=1,
-        reason="Công bố cấu hình đầu tiên api_key=HIDE_ME_481",
+        reason="Công bố cấu hình đầu tiên api_key=HIDE_ME_481; xem https://evil.example/leak",
     )
     assert p1["status"] == "PUBLISHED"
 
@@ -295,8 +301,51 @@ async def run_drill() -> None:
         assert types.count("risk_appetite.published") == 1
         assert types.count("strategy_release.published") == 1  # noop không tạo thêm
         assert types.count("strategy_release.retired") == 1
+        first_publish = next(
+            event
+            for event in events
+            if event.event_type == "settings.published"
+            and event.payload.get("reason", "").startswith("Công bố cấu hình đầu tiên")
+        )
+        assert "evil.example" not in first_publish.payload["reason"]
+        assert "[LIÊN KẾT ĐÃ ẨN]" in first_publish.payload["reason"]
 
-    # 4. Consumer chạy bằng role DB thật crypidian_signal_worker (kiểm tra RLS policy l5f6a7b8c9d0)
+    # Approval cancelled/expired chỉ vào history; consumer không được claim để gửi Telegram.
+    history_only_ids = [uuid4(), uuid4()]
+    approval_push_id = uuid4()
+    async with UnitOfWork(seed_sessions, workspace_id=ws_a) as unit:
+        for event_id, event_type in zip(
+            history_only_ids, ("approval.cancelled", "approval.expired"), strict=True
+        ):
+            enqueue_operational_alert(
+                unit,
+                event_type=event_type,
+                aggregate_type="approval_request",
+                aggregate_id=event_id,
+                occurred_at=now,
+                correlation_id=uuid4(),
+                idempotency_key=f"owner-approval-history:{event_id}",
+                reason="Chỉ lưu lịch sử",
+                extra_payload={"approval_id": str(event_id), "status": event_type},
+            )
+        enqueue_operational_alert(
+            unit,
+            event_type="approval.requested",
+            aggregate_type="approval_request",
+            aggregate_id=approval_push_id,
+            occurred_at=now,
+            correlation_id=uuid4(),
+            idempotency_key=f"owner-approval-push:{approval_push_id}",
+            reason="Owner cần kiểm tra thay đổi được đề xuất",
+            extra_payload={
+                "approval_id": str(approval_push_id),
+                "action": "settings.publish",
+                "status": "PENDING",
+                "subject_type": "workspace_settings_version",
+            },
+        )
+
+    # 4. Consumer chạy bằng role DB thật crypidian_signal_worker (kiểm tra RLS approval allowlist)
     failing_consumer = OperationalAlertOutboxConsumer(
         worker_sessions,
         sender=_FakeSender(fail=True),
@@ -305,7 +354,7 @@ async def run_drill() -> None:
         base_delay_seconds=0,
     )
     fail_summary = await failing_consumer.process_owner_deliveries_once(limit=50)
-    assert fail_summary.retried >= 7 and fail_summary.sent == 0, fail_summary
+    assert fail_summary.retried >= 8 and fail_summary.sent == 0, fail_summary
 
     # Xác nhận lỗi Telegram không rollback settings/strategy release đã commit
     async with seed_sessions() as sess:
@@ -318,16 +367,63 @@ async def run_drill() -> None:
         sender=ok_sender,
         workspace_id=ws_a,
         admin_base_url="https://admin.local",
+        admin_allowed_hosts=("admin.local",),
         max_attempts=3,
         base_delay_seconds=0,
     )
     ok_summary = await ok_consumer.process_owner_deliveries_once(limit=50)
-    assert ok_summary.sent == 7, ok_summary
+    assert ok_summary.sent == 8, ok_summary
     # Chỉ gửi tới Owner A (81001), tuyệt đối không gửi Workspace B (81002)
     assert all(cid == 81001 for cid, _, _ in ok_sender.sent)
     joined = "\n".join(body for _, body, _ in ok_sender.sent)
     assert "HIDE_ME_481" not in joined and "[ĐÃ ẨN BÍ MẬT]" in joined
+    assert "evil.example" not in joined
     assert "Mã sự kiện:" in joined
+    assert "Yêu cầu phê duyệt mới" in joined
+    assert "https://admin.local/admin/notifications/" in joined
+    async with seed_sessions() as sess:
+        await sess.execute(text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": str(ws_a)})
+        history_rows = (
+            await sess.scalars(
+                select(OutboxEvent).where(OutboxEvent.aggregate_id.in_(history_only_ids))
+            )
+        ).all()
+        assert len(history_rows) == 2
+        assert all(event.status == "PENDING" for event in history_rows)
+        history_event_ids = [event.id for event in history_rows]
+        deliveries = (
+            await sess.scalars(
+                select(OwnerNotificationDelivery).where(
+                    OwnerNotificationDelivery.workspace_id == ws_a,
+                    OwnerNotificationDelivery.outbox_event_id.in_(history_event_ids),
+                )
+            )
+        ).all()
+        manifests = (
+            await sess.scalars(
+                select(OwnerNotificationRecipientManifest).where(
+                    OwnerNotificationRecipientManifest.workspace_id == ws_a,
+                    OwnerNotificationRecipientManifest.outbox_event_id.in_(history_event_ids),
+                )
+            )
+        ).all()
+        assert deliveries == [] and manifests == []
+        pushed_approval = (
+            await sess.scalars(
+                select(OutboxEvent).where(OutboxEvent.aggregate_id == approval_push_id)
+            )
+        ).one()
+        assert pushed_approval.event_type == "approval.requested"
+        assert pushed_approval.status == "DELIVERED"
+        push_delivery = (
+            await sess.scalars(
+                select(OwnerNotificationDelivery).where(
+                    OwnerNotificationDelivery.workspace_id == ws_a,
+                    OwnerNotificationDelivery.outbox_event_id == pushed_approval.id,
+                )
+            )
+        ).one()
+        assert push_delivery.state == "SENT"
 
     await seed_engine.dispose()
     await web_engine.dispose()
@@ -407,7 +503,7 @@ asyncio.run(run_drill())
         assert res.returncode == 0, res.stdout + "\n" + res.stderr
         payload = json.loads(res.stdout.strip().splitlines()[-1])
         assert payload["ok"] is True
-        assert payload["sent"] == 7
+        assert payload["sent"] == 8
     finally:
         subprocess.run(
             [*base_cmd, "down", "--volumes", "--remove-orphans"],

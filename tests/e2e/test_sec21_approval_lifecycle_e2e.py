@@ -372,6 +372,28 @@ async def main():
         revoke_caught = err.status_code == 403 and err.code == "APPROVAL_CHECKER_REVOKED"
     assert revoke_caught, "Expected APPROVAL_CHECKER_REVOKED"
 
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": str(ws)}
+        )
+        approval_events = (
+            await conn.execute(
+                text(
+                    "SELECT event_type, payload FROM outbox_event "
+                    "WHERE workspace_id = :ws AND event_type LIKE 'approval.%'"
+                ),
+                {"ws": ws},
+            )
+        ).all()
+        event_types = [row.event_type for row in approval_events]
+        assert event_types.count("approval.requested") == 4
+        assert event_types.count("approval.approved") == 4
+        assert event_types.count("approval.consumed") == 2
+        assert event_types.count("approval.stale") == 2
+        for row in approval_events:
+            assert row.payload["workspace_id"] == str(ws)
+            assert "payload_hash" not in row.payload and "diff" not in row.payload
+
     await engine.dispose()
     print("SEC21_LIFECYCLE_E2E_OK")
 
@@ -407,7 +429,7 @@ asyncio.run(main())
             capture_output=True,
             text=True,
         )
-        assert "l5f6a7b8c9d0 (head)" in heads_out.stdout
+        assert "o1b2c3d4e5f6 (head)" in heads_out.stdout
         assert heads_out.stdout.strip().count("(head)") == 1
 
         subprocess.run(

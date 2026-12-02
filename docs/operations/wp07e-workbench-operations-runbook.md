@@ -41,6 +41,37 @@ docker compose --profile paper -p <PROJECT> up -d market-signal-worker telegram-
 2. **Hủy mềm (Cancel):** Dừng `backtest-worker` và đánh dấu `CANCELED` cho job đang treo quá ngưỡng lease trên DB test/dev; **không** sửa bản ghi đã `COMPLETED`.
 3. **Nối lại (Resume):** Khởi động lại `backtest-worker` hoặc chạy lại `scripts/backfill_market_history.py` với cùng `--manifest` để tận dụng cơ chế idempotent theo `idempotency_key` / `checksum`.
 
+### 1.3. Phủ notification Owner cho nhiều workspace
+
+`telegram-signal-worker` tiếp tục dùng `TRADING_BOT_SIGNAL_WORKSPACE_ID` cho tín hiệu và kết quả PAPER. Cảnh báo Owner có allowlist riêng `TRADING_BOT_OWNER_NOTIFICATION_WORKSPACE_IDS`, là CSV các UUID đã provision. Nếu biến mới rỗng, worker dùng một workspace cũ để giữ tương thích. UUID sai, trùng hoặc toàn-0 làm worker fail-closed.
+
+```dotenv
+TRADING_BOT_SIGNAL_WORKSPACE_ID=<UUID_WORKSPACE_TIN_HIEU>
+TRADING_BOT_OWNER_NOTIFICATION_WORKSPACE_IDS=<UUID_WS_A>,<UUID_WS_B>
+```
+
+Khi thêm hoặc gỡ workspace:
+
+1. Đối soát allowlist với sổ workspace đã provision và danh sách Owner ACTIVE có Telegram đã xác minh bằng truy vấn chỉ hiện UUID sau; chạy ở môi trường quản trị DB, không chụp/email kết quả kèm dữ liệu người dùng:
+   ```sql
+   SELECT DISTINCT w.id
+   FROM workspace AS w
+   JOIN user_membership AS m
+     ON m.workspace_id = w.id AND m.status = 'ACTIVE'
+   JOIN role_binding AS r
+     ON r.workspace_id = w.id AND r.membership_id = m.id AND upper(r.role) = 'OWNER'
+   JOIN telegram_binding AS t
+     ON t.workspace_id = w.id AND t.membership_id = m.id
+    AND t.verified_at IS NOT NULL AND t.revoked_at IS NULL
+   WHERE w.status = 'ACTIVE'
+   ORDER BY w.id;
+   ```
+2. Cập nhật `TRADING_BOT_OWNER_NOTIFICATION_WORKSPACE_IDS` (mỗi ID đúng một lần), sau đó recreate `telegram-signal-worker`. Không đưa danh sách workspace này vào API request hoặc cấu hình do người dùng workspace tự sửa.
+3. Kiểm tra `/health/ready` không trả `operational_alert_workers_not_ready`/`operational_alert_workers_degraded`; phần đếm không tiết lộ UUID. Mở lịch sử thông báo trong từng workspace mẫu Owner để xác nhận event gần nhất, rồi đối chiếu log worker chỉ theo mã lỗi và số lượng, không theo chat ID.
+4. Khi gỡ workspace, worker ngừng poll workspace đó; delivery đang chờ giữ nguyên ledger và có thể tiếp tục nếu workspace được thêm lại. Chỉ gỡ sau khi Owner/người vận hành đã quyết định xử lý hoặc giữ lại hàng chờ.
+
+Mỗi consumer sở hữu đúng một workspace và task riêng. Lỗi một workspace được báo `degraded` nhưng không hủy consumer của workspace khác; health không trả UUID, email, membership hay Telegram ID.
+
 ---
 
 ## 2. Xử lý Rate Limit (`429` / `418`)

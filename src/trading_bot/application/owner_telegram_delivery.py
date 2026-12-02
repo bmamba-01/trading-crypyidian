@@ -361,6 +361,28 @@ class OwnerNotificationDeliveryService:
             existing_manifest_events = select(
                 OwnerNotificationRecipientManifest.outbox_event_id
             ).where(OwnerNotificationRecipientManifest.workspace_id == workspace_id)
+            replayed_events = (
+                await unit.session.scalars(
+                    select(OutboxEvent)
+                    .where(
+                        OutboxEvent.workspace_id == workspace_id,
+                        OutboxEvent.event_type.in_(event_types),
+                        OutboxEvent.status.in_(("PENDING", "PROCESSING")),
+                        OutboxEvent.available_at <= now,
+                        OutboxEvent.id.in_(existing_manifest_events),
+                    )
+                    .order_by(OutboxEvent.created_at.asc())
+                    .limit(limit)
+                )
+            ).all()
+            for event in replayed_events:
+                # Reconcile replay without recreating recipients or resending terminal rows.
+                await self._finalize_outbox_event_if_complete(
+                    unit.session,
+                    workspace_id=workspace_id,
+                    event_id=event.id,
+                    now=now,
+                )
             new_events = (
                 await unit.session.scalars(
                     select(OutboxEvent)
@@ -368,6 +390,7 @@ class OwnerNotificationDeliveryService:
                         OutboxEvent.workspace_id == workspace_id,
                         OutboxEvent.event_type.in_(event_types),
                         OutboxEvent.status.in_(("PENDING", "PROCESSING")),
+                        OutboxEvent.available_at <= now,
                         ~OutboxEvent.id.in_(existing_manifest_events),
                     )
                     .order_by(OutboxEvent.created_at.asc())

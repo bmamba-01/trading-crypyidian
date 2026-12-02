@@ -8,30 +8,46 @@ import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, Protocol
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from trading_bot.adapters.database.models import (
-    ConsumerReceipt,
     OutboxEvent,
-    TelegramBinding,
     Workspace,
 )
-from trading_bot.adapters.telegram.topic_sender import bind_topic
-from trading_bot.application.outbox import OutboxRepository, UnitOfWork
+from trading_bot.application.outbox import UnitOfWork
+from trading_bot.application.owner_notification_links import build_owner_notification_url
 from trading_bot.application.owner_telegram_delivery import (
     OwnerDeliverySummary,
     OwnerNotificationDeliveryService,
 )
-from trading_bot.domain.events import EventEnvelope
+from trading_bot.domain.events import SENSITIVE_PAYLOAD_KEYS, EventEnvelope
 from trading_bot.ports.telegram import TelegramMessageSender
 
 OPERATIONAL_ALERT_CONSUMER = "telegram_operational_alert_worker"
 
 logger = logging.getLogger(__name__)
+
+# Event set của dashboard CRY-274 trước WP-04F. API legacy giữ nguyên phạm vi cũ.
+LEGACY_OPERATIONAL_ALERT_EVENT_TYPES: tuple[str, ...] = (
+    "bot.paused",
+    "bot.resumed",
+    "bot.killed",
+    "bot.kill_released",
+    "bot.disabled",
+    "bot.enabled",
+    "workspace.flatten.confirmed",
+    "workspace.flatten.failed",
+    "account.foreign_activity.detected",
+    "incident.foreign_activity.detected",
+    "learning.incident.entry_hold.confirmed",
+    "learning.incident.entry_hold.released",
+    "ops.circuit_breaker.tripped",
+    "ops.circuit_breaker.resumed",
+)
 
 # Danh sách các sự kiện vận hành cần đẩy cảnh báo tới người đã liên kết Telegram
 # và hiển thị fallback trên Admin Web khi Telegram lỗi/dead-letter.
@@ -57,6 +73,20 @@ OPERATIONAL_ALERT_EVENT_TYPES: tuple[str, ...] = (
     "strategy_release.published",
     "strategy_release.retired",
     "watchlist.version_created",
+    "approval.requested",
+    "approval.approved",
+    "approval.rejected",
+    "approval.stale",
+    "approval.consumed",
+    "approval.cancelled",
+    "approval.expired",
+)
+
+APPROVAL_HISTORY_ONLY_EVENT_TYPES = frozenset({"approval.cancelled", "approval.expired"})
+TELEGRAM_PUSH_EVENT_TYPES: tuple[str, ...] = tuple(
+    event_type
+    for event_type in OPERATIONAL_ALERT_EVENT_TYPES
+    if event_type not in APPROVAL_HISTORY_ONLY_EVENT_TYPES
 )
 
 _EVENT_TITLES_VI: dict[str, str] = {
@@ -81,6 +111,13 @@ _EVENT_TITLES_VI: dict[str, str] = {
     "strategy_release.published": "Công bố phiên bản chiến lược",
     "strategy_release.retired": "Thu hồi phiên bản chiến lược",
     "watchlist.version_created": "Cập nhật danh sách cặp giao dịch (Universe)",
+    "approval.requested": "Yêu cầu phê duyệt mới",
+    "approval.approved": "Yêu cầu đã được phê duyệt",
+    "approval.rejected": "Yêu cầu đã bị từ chối",
+    "approval.stale": "Yêu cầu phê duyệt đã lỗi thời",
+    "approval.consumed": "Yêu cầu phê duyệt đã được sử dụng",
+    "approval.cancelled": "Yêu cầu phê duyệt đã được hủy",
+    "approval.expired": "Yêu cầu phê duyệt đã hết hạn",
 }
 
 _SECRET_PATTERNS: tuple[re.Pattern[str], ...] = (
@@ -92,6 +129,27 @@ _SECRET_PATTERNS: tuple[re.Pattern[str], ...] = (
     ),
 )
 _REDACTED = "[ĐÃ ẨN BÍ MẬT]"
+_LINK_REDACTED = "[LIÊN KẾT ĐÃ ẨN]"
+_RESERVED_ALERT_PAYLOAD_KEYS = frozenset({"workspaceid", "reason", "reasoncode"})
+_SENSITIVE_ALERT_PAYLOAD_SUFFIXES = (
+    "apikey",
+    "apisecret",
+    "authorization",
+    "chatid",
+    "credential",
+    "credentials",
+    "password",
+    "privatekey",
+    "secret",
+    "telegramuserid",
+    "token",
+)
+_EXTERNAL_LINK_PATTERN = re.compile(
+    r"(?:\b(?:https?|ftp|tg)://[^\s<>{}]+|\bwww\.[^\s<>{}]+|"
+    r"(?<![@\w.-])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}"
+    r"(?::\d{1,5})?(?:/[^\s<>{}]*)?)",
+    re.IGNORECASE,
+)
 
 
 # Sender dùng chung cổng TelegramMessageSender (TelegramBotApiSender/ThrottledTelegramSender);
@@ -132,13 +190,31 @@ class OperationalAlertView:
 
 @dataclass(frozen=True, slots=True)
 class OperationalAlertDispatchSummary:
-    """Kết quả một lượt poll/gửi của consumer outbox cảnh báo vận hành."""
+    """Kết quả API tương thích CRY-274; bộ đếm là delivery theo Owner, không theo event."""
 
     claimed: int
     delivered: int
     skipped_duplicate: int
     retried: int
     dead_lettered: int
+
+
+class _AlertEvent(Protocol):
+    @property
+    def id(self) -> UUID: ...
+
+    @property
+    def event_type(self) -> str: ...
+
+    @property
+    def payload(self) -> dict[str, Any]: ...
+
+
+@dataclass(frozen=True, slots=True)
+class _LegacyAlertEvent:
+    id: UUID
+    event_type: str
+    payload: dict[str, Any]
 
 
 def enqueue_operational_alert(
@@ -169,7 +245,17 @@ def enqueue_operational_alert(
     if reason_code is not None:
         payload["reason_code"] = reason_code
     if extra_payload is not None:
-        payload.update(extra_payload)
+        for key, value in extra_payload.items():
+            if not isinstance(key, str):
+                continue
+            normalized_key = re.sub(r"[^a-z0-9]", "", key.casefold())
+            if (
+                normalized_key in _RESERVED_ALERT_PAYLOAD_KEYS
+                or normalized_key in SENSITIVE_PAYLOAD_KEYS
+                or normalized_key.endswith(_SENSITIVE_ALERT_PAYLOAD_SUFFIXES)
+            ):
+                continue
+            payload[key] = _sanitize_alert_payload_value(value)
     uow.enqueue(
         EventEnvelope(
             event_type=event_type,
@@ -185,15 +271,120 @@ def enqueue_operational_alert(
     )
 
 
+def enqueue_approval_notification(
+    event_sink: Any,
+    *,
+    workspace_id: UUID,
+    event_type: str,
+    approval_id: UUID,
+    action: str,
+    environment: str,
+    subject_type: str,
+    subject_id: UUID,
+    previous_status: str | None,
+    status: str,
+    occurred_at: datetime,
+    correlation_id: UUID,
+    reason: str,
+) -> None:
+    """Ghi chuyển trạng thái approval vào transaction hiện hành, không kèm diff/hash."""
+    if event_type not in OPERATIONAL_ALERT_EVENT_TYPES or not event_type.startswith("approval."):
+        raise ValueError(f"Loại sự kiện approval không hỗ trợ: {event_type}")
+    transition_revision = f"{previous_status or 'NONE'}:{status}"
+    envelope = EventEnvelope(
+        event_type=event_type,
+        workspace_id=workspace_id,
+        aggregate_type="approval_request",
+        aggregate_id=approval_id,
+        occurred_at=occurred_at,
+        correlation_id=correlation_id,
+        idempotency_key=f"owner-approval:{approval_id}:{transition_revision}",
+        schema_version=1,
+        payload={
+            "workspace_id": str(workspace_id),
+            "approval_id": str(approval_id),
+            "action": action,
+            "environment": environment,
+            "subject_type": subject_type,
+            "subject_id": str(subject_id),
+            "previous_status": previous_status,
+            "status": status,
+            "transition_revision": transition_revision,
+            "reason": sanitize_alert_text(reason),
+        },
+    )
+    enqueue = getattr(event_sink, "enqueue", None)
+    if callable(enqueue):
+        if getattr(event_sink, "workspace_id", workspace_id) != workspace_id:
+            raise ValueError("Sự kiện approval phải thuộc workspace của UnitOfWork")
+        enqueue(envelope)
+        return
+    if isinstance(event_sink, AsyncSession) or callable(getattr(event_sink, "add", None)):
+        event_sink.add(
+            OutboxEvent(
+                id=envelope.event_id,
+                workspace_id=envelope.workspace_id,
+                event_type=envelope.event_type,
+                aggregate_type=envelope.aggregate_type,
+                aggregate_id=envelope.aggregate_id,
+                occurred_at=envelope.occurred_at,
+                correlation_id=envelope.correlation_id,
+                idempotency_key=envelope.idempotency_key,
+                schema_version=envelope.schema_version,
+                payload=dict(envelope.payload),
+            )
+        )
+        return
+    raise TypeError("Approval notification cần UnitOfWork hoặc AsyncSession")
+
+
+def _validate_telegram_push_event_types(event_types: Sequence[str]) -> tuple[str, ...]:
+    """Chặn caller mở rộng danh sách gửi để không đẩy event chỉ dành cho history."""
+    requested = tuple(dict.fromkeys(event_types))
+    unsupported = set(requested) - set(TELEGRAM_PUSH_EVENT_TYPES)
+    if unsupported:
+        raise ValueError(
+            "Event không nằm trong allowlist Telegram push: " + ", ".join(sorted(unsupported))
+        )
+    return requested
+
+
 def sanitize_alert_text(value: str) -> str:
-    """Che mọi chuỗi giống token/secret/mật khẩu trước khi đưa vào tin nhắn cảnh báo."""
+    """Che secret và liên kết do người dùng cung cấp khỏi nội dung notification."""
     cleaned = value.strip()
     for pattern in _SECRET_PATTERNS:
         cleaned = pattern.sub(_REDACTED, cleaned)
-    return cleaned
+    return _EXTERNAL_LINK_PATTERN.sub(_LINK_REDACTED, cleaned)
 
 
-def _admin_link_for_event(event: OutboxEvent, *, admin_base_url: str) -> str:
+def _sanitize_alert_payload_value(value: Any) -> Any:
+    """Làm sạch giá trị JSON lồng nhau trước khi ghi outbox, không làm mất kiểu scalar."""
+    if isinstance(value, str):
+        return sanitize_alert_text(value)
+    if isinstance(value, Mapping):
+        sanitized: dict[str, Any] = {}
+        for key, nested in value.items():
+            if not isinstance(key, str):
+                continue
+            normalized_key = re.sub(r"[^a-z0-9]", "", key.casefold())
+            if (
+                normalized_key in _RESERVED_ALERT_PAYLOAD_KEYS
+                or normalized_key in SENSITIVE_PAYLOAD_KEYS
+                or normalized_key.endswith(_SENSITIVE_ALERT_PAYLOAD_SUFFIXES)
+            ):
+                continue
+            sanitized[key] = _sanitize_alert_payload_value(nested)
+        return sanitized
+    if isinstance(value, list | tuple):
+        return [_sanitize_alert_payload_value(nested) for nested in value]
+    if isinstance(value, UUID):
+        return str(value)
+    if value is None or isinstance(value, bool | int | float):
+        return value
+    return value
+
+
+def _admin_link_for_event(event: _AlertEvent, *, admin_base_url: str) -> str:
     base = admin_base_url.rstrip("/")
     payload = event.payload if isinstance(event.payload, dict) else {}
     bot_id = payload.get("bot_id")
@@ -211,6 +402,8 @@ def _admin_link_for_event(event: OutboxEvent, *, admin_base_url: str) -> str:
         return f"{base}/admin/strategy-releases"
     if event.event_type.startswith("watchlist."):
         return f"{base}/admin/watchlist"
+    if event.event_type.startswith("approval."):
+        return f"{base}/admin/notifications/{event.id}"
     return f"{base}/admin/incidents"
 
 
@@ -228,26 +421,37 @@ def _extract_reason(payload: dict[str, Any]) -> str:
 
 
 def format_operational_alert_vi(
-    event: OutboxEvent,
+    event: _AlertEvent,
     *,
     mode: str = "PAPER",
     workspace_label: str,
     admin_base_url: str = "",
+    owner_notification_link: bool = False,
+    allowed_hosts: Sequence[str] = (),
 ) -> OperationalAlertMessage:
     """Dựng tin cảnh báo vận hành tiếng Việt nêu rõ mode/workspace/lý do/link, không chứa secret."""
     payload = event.payload if isinstance(event.payload, dict) else {}
     effective_mode = str(payload.get("mode") or mode or "PAPER").upper()
     title = _EVENT_TITLES_VI.get(event.event_type, f"Sự kiện vận hành ({event.event_type})")
     reason = _extract_reason(payload)
-    link = _admin_link_for_event(event, admin_base_url=admin_base_url)
+    link = (
+        build_owner_notification_url(
+            event.id,
+            admin_base_url=admin_base_url,
+            allowed_hosts=allowed_hosts,
+        )
+        if owner_notification_link
+        else _admin_link_for_event(event, admin_base_url=admin_base_url)
+    ) or ""
     safe_workspace = sanitize_alert_text(workspace_label)
     lines = [
         f"[CẢNH BÁO VẬN HÀNH · {effective_mode}] {title}",
         f"Workspace: {safe_workspace}",
         f"Mã sự kiện: {event.id}",
         f"Lý do: {reason}",
-        f"Xem trên Admin Web: {link}",
     ]
+    if link:
+        lines.append(f"Xem trên Admin Web: {link}")
     return OperationalAlertMessage(
         event_id=event.id,
         event_type=event.event_type,
@@ -268,7 +472,7 @@ async def list_operational_alerts(
     admin_base_url: str = "",
 ) -> tuple[OperationalAlertView, ...]:
     """Liệt kê cảnh báo vận hành từ outbox (ưu tiên PENDING/PROCESSING/DEAD) cho Admin Web."""
-    # Chỉ đọc cột được cấp cho signal-worker (GRANT SELECT (id, name, mode)).
+    # Workspace label/mode vẫn đọc qua cột allowlist của Admin Web.
     workspace_row = (
         await session.execute(
             select(Workspace.name, Workspace.mode).where(Workspace.id == workspace_id)
@@ -276,45 +480,62 @@ async def list_operational_alerts(
     ).one_or_none()
     mode = workspace_row.mode if workspace_row is not None else "PAPER"
     workspace_label = workspace_row.name if workspace_row is not None else str(workspace_id)
-    statuses = (
-        ("PENDING", "PROCESSING", "DEAD", "DELIVERED")
-        if include_delivered
-        else ("PENDING", "PROCESSING", "DEAD")
-    )
+    # Projection PostgreSQL trả đúng dữ liệu dashboard CRY-274, lọc 14 event cũ
+    # theo workspace transaction-local và không đưa raw payload ra khỏi DB.
     rows = (
-        await session.scalars(
-            select(OutboxEvent)
-            .where(
-                OutboxEvent.workspace_id == workspace_id,
-                OutboxEvent.event_type.in_(OPERATIONAL_ALERT_EVENT_TYPES),
-                OutboxEvent.status.in_(statuses),
+        (
+            await session.execute(
+                text(
+                    "SELECT event_id, event_type, mode, bot_id, reason, status, attempts, "
+                    "last_error_code, created_at, available_at, completed_at "
+                    "FROM public.wp04f_legacy_operational_alerts("
+                    ":workspace_id, :include_delivered, :max_rows)"
+                ),
+                {
+                    "workspace_id": workspace_id,
+                    "include_delivered": include_delivered,
+                    "max_rows": limit,
+                },
             )
-            .order_by(OutboxEvent.created_at.desc())
-            .limit(limit)
         )
-    ).all()
+        .mappings()
+        .all()
+    )
     views: list[OperationalAlertView] = []
     for row in rows:
+        projected_event = _LegacyAlertEvent(
+            id=row["event_id"],
+            event_type=row["event_type"],
+            payload={
+                key: value
+                for key, value in {
+                    "reason": row["reason"],
+                    "mode": row["mode"],
+                    "bot_id": row["bot_id"],
+                }.items()
+                if value is not None
+            },
+        )
         formatted = format_operational_alert_vi(
-            row,
+            projected_event,
             mode=mode,
             workspace_label=workspace_label,
             admin_base_url=admin_base_url,
         )
         views.append(
             OperationalAlertView(
-                event_id=row.id,
-                event_type=row.event_type,
-                title_vi=_EVENT_TITLES_VI.get(row.event_type, row.event_type),
-                status=row.status,
-                attempts=row.attempts,
-                last_error_code=row.last_error_code,
+                event_id=row["event_id"],
+                event_type=row["event_type"],
+                title_vi=_EVENT_TITLES_VI.get(row["event_type"], row["event_type"]),
+                status=row["status"],
+                attempts=row["attempts"],
+                last_error_code=row["last_error_code"],
                 mode=formatted.mode,
                 reason=formatted.reason,
                 admin_link=formatted.admin_link,
-                created_at=row.created_at,
-                available_at=row.available_at,
-                completed_at=row.completed_at,
+                created_at=row["created_at"],
+                available_at=row["available_at"],
+                completed_at=row["completed_at"],
             )
         )
     return tuple(views)
@@ -332,6 +553,7 @@ class OperationalAlertOutboxConsumer:
         worker_id: str = OPERATIONAL_ALERT_CONSUMER,
         consumer_name: str = OPERATIONAL_ALERT_CONSUMER,
         admin_base_url: str = "",
+        admin_allowed_hosts: Sequence[str] = (),
         lease_duration: timedelta = timedelta(seconds=60),
         max_attempts: int = 5,
         base_delay_seconds: int = 5,
@@ -347,6 +569,7 @@ class OperationalAlertOutboxConsumer:
         self._worker_id = worker_id
         self._consumer_name = consumer_name
         self._admin_base_url = admin_base_url
+        self._admin_allowed_hosts = tuple(admin_allowed_hosts)
         self._lease_duration = lease_duration
         self._max_attempts = max_attempts
         self._base_delay_seconds = base_delay_seconds
@@ -374,19 +597,22 @@ class OperationalAlertOutboxConsumer:
             except TimeoutError:
                 continue
 
-    async def tick(self) -> OperationalAlertDispatchSummary:
-        """Một lượt poll/gửi cho workspace đã cấu hình của worker."""
-        return await self.process_once(workspace_id=self._workspace_id)
+    async def tick(self) -> OwnerDeliverySummary:
+        """Một lượt fan-out Owner trong workspace đã cấu hình của worker."""
+        return await self.process_owner_deliveries_once(workspace_id=self._workspace_id)
 
     async def process_owner_deliveries_once(
         self,
         *,
         workspace_id: UUID | None = None,
         limit: int = 20,
-        event_types: Sequence[str] = OPERATIONAL_ALERT_EVENT_TYPES,
+        event_types: Sequence[str] = TELEGRAM_PUSH_EVENT_TYPES,
     ) -> OwnerDeliverySummary:
         """Fan-out theo recipient snapshot và gửi at-least-once độc lập từng Owner (WP-04F)."""
-        target_ws = workspace_id or self._workspace_id
+        target_ws = self._workspace_id if workspace_id is None else workspace_id
+        if target_ws != self._workspace_id:
+            raise ValueError("workspace phải trùng workspace đã cấu hình cho consumer")
+        push_event_types = _validate_telegram_push_event_types(event_types)
         service = OwnerNotificationDeliveryService(
             self._sessions,
             sender=self._sender,
@@ -396,6 +622,8 @@ class OperationalAlertOutboxConsumer:
                     mode=mode,
                     workspace_label=label,
                     admin_base_url=base_url,
+                    owner_notification_link=True,
+                    allowed_hosts=self._admin_allowed_hosts,
                 ).text_vi
             ),
             worker_id=self._worker_id,
@@ -409,178 +637,29 @@ class OperationalAlertOutboxConsumer:
         )
         return await service.process_workspace_once(
             workspace_id=target_ws,
-            event_types=event_types,
+            event_types=push_event_types,
             limit=limit,
         )
 
     async def process_once(
         self,
         *,
-        workspace_id: UUID,
+        workspace_id: UUID | None = None,
         limit: int = 20,
-        event_types: Sequence[str] = OPERATIONAL_ALERT_EVENT_TYPES,
+        event_types: Sequence[str] = TELEGRAM_PUSH_EVENT_TYPES,
     ) -> OperationalAlertDispatchSummary:
-        """Claim event sẵn sàng trong transaction ngắn, gửi Telegram ngoài transaction, rồi chốt."""
-        now = self._now()
-        claimed_events: list[OutboxEvent] = []
-        destinations: list[tuple[int, int | None]] = []
-        mode = "PAPER"
-        workspace_label = str(workspace_id)
-        already_processed: set[UUID] = set()
-
-        async with UnitOfWork(self._sessions, workspace_id=workspace_id) as unit:
-            repo = OutboxRepository(unit.session)
-            claimed_events = await repo.claim_ready(
-                workspace_id=workspace_id,
-                worker_id=self._worker_id,
-                now=now,
-                lease_duration=self._lease_duration,
-                max_attempts=self._max_attempts,
-                limit=limit,
-                event_types=event_types,
-            )
-            if not claimed_events:
-                return OperationalAlertDispatchSummary(0, 0, 0, 0, 0)
-            workspace_row = (
-                await unit.session.execute(
-                    select(Workspace.name, Workspace.mode).where(Workspace.id == workspace_id)
-                )
-            ).one_or_none()
-            if workspace_row is not None:
-                mode = workspace_row.mode
-                workspace_label = workspace_row.name
-            # Chỉ đọc cột được cấp (telegram_user_id, report_thread_id) — least privilege.
-            binding_rows = (
-                await unit.session.execute(
-                    select(
-                        TelegramBinding.telegram_user_id,
-                        TelegramBinding.report_thread_id,
-                    ).where(
-                        TelegramBinding.workspace_id == workspace_id,
-                        TelegramBinding.verified_at.is_not(None),
-                        TelegramBinding.revoked_at.is_(None),
-                    )
-                )
-            ).all()
-            seen_dest: set[tuple[int, int | None]] = set()
-            for binding in binding_rows:
-                # Private chat của người đã bind: chat_id chính là telegram_user_id
-                # (quy ước MB-07b, xem TelegramSignalRepository.put_subscription).
-                try:
-                    chat_id = int(binding.telegram_user_id)
-                except TypeError, ValueError:
-                    continue
-                if chat_id <= 0:
-                    continue
-                dest = (chat_id, binding.report_thread_id)
-                if dest not in seen_dest:
-                    seen_dest.add(dest)
-                    destinations.append(dest)
-            receipt_ids = (
-                await unit.session.scalars(
-                    select(ConsumerReceipt.outbox_event_id).where(
-                        ConsumerReceipt.workspace_id == workspace_id,
-                        ConsumerReceipt.consumer_name == self._consumer_name,
-                        ConsumerReceipt.outbox_event_id.in_([ev.id for ev in claimed_events]),
-                    )
-                )
-            ).all()
-            already_processed = set(receipt_ids)
-
-        delivered = 0
-        skipped_duplicate = 0
-        retried = 0
-        dead_lettered = 0
-
-        for event in claimed_events:
-            if event.id in already_processed:
-                async with UnitOfWork(self._sessions, workspace_id=workspace_id) as unit:
-                    repo = OutboxRepository(unit.session)
-                    await repo.acknowledge(
-                        workspace_id=workspace_id,
-                        event_id=event.id,
-                        worker_id=self._worker_id,
-                        consumer_name=self._consumer_name,
-                        now=self._now(),
-                    )
-                skipped_duplicate += 1
-                continue
-
-            alert = format_operational_alert_vi(
-                event,
-                mode=mode,
-                workspace_label=workspace_label,
-                admin_base_url=self._admin_base_url,
-            )
-            send_error: BaseException | None = None
-            for chat_id, thread_id in destinations:
-                target = bind_topic(self._sender, thread_id)
-                try:
-                    await target.send_message(chat_id, alert.text_vi)
-                except Exception as exc:  # noqa: BLE001
-                    send_error = exc
-                    break
-
-            finish_time = self._now()
-            if send_error is None:
-                async with UnitOfWork(self._sessions, workspace_id=workspace_id) as unit:
-                    repo = OutboxRepository(unit.session)
-                    await repo.acknowledge(
-                        workspace_id=workspace_id,
-                        event_id=event.id,
-                        worker_id=self._worker_id,
-                        consumer_name=self._consumer_name,
-                        now=finish_time,
-                    )
-                    unit.record_audit(
-                        action="operational_alert.delivered",
-                        target_type="outbox_event",
-                        target_id=event.id,
-                        reason=f"Đã gửi cảnh báo {event.event_type} tới {len(destinations)} chat.",
-                        after_state={
-                            "event_type": event.event_type,
-                            "chat_count": len(destinations),
-                        },
-                    )
-                delivered += 1
-            else:
-                async with UnitOfWork(self._sessions, workspace_id=workspace_id) as unit:
-                    repo = OutboxRepository(unit.session)
-                    new_status = await repo.record_failure(
-                        workspace_id=workspace_id,
-                        event_id=event.id,
-                        worker_id=self._worker_id,
-                        now=finish_time,
-                        error=send_error,
-                        max_attempts=self._max_attempts,
-                        base_delay_seconds=self._base_delay_seconds,
-                        max_delay_seconds=self._max_delay_seconds,
-                    )
-                    if new_status == "DEAD":
-                        unit.record_audit(
-                            action="operational_alert.dead_lettered",
-                            target_type="outbox_event",
-                            target_id=event.id,
-                            reason=(
-                                f"Cảnh báo {event.event_type} chuyển dead-letter sau "
-                                f"{self._max_attempts} lần thử: {type(send_error).__name__}."
-                            ),
-                            after_state={
-                                "event_type": event.event_type,
-                                "error": type(send_error).__name__,
-                                "status": "DEAD",
-                            },
-                        )
-                        dead_lettered += 1
-                    else:
-                        retried += 1
-
+        """Giữ API tương thích nhưng chỉ gửi qua delivery riêng cho từng Owner."""
+        result = await self.process_owner_deliveries_once(
+            workspace_id=workspace_id,
+            limit=limit,
+            event_types=event_types,
+        )
         return OperationalAlertDispatchSummary(
-            claimed=len(claimed_events),
-            delivered=delivered,
-            skipped_duplicate=skipped_duplicate,
-            retried=retried,
-            dead_lettered=dead_lettered,
+            claimed=result.claimed,
+            delivered=result.sent,
+            skipped_duplicate=0,
+            retried=result.retried,
+            dead_lettered=result.dead_lettered,
         )
 
 

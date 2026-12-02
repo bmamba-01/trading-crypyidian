@@ -43,6 +43,19 @@ def _split_csv(value: str) -> tuple[str, ...]:
     return tuple(item.strip() for item in value.split(",") if item.strip())
 
 
+def _parse_workspace_uuid_list(value: str) -> tuple[UUID, ...]:
+    tokens = _split_csv(value)
+    try:
+        workspace_ids = tuple(UUID(token) for token in tokens)
+    except ValueError as error:
+        raise ValueError("owner_notification_workspace_ids phải gồm UUID hợp lệ.") from error
+    if any(workspace_id.int == 0 for workspace_id in workspace_ids):
+        raise ValueError("owner_notification_workspace_ids không được chứa UUID toàn-0.")
+    if len(workspace_ids) != len(set(workspace_ids)):
+        raise ValueError("owner_notification_workspace_ids không được chứa workspace trùng.")
+    return workspace_ids
+
+
 class _PrefixedDotEnvSettingsSource(PydanticBaseSettingsSource):
     """Chỉ nạp các biến có prefix ``TRADING_BOT_`` từ tệp ``.env``.
 
@@ -118,6 +131,8 @@ class AppSettings(BaseSettings):
     runtime_workspace_id: UUID | None = None
     ingestion_workspace_id: UUID | None = None
     signal_workspace_id: UUID | None = None
+    # CSV allowlist cho Owner alert delivery; rỗng thì tương thích signal_workspace_id cũ.
+    owner_notification_workspace_ids: str = ""
     market_signal_workspace_id: UUID | None = None
     learning_training_workspace_id: UUID | None = None
     learning_training_worker_poll_seconds: float = Field(default=5.0, gt=0, le=300)
@@ -523,6 +538,16 @@ class AppSettings(BaseSettings):
         enabled = set(_split_csv(self.ingestion_live_events))
         return tuple(kind for kind in _LIVE_EVENT_ORDER if kind in enabled)
 
+    @property
+    def owner_notification_workspaces(self) -> tuple[UUID, ...]:
+        """Danh sách workspace alert đã cấu hình; mặc định giữ một workspace cũ."""
+        if self.process_role != "signal-worker":
+            return ()
+        configured = _parse_workspace_uuid_list(self.owner_notification_workspace_ids)
+        if configured:
+            return configured
+        return (self.signal_workspace_id,) if self.signal_workspace_id is not None else ()
+
     @model_validator(mode="after")
     def validate_signal_worker_identity(self) -> AppSettings:
         """Buộc signal worker có workspace riêng và tham chiếu/tệp token Bot API."""
@@ -538,6 +563,9 @@ class AppSettings(BaseSettings):
         if self.process_role == "signal-worker":
             if self.signal_workspace_id is None:
                 raise ValueError("signal-worker cần signal_workspace_id từ deployment environment.")
+            if self.signal_workspace_id.int == 0:
+                raise ValueError("signal-worker không được dùng signal_workspace_id UUID toàn-0.")
+            _parse_workspace_uuid_list(self.owner_notification_workspace_ids)
             if (
                 not self.signal_worker_local_recording_sender
                 and self.telegram_bot_token_file is None
@@ -548,6 +576,10 @@ class AppSettings(BaseSettings):
                 )
         elif self.signal_workspace_id is not None:
             raise ValueError("signal_workspace_id chỉ dành cho process_role signal-worker.")
+        elif self.owner_notification_workspace_ids.strip():
+            raise ValueError(
+                "owner_notification_workspace_ids chỉ dành cho process_role signal-worker."
+            )
         if 0 < self.telegram_report_interval_minutes < 15:
             raise ValueError("telegram_report_interval_minutes phải là 0 (tắt) hoặc ≥ 15 phút.")
         if (

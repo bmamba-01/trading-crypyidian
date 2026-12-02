@@ -3,7 +3,7 @@
 
 Chứng minh trên PostgreSQL thật:
 1. Upgrade từ `i2c3d4e5f6a7` (đã có sẵn CRY-274 history: `outbox_event` + `consumer_receipt`)
-   lên sole head `j3d4e5f6a7b8`, chạy `alembic check` và xác minh history cũ giữ nguyên 100%.
+   lên sole head `o1b2c3d4e5f6`, chạy `alembic check` và xác minh history cũ giữ nguyên 100%.
 2. Xác minh ràng buộc dữ liệu:
    - Ghi được manifest rỗng (`recipient_count = 0`) và manifest có người nhận.
    - Chặn duplicate manifest theo `(workspace_id, outbox_event_id)` và duplicate delivery theo
@@ -14,7 +14,7 @@ Chứng minh trên PostgreSQL thật:
    - `crypidian_signal_worker`: INSERT/SELECT manifest (bị chặn UPDATE/DELETE), INSERT/SELECT và
      UPDATE đúng 7 cột trên delivery (bị chặn UPDATE `workspace_id`/`telegram_binding_id` và DELETE),
      RLS cách ly hoàn toàn workspace A ↔ B.
-   - `crypidian_admin_web`: chỉ SELECT trong phạm vi workspace (bị chặn INSERT/UPDATE/DELETE).
+   - `crypidian_admin_web`: không đọc trực tiếp manifest/delivery; delivery chỉ qua hàm projection Owner-scoped.
    - `crypidian_app` / `PUBLIC`: không có quyền ghi/xóa trên cả hai bảng.
 4. Xác minh downgrade fail-closed:
    - Khi còn manifest/delivery evidence → `alembic downgrade i2c3d4e5f6a7` thất bại với
@@ -70,6 +70,7 @@ def test_owner_notification_schema_rls_grants_and_fail_closed_downgrade_e2e() ->
 
     seed_pre_upgrade = """
 import asyncio
+import json
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 from sqlalchemy import text
@@ -110,6 +111,10 @@ async def main() -> None:
                 {"id": mid, "ws": ws, "uid": uid},
             )
             await conn.execute(
+                text("INSERT INTO role_binding (id, workspace_id, membership_id, role) VALUES (:id, :ws, :mid, 'owner')"),
+                {"id": uuid4(), "ws": ws, "mid": mid},
+            )
+            await conn.execute(
                 text(
                     "INSERT INTO telegram_binding (id, workspace_id, membership_id, telegram_user_id, verified_at) "
                     "VALUES (:id, :ws, :mid, :tuid, :now)"
@@ -120,9 +125,28 @@ async def main() -> None:
                 text(
                     "INSERT INTO outbox_event (id, workspace_id, event_type, aggregate_type, aggregate_id, occurred_at, "
                     "correlation_id, idempotency_key, schema_version, payload, status, attempts) "
-                    "VALUES (:id, :ws, 'ops.breaker.tripped.v1', 'bot', :agg, :now, :corr, :ik, 1, '{}'::jsonb, 'DELIVERED', 1)"
+                    "VALUES (:id, :ws, 'approval.requested', 'bot', :agg, :now, :corr, :ik, 1, CAST(:payload AS jsonb), 'DELIVERED', 1)"
                 ),
-                {"id": evt_id, "ws": ws, "agg": uuid4(), "now": now, "corr": uuid4(), "ik": f"ik-{evt_id}"},
+                {
+                    "id": evt_id,
+                    "ws": ws,
+                    "agg": uuid4(),
+                    "now": now,
+                    "corr": uuid4(),
+                    "ik": f"ik-{evt_id}",
+                    "payload": json.dumps(
+                        {
+                            "reason": "Cần duyệt cấu hình",
+                            "action": "publish_strategy",
+                            "status": "PENDING",
+                            "environment": "PAPER",
+                            "subject_type": "strategy_release",
+                            "telegram_chat_id": "700001",
+                            "raw_diff": {"secret": "private-data"},
+                            "access_token": "secret-token",
+                        }
+                    ) if ws == WS_A else "{}",
+                },
             )
             await conn.execute(
                 text(
@@ -143,6 +167,67 @@ async def main() -> None:
         )
     await eng.dispose()
     print("SEEDED_OK")
+
+asyncio.run(main())
+"""
+
+    verify_downgrade_preserves_rows = """
+import asyncio
+from uuid import UUID
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import create_async_engine
+
+WS_A = UUID("11111111-1111-4111-8111-111111111111")
+MEM_A = UUID("44444444-4444-4444-8444-444444444441")
+
+async def main() -> None:
+    pw = open("/run/secrets/postgres_password", encoding="utf-8").read().strip()
+    eng = create_async_engine(f"postgresql+psycopg://crypidian_admin:{pw}@postgres:5432/crypidian")
+    async with eng.connect() as conn:
+        assert await conn.scalar(text("SELECT count(*) FROM owner_notification_delivery")) == 1
+        assert await conn.scalar(text("SELECT count(*) FROM outbox_event")) == 3
+    await eng.dispose()
+
+    web_pw = open("/run/secrets/database_admin_web_password", encoding="utf-8").read().strip()
+    web_eng = create_async_engine(f"postgresql+psycopg://crypidian_admin_web:{web_pw}@postgres:5432/crypidian")
+    async with web_eng.begin() as conn:
+        await conn.execute(text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": str(WS_A)})
+        await conn.execute(text("SELECT set_config('app.membership_id', :mid, true)"), {"mid": str(MEM_A)})
+        assert await conn.scalar(text("SELECT has_table_privilege(current_user, 'public.owner_notification_delivery', 'SELECT')")) is True
+        assert await conn.scalar(text("SELECT count(*) FROM owner_notification_delivery")) == 1
+    await web_eng.dispose()
+    print("DOWNGRADE_PRESERVED_ROWS_AND_RESTORED_ACL")
+
+asyncio.run(main())
+"""
+
+    verify_reupgrade_projection = """
+import asyncio
+from uuid import UUID
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import create_async_engine
+
+WS_A = UUID("11111111-1111-4111-8111-111111111111")
+MEM_A = UUID("44444444-4444-4444-8444-444444444441")
+EVT_A1 = UUID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1")
+
+async def main() -> None:
+    pw = open("/run/secrets/database_admin_web_password", encoding="utf-8").read().strip()
+    eng = create_async_engine(f"postgresql+psycopg://crypidian_admin_web:{pw}@postgres:5432/crypidian")
+    async with eng.begin() as conn:
+        await conn.execute(text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": str(WS_A)})
+        await conn.execute(text("SELECT set_config('app.membership_id', :mid, true)"), {"mid": str(MEM_A)})
+        assert await conn.scalar(text("SELECT has_table_privilege(current_user, 'public.owner_notification_delivery', 'SELECT')")) is False
+        row = await conn.execute(
+            text(
+                "SELECT delivery_state, delivery_attempts "
+                "FROM public.wp04f_owner_notification_delivery_status(:ws, :mid, :event)"
+            ),
+            {"ws": WS_A, "mid": MEM_A, "event": EVT_A1},
+        )
+        assert row.all() == [("SENT", 1)]
+    await eng.dispose()
+    print("REUPGRADE_RESTORED_OWNER_PROJECTION")
 
 asyncio.run(main())
 """
@@ -200,6 +285,59 @@ async def main() -> None:
             )
             rls_row = rel.one()
             assert rls_row[0] is True and rls_row[1] is True, rls_row
+
+        assert await conn.scalar(
+            text(
+                "SELECT pg_catalog.has_table_privilege("
+                "'crypidian_admin_web', 'public.owner_notification_delivery', 'SELECT')"
+            )
+        ) is False
+        for column in (
+            "id",
+            "workspace_id",
+            "membership_id",
+            "telegram_binding_id",
+            "manifest_id",
+            "state",
+            "attempts",
+            "lease_owner",
+            "last_error_code",
+        ):
+            assert await conn.scalar(
+                text(
+                    "SELECT pg_catalog.has_column_privilege("
+                    "'crypidian_admin_web', 'public.owner_notification_delivery', :column, 'SELECT')"
+                ),
+                {"column": column},
+            ) is False, f"Admin Web unexpectedly has direct SELECT on delivery.{column}"
+
+        scope_columns = (
+            "workspace_id",
+            "outbox_event_id",
+            "membership_id",
+            "state",
+            "attempts",
+            "completed_at",
+            "last_error_code",
+        )
+        for column in scope_columns:
+            assert await conn.scalar(
+                text(
+                    "SELECT pg_catalog.has_column_privilege("
+                    "'crypidian_admin_report_scope_owner', "
+                    "'public.owner_notification_delivery', :column, 'SELECT')"
+                ),
+                {"column": column},
+            ) is True, f"Owner projection lacks required delivery.{column}"
+        for column in ("telegram_binding_id", "manifest_id", "lease_owner"):
+            assert await conn.scalar(
+                text(
+                    "SELECT pg_catalog.has_column_privilege("
+                    "'crypidian_admin_report_scope_owner', "
+                    "'public.owner_notification_delivery', :column, 'SELECT')"
+                ),
+                {"column": column},
+            ) is False, f"Owner projection unexpectedly has delivery.{column}"
 
     # 2. Signal worker: ghi manifest non-empty, manifest rỗng (recipient_count=0), và delivery
     async with worker_eng.begin() as conn:
@@ -295,15 +433,103 @@ async def main() -> None:
         (ProgrammingError,),
     )
 
-    # 4. Admin web: chỉ SELECT trong scope workspace (chặn ghi, RLS ẩn WS_A khi set WS_B)
+    # 4. Admin Web không đọc manifest và chỉ đọc delivery của Owner hiện tại.
     async with web_eng.connect() as conn:
         await conn.execute(text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": str(WS_A)})
-        assert await conn.scalar(text("SELECT count(*) FROM owner_notification_recipient_manifest")) == 2
-        assert await conn.scalar(text("SELECT count(*) FROM owner_notification_delivery")) == 1
+        await conn.execute(text("SELECT set_config('app.membership_id', :mid, true)"), {"mid": str(MEM_A)})
+        assert await conn.scalar(
+            text("SELECT has_table_privilege(current_user, 'public.owner_notification_recipient_manifest', 'SELECT')")
+        ) is False
+        assert await conn.scalar(
+            text(
+                "SELECT has_column_privilege(current_user, 'public.outbox_event', "
+                "'status', 'SELECT')"
+            )
+        ) is False
+        assert await conn.scalar(
+            text(
+                "SELECT has_column_privilege(current_user, 'public.outbox_event', "
+                "'payload', 'SELECT')"
+            )
+        ) is False
+        assert await conn.scalar(
+            text(
+                "SELECT has_function_privilege(current_user, "
+                "'public.wp04f_legacy_operational_alerts(uuid,boolean,integer)', 'EXECUTE')"
+            )
+        ) is True
+        legacy_rows = await conn.execute(
+            text(
+                "SELECT event_id FROM public.wp04f_legacy_operational_alerts("
+                ":target_workspace, true, 20)"
+            ),
+            {"target_workspace": WS_A},
+        )
+        assert legacy_rows.all() == []
+        projected_event = await conn.execute(
+            text(
+                "SELECT event_id, event_type, aggregate_type, aggregate_id, occurred_at, "
+                "created_at, payload FROM public.wp04f_owner_notification_event_projection("
+                ":ws, :membership, :event)"
+            ),
+            {"ws": WS_A, "membership": MEM_A, "event": EVT_A1},
+        )
+        projected_row = projected_event.mappings().one()
+        assert projected_row["event_type"] == "approval.requested"
+        assert set(projected_row["payload"]) == {
+            "reason",
+            "action",
+            "status",
+            "environment",
+            "subject_type",
+        }
+        assert projected_row["payload"]["reason"] == "Cần duyệt cấu hình"
+        # Dù có EXECUTE function, workspace đối số phải trùng GUC transaction-local.
         await conn.execute(text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": str(WS_B)})
-        assert await conn.scalar(text("SELECT count(*) FROM owner_notification_recipient_manifest")) == 0
-        assert await conn.scalar(text("SELECT count(*) FROM owner_notification_delivery")) == 0
+        cross_workspace_rows = await conn.execute(
+            text(
+                "SELECT event_id FROM public.wp04f_legacy_operational_alerts("
+                ":target_workspace, true, 20)"
+            ),
+            {"target_workspace": WS_A},
+        )
+        assert cross_workspace_rows.all() == []
+        await conn.execute(text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": str(WS_A)})
+        owner_delivery = await conn.execute(
+            text(
+                "SELECT delivery_state, delivery_attempts, delivery_completed_at "
+                "FROM public.wp04f_owner_notification_delivery_status(:ws, :membership, :event)"
+            ),
+            {"ws": WS_A, "membership": MEM_A, "event": EVT_A1},
+        )
+        assert owner_delivery.all() == [("SENT", 1, now)]
+        await conn.execute(text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": str(WS_B)})
+        await conn.execute(text("SELECT set_config('app.membership_id', :mid, true)"), {"mid": "55555555-5555-4555-8555-555555555552"})
+        cross_workspace_delivery = await conn.execute(
+            text(
+                "SELECT delivery_state FROM public.wp04f_owner_notification_delivery_status("
+                ":ws, :membership, :event)"
+            ),
+            {"ws": WS_A, "membership": MEM_A, "event": EVT_A1},
+        )
+        assert cross_workspace_delivery.all() == []
+        assert await conn.scalar(
+            text("SELECT has_function_privilege(current_user, "
+                 "'public.wp04f_owner_notification_delivery_status(uuid,uuid,uuid)', 'EXECUTE')")
+        ) is True
 
+    await expect_error(
+        web_eng, WS_A,
+        "SELECT payload FROM outbox_event WHERE id = :event_id",
+        {"event_id": EVT_A1},
+        (ProgrammingError,),
+    )
+    await expect_error(
+        web_eng, WS_A,
+        "SELECT telegram_binding_id FROM owner_notification_delivery",
+        {},
+        (ProgrammingError,),
+    )
     await expect_error(
         web_eng, WS_A,
         "INSERT INTO owner_notification_recipient_manifest (id, workspace_id, outbox_event_id, resolved_at, recipient_count) VALUES (:id, :ws, :eid, :now, 0)",
@@ -383,7 +609,7 @@ asyncio.run(main())
             cwd=repo_root,
             check=True,
         )
-        # 2. Upgrade lên head j3d4e5f6a7b8 + kiểm tra alembic check & heads
+        # 2. Upgrade lên head o1b2c3d4e5f6 + kiểm tra alembic check & heads
         subprocess.run(
             [
                 *base_cmd,
@@ -419,7 +645,7 @@ asyncio.run(main())
             text=True,
             check=True,
         )
-        assert "l5f6a7b8c9d0 (head)" in heads.stdout, heads.stdout
+        assert "o1b2c3d4e5f6 (head)" in heads.stdout, heads.stdout
         subprocess.run(
             [
                 *base_cmd,
@@ -458,7 +684,99 @@ asyncio.run(main())
         assert res.returncode == 0, res.stdout + "\n" + res.stderr
         assert '"ok": true' in res.stdout, res.stdout
 
-        # 4a. Downgrade fail-closed khi còn evidence (KHÔNG được thành công)
+        # 4a. Kiểm tra downgrade riêng migration review, bảo toàn history và phục hồi ACL cũ.
+        subprocess.run(
+            [
+                *base_cmd,
+                "run",
+                "--rm",
+                "--no-deps",
+                "-T",
+                *vol_args,
+                "migrator",
+                "alembic",
+                "downgrade",
+                "n7b8c9d0e1f2",
+            ],
+            env=env,
+            cwd=repo_root,
+            check=True,
+        )
+        restored_acl = subprocess.run(
+            [
+                *base_cmd,
+                "run",
+                "--rm",
+                "--no-deps",
+                "-T",
+                *vol_args,
+                "migrator",
+                "python",
+                "-c",
+                verify_downgrade_preserves_rows,
+            ],
+            env=env,
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert "DOWNGRADE_PRESERVED_ROWS_AND_RESTORED_ACL" in restored_acl.stdout
+        subprocess.run(
+            [
+                *base_cmd,
+                "run",
+                "--rm",
+                "--no-deps",
+                "-T",
+                *vol_args,
+                "migrator",
+                "alembic",
+                "upgrade",
+                "head",
+            ],
+            env=env,
+            cwd=repo_root,
+            check=True,
+        )
+        subprocess.run(
+            [
+                *base_cmd,
+                "run",
+                "--rm",
+                "--no-deps",
+                "-T",
+                *vol_args,
+                "migrator",
+                "alembic",
+                "check",
+            ],
+            env=env,
+            cwd=repo_root,
+            check=True,
+        )
+        reupgrade = subprocess.run(
+            [
+                *base_cmd,
+                "run",
+                "--rm",
+                "--no-deps",
+                "-T",
+                *vol_args,
+                "migrator",
+                "python",
+                "-c",
+                verify_reupgrade_projection,
+            ],
+            env=env,
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert "REUPGRADE_RESTORED_OWNER_PROJECTION" in reupgrade.stdout
+
+        # 4b. Downgrade qua schema WP-04F fail-closed khi còn evidence.
         blocked_down = subprocess.run(
             [
                 *base_cmd,
@@ -482,7 +800,7 @@ asyncio.run(main())
             blocked_down.stdout + blocked_down.stderr
         )
 
-        # 4b. Dọn bảng WP-04F rỗng -> downgrade thành công -> upgrade head trở lại
+        # 4c. Dọn bảng WP-04F rỗng -> downgrade thành công -> upgrade head trở lại.
         subprocess.run(
             [
                 *base_cmd,

@@ -1,0 +1,39 @@
+{% extends "admin/base.html" %}
+{% block title %}{{ notification.title_vi }} · Thông báo{% endblock %}
+{% block head_extra %}<link rel="stylesheet" href="/static/pages/notifications.css">{% endblock %}
+{% block heading %}Chi tiết thông báo{% endblock %}
+{% block content %}
+<div class="notification-page notification-page--detail">
+  <a class="notification-back-link" href="/admin/notifications">
+    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M19 12H5m6 6-6-6 6-6"/></svg>
+    <span>Quay lại lịch sử</span>
+  </a>
+  <article class="glass-card notification-detail">
+    <header class="notification-detail__header">
+      <div>
+        <span class="notification-detail__eyebrow">{{ notification.category }}</span>
+        <h2>{{ notification.title_vi }}</h2>
+      </div>
+      <span class="notification-status notification-status--{{ notification.delivery_status | lower | replace('_', '-') }}">{{ status_label }}</span>
+    </header>
+    <dl class="notification-detail__grid">
+      <div><dt>Sự kiện</dt><dd>{{ notification.event_type }}</dd></div>
+      <div><dt>Đối tượng</dt><dd>{{ notification.subject_type or notification.aggregate_type }}</dd></div>
+      <div><dt>Mã đối tượng</dt><dd><code>{{ notification.aggregate_id }}</code></dd></div>
+      <div><dt>Thời điểm</dt><dd><time datetime="{{ notification.occurred_at or notification.created_at }}" title="{{ notification.occurred_at or notification.created_at }}">{{ (notification.occurred_at or notification.created_at) | local_time }}</time></dd></div>
+      {% if notification.action %}<div><dt>Thao tác</dt><dd>{{ notification.action }}</dd></div>{% endif %}
+      {% if notification.environment %}<div><dt>Môi trường</dt><dd>{{ notification.environment }}</dd></div>{% endif %}
+    </dl>
+    <section class="notification-detail__reason" aria-labelledby="notification-reason-heading">
+      <h3 id="notification-reason-heading">Lý do</h3>
+      <p>{{ notification.reason or "Không có lý do chi tiết." }}</p>
+    </section>
+    <section class="notification-delivery" aria-labelledby="notification-delivery-heading">
+      <h3 id="notification-delivery-heading">Trạng thái gửi tới bạn</h3>
+      <p><span class="notification-status notification-status--{{ notification.delivery_status | lower | replace('_', '-') }}">{{ status_label }}</span></p>
+      {% if notification.delivery_attempts is not none %}<p class="notification-detail__hint">Số lần thử: {{ notification.delivery_attempts }}</p>{% endif %}
+      {% if notification.delivery_completed_at %}<p class="notification-detail__hint">Hoàn tất lúc {{ notification.delivery_completed_at | local_time }}</p>{% endif %}
+    </section>
+  </article>
+</div>
+{% endblock %}

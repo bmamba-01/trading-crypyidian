@@ -48,6 +48,10 @@
 - Tạo liên kết một lần (có thời điểm hết hạn rõ ràng) để ghép tài khoản Telegram với tư cách thành viên trong workspace.
 - Cho phép **Thu hồi (Revoke)** liên kết và cấu hình **Topic** nhận cảnh báo.
 - Giao diện tuyệt đối không hiển thị Telegram user ID thô.
+- Các sự kiện được gửi theo workspace: mỗi sự kiện chỉ tới Owner đang hoạt động đã xác minh liên kết Telegram trong workspace phát sinh sự kiện. Owner mới liên kết sau lần chụp danh sách người nhận không nhận lại sự kiện cũ; liên kết bị thu hồi hoặc mất quyền Owner trước lúc gửi sẽ bị bỏ qua.
+- Chọn **Lịch sử thông báo** để mở `/admin/notifications`. Danh sách mặc định 20 sự kiện, có thể lọc theo nhóm/trạng thái gửi và xem các mục cũ hơn. Mở một sự kiện để xem nguồn, thời điểm, tài nguyên, lý do đã làm sạch và trạng thái gửi tới Owner hiện tại.
+- Nút mở trong tin Telegram dẫn tới đúng trang chi tiết; nếu phiên hết hạn, đăng nhập xong sẽ quay lại sự kiện đó. Link chỉ được gửi khi `ADMIN_PUBLIC_BASE_URL` dùng HTTPS và hostname/port nằm trong `allowed_hosts`; cấu hình không đạt thì tin vẫn gửi nhưng không có link.
+- `approval.cancelled` và `approval.expired` vẫn xuất hiện trong lịch sử với trạng thái **Không gửi Telegram**; chúng không tạo delivery và không đẩy tin.
 
 ### 3.5. Báo cáo, Biểu đồ & Nghiên cứu
 - **Báo cáo & Xuất CSV (`/admin/reports`, `/admin/reports/export.csv`):** lọc theo bot, thời gian, loại giao dịch; gắn nhãn mẫu âm tính cho AI learning.

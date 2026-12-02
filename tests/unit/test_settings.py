@@ -215,6 +215,84 @@ def test_signal_candidate_age_covers_closed_one_hour_candles() -> None:
     assert settings.signal_worker_max_candidate_age_seconds >= 3600
 
 
+def test_signal_worker_notification_workspace_list_is_explicit_and_deduplicated() -> None:
+    workspace_a = UUID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
+    workspace_b = UUID("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb")
+
+    settings = AppSettings(
+        process_role="signal-worker",
+        signal_workspace_id=workspace_a,
+        owner_notification_workspace_ids=f"{workspace_a},{workspace_b}",
+        telegram_bot_token_file=Path("/run/secrets/telegram_bot_token"),
+    )
+
+    assert settings.owner_notification_workspaces == (workspace_a, workspace_b)
+
+
+def test_signal_worker_notification_workspaces_fall_back_to_legacy_workspace() -> None:
+    workspace_id = UUID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
+    settings = AppSettings(
+        process_role="signal-worker",
+        signal_workspace_id=workspace_id,
+        telegram_bot_token_file=Path("/run/secrets/telegram_bot_token"),
+    )
+
+    assert settings.owner_notification_workspaces == (workspace_id,)
+
+
+def test_signal_worker_reads_notification_workspace_csv_from_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace_a = UUID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
+    workspace_b = UUID("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb")
+    monkeypatch.setenv("TRADING_BOT_SIGNAL_WORKSPACE_ID", str(workspace_a))
+    monkeypatch.setenv(
+        "TRADING_BOT_OWNER_NOTIFICATION_WORKSPACE_IDS", f"{workspace_a}, {workspace_b}"
+    )
+    monkeypatch.setenv("TRADING_BOT_TELEGRAM_BOT_TOKEN_FILE", "/run/secrets/telegram_bot_token")
+
+    settings = AppSettings(process_role="signal-worker")
+
+    assert settings.owner_notification_workspaces == (workspace_a, workspace_b)
+
+
+def test_signal_worker_rejects_zero_legacy_workspace_id() -> None:
+    with pytest.raises(ValidationError, match="UUID toàn-0"):
+        AppSettings(
+            process_role="signal-worker",
+            signal_workspace_id=UUID(int=0),
+            telegram_bot_token_file=Path("/run/secrets/telegram_bot_token"),
+        )
+
+
+@pytest.mark.parametrize(
+    "workspace_ids",
+    [
+        "00000000-0000-0000-0000-000000000000",
+        "not-a-uuid",
+        "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa,aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    ],
+)
+def test_signal_worker_notification_workspace_list_rejects_invalid_ids(
+    workspace_ids: str,
+) -> None:
+    with pytest.raises(ValidationError, match="owner_notification_workspace_ids"):
+        AppSettings(
+            process_role="signal-worker",
+            signal_workspace_id=UUID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"),
+            owner_notification_workspace_ids=workspace_ids,
+            telegram_bot_token_file=Path("/run/secrets/telegram_bot_token"),
+        )
+
+
+def test_non_signal_process_cannot_configure_notification_workspaces() -> None:
+    with pytest.raises(ValidationError, match="signal-worker"):
+        AppSettings(
+            process_role="admin-web",
+            owner_notification_workspace_ids="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        )
+
+
 def test_settings_load_mode_from_local_environment_file(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
