@@ -166,13 +166,13 @@ services:
       retries: 3
       start_period: 15s
     cpus: 1.0
-    mem_limit: 512m
+    mem_limit: 1g
     pids_limit: 128
     deploy:
       resources:
         limits:
           cpus: "1.0"
-          memory: 512m
+          memory: 1g
           pids: 128
     restart: unless-stopped
 
@@ -351,13 +351,13 @@ services:
     security_opt: ["no-new-privileges:true"]
     healthcheck: *application_healthcheck
     cpus: 1.0
-    mem_limit: 512m
+    mem_limit: 1g
     pids_limit: 64
     deploy:
       resources:
         limits:
           cpus: "1.0"
-          memory: 512m
+          memory: 1g
           pids: 64
     restart: unless-stopped
 
@@ -459,13 +459,13 @@ services:
       retries: 3
       start_period: 15s
     cpus: 1.0
-    mem_limit: 512m
+    mem_limit: 1g
     pids_limit: 64
     deploy:
       resources:
         limits:
           cpus: "1.0"
-          memory: 512m
+          memory: 1g
           pids: 64
     restart: unless-stopped
 
@@ -677,13 +677,13 @@ services:
     cap_drop: ["ALL"]
     security_opt: ["no-new-privileges:true"]
     cpus: 1.0
-    mem_limit: 1g
+    mem_limit: 2g
     pids_limit: 64
     deploy:
       resources:
         limits:
           cpus: "1.0"
-          memory: 1g
+          memory: 2g
           pids: 64
     restart: unless-stopped
 
@@ -771,13 +771,13 @@ services:
     security_opt: ["no-new-privileges:true"]
     healthcheck: *application_healthcheck
     cpus: 1.0
-    mem_limit: 512m
+    mem_limit: 1g
     pids_limit: 64
     deploy:
       resources:
         limits:
           cpus: "1.0"
-          memory: 512m
+          memory: 1g
           pids: 64
     restart: unless-stopped
 

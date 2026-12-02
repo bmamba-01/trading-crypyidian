@@ -533,3 +533,25 @@ def test_ingestion_worker_waits_for_live_quote_worker_when_book_ticker_enabled()
 
     assert calls[0]["events"] == ("book_ticker",)
     assert calls[0]["quote_interval_seconds"] == 1.5
+
+
+def test_admin_web_readiness_uses_database_probe() -> None:
+    """admin-web /health/ready chỉ kiểm database_probe và trả 200 khi DB sẵn sàng."""
+    db_up = {"ok": False}
+
+    async def database_probe() -> bool:
+        return db_up["ok"]
+
+    app = create_app(
+        AppSettings(process_role="admin-web"),
+        database_probe=database_probe,
+    )
+    with TestClient(app) as client:
+        not_ready = client.get("/health/ready")
+        assert not_ready.status_code == 503
+        assert not_ready.json() == {"status": "not_ready", "pending": ["database"]}
+
+        db_up["ok"] = True
+        ready = client.get("/health/ready")
+        assert ready.status_code == 200
+        assert ready.json() == {"status": "ready"}

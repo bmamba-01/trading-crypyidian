@@ -1542,6 +1542,14 @@ def create_app(
                     content={"status": "not_ready", "pending": sorted(pending)},
                 )
             return {"status": "ready"}
+        if app_settings.process_role == "admin-web":
+            probe = getattr(app.state, "database_probe", None)
+            if probe is not None:
+                if not await probe():
+                    return JSONResponse(
+                        status_code=503, content={"status": "not_ready", "pending": ["database"]}
+                    )
+                return {"status": "ready"}
         if not runtime_role:
             pending = sorted(name for name, ready in app.state.readiness.items() if not ready)
             if pending:

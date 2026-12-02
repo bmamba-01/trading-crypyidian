@@ -7869,3 +7869,16 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - Unit (`test_observability_redaction.py`, `test_telegram_signal_worker.py`): **15 passed in 2.11s**.
   - E2E (`tests/e2e/test_health_endpoint.py`): **1 passed in 1.90s**.
 - **Còn mở:** Không; chuyển `CRY-145` sang `Done`.
+
+### 2026-12-02 — Sửa `/health/ready` cho `admin-web` & tăng RAM các service Compose
+
+- **Bối cảnh:** Khi kiểm tra stack `crypidian-review`, `admin-web` trả `200` ở `/health/live` & `/admin/login` nhưng `/health/ready` trả `503` (`pending: ["database", "exchange", "market_data"]`) vì `ready_health()` rơi vào nhánh đọc `app.state.readiness` chưa được `admin-web` cập nhật; đồng thời 3 container `backtest-worker` bị `Exited (137)` (OOM ở giới hạn `1g`).
+- **Thay đổi triển khai:**
+  - `src/trading_bot/app.py`: bổ sung nhánh `if app_settings.process_role == "admin-web":` trong `ready_health()` dùng `app.state.database_probe()` khi có kết nối DB (giữ nguyên fallback `app.state.readiness` khi `database_probe is None` cho các unit test không gắn DB).
+  - `compose.yaml`: nâng `mem_limit` và `deploy.resources.limits.memory` cho `admin-web` (`512m → 1g`), `trading-runtime` (`512m → 1g`), `ingestion-worker` (`512m → 1g`), `market-signal-worker` (`512m → 1g`), `backtest-worker` (`1g → 2g`).
+  - `tests/unit/test_readiness.py`: bổ sung `test_admin_web_readiness_uses_database_probe`.
+- **Kiểm chứng cuối:**
+  - `ruff check` & `ruff format --check` (`app.py`, `test_readiness.py`): đạt (`All checks passed!`, `2 files already formatted`).
+  - `mypy` (`src/trading_bot/app.py`): `Success: no issues found in 1 source file`.
+  - Unit + E2E (`test_readiness.py`, `test_sec44_45_46_supply_chain_and_containers.py`, `test_health_endpoint.py`): **28 passed in 4.16s**.
+- **Còn mở:** Build image mới trên `dev` và `up -d` lại stack `crypidian-review`.

@@ -493,3 +493,7 @@ Cập nhật `BotOperationsRepository.bot_runtime` trong `src/trading_bot/adapte
 ### CRY-145 [SEC-35] — Log redaction toàn cục & che URL Telegram Bot API — 02/12/2026
 
 Mở rộng `src/trading_bot/observability/redaction.py` (che `api.telegram.org/bot<token>`, `listenKey`, `csrf_token`, `Cookie`/`Set-Cookie`, `X-MBX-APIKEY`), thêm `SecretRedactingLogFilter` + `install_global_log_redaction()` gắn vào root logger, mọi handler và các logger HTTP/DB/ASGI, đồng thời kích hoạt trong `create_app()` (`src/trading_bot/app.py`). Kiểm chứng: `ruff` & `mypy` đạt, unit (`test_observability_redaction.py` + `test_telegram_signal_worker.py`) **15 passed/2.11s**, E2E (`test_health_endpoint.py`) **1 passed/1.90s**.
+
+### Readiness `admin-web` & tăng RAM service Compose — 02/12/2026
+
+Sửa `ready_health()` trong `src/trading_bot/app.py` để `admin-web` kiểm tra `database_probe()` thực tế khi gắn DB (khắc phục `/health/ready` trả `503`), và nâng `mem_limit` trong `compose.yaml` (`backtest-worker` `1g → 2g`, `admin-web`/`trading-runtime`/`ingestion-worker`/`market-signal-worker` `512m → 1g`). Kiểm chứng: `ruff` & `mypy` đạt, `test_readiness.py` + `test_sec44_45_46_supply_chain_and_containers.py` + `test_health_endpoint.py` **28 passed/4.16s**.
