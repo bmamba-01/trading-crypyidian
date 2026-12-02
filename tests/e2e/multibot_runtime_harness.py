@@ -145,6 +145,9 @@ class ComposeHarness:
         self.compose("run", "--rm", "--no-deps", "migrator", "alembic", "upgrade", "head")
 
     def probe(self, phase: str, service: str = "trading-runtime", **extra: Any) -> dict[str, Any]:
+        # SEC-04: `migrator` dùng role không-superuser (NOBYPASSRLS); các probe seed/inspect
+        # xuyên RLS cần chuyển sang `db-provisioner` (crypidian_admin).
+        target_service = "db-provisioner" if service == "migrator" else service
         state = self.state | extra
         payload = json.dumps({"phase": phase, "state": state, "code": self.probe_code})
         result = self.compose(
@@ -152,7 +155,7 @@ class ComposeHarness:
             "--rm",
             "--no-deps",
             "-T",
-            service,
+            target_service,
             "python",
             "-c",
             PROBE_BOOTSTRAP,

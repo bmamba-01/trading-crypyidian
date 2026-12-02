@@ -12,7 +12,7 @@ from typing import Any, Protocol
 from urllib.parse import urlsplit
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from trading_bot.adapters.database.models import (
@@ -505,6 +505,18 @@ def format_operational_alert_vi(
     )
 
 
+def _is_postgres_session(session: AsyncSession) -> bool:
+    target = getattr(session, "sync_session", session)
+    bind = getattr(target, "bind", None)
+    if bind is None and callable(getattr(target, "get_bind", None)):
+        try:
+            bind = target.get_bind()
+        except Exception:  # noqa: BLE001
+            bind = None
+    dialect = getattr(bind, "dialect", None)
+    return getattr(dialect, "name", None) == "postgresql"
+
+
 async def list_operational_alerts(
     session: AsyncSession,
     *,
@@ -560,6 +572,18 @@ async def list_operational_alerts(
         .mappings()
         .all()
     )
+    delivery_projection_by_id: dict[UUID, Any] = {}
+    if rows and _is_postgres_session(session):
+        projection_rows = (
+            await session.execute(
+                text(
+                    "SELECT outbox_event_id, has_manifest, total_attempts, last_error_code "
+                    "FROM public.wp04f_project_legacy_alert_delivery(:ws, :ids)"
+                ),
+                {"ws": workspace_id, "ids": [row["event_id"] for row in rows]},
+            )
+        ).all()
+        delivery_projection_by_id = {row.outbox_event_id: row for row in projection_rows}
     views: list[OperationalAlertView] = []
     for row in rows:
         projected_event = _OperationalAlertProjection(
@@ -573,14 +597,20 @@ async def list_operational_alerts(
             workspace_label=workspace_label,
             admin_base_url=admin_base_url,
         )
+        delivery_projection = delivery_projection_by_id.get(row["event_id"])
+        attempts = row["attempts"]
+        last_error_code = row["last_error_code"]
+        if delivery_projection is not None:
+            attempts = delivery_projection.total_attempts
+            last_error_code = delivery_projection.last_error_code
         views.append(
             OperationalAlertView(
                 event_id=row["event_id"],
                 event_type=row["event_type"],
                 title_vi=_EVENT_TITLES_VI.get(row["event_type"], row["event_type"]),
                 status=row["status"],
-                attempts=row["attempts"],
-                last_error_code=row["last_error_code"],
+                attempts=attempts,
+                last_error_code=last_error_code,
                 mode=formatted.mode,
                 reason=formatted.reason,
                 admin_link=formatted.admin_link,

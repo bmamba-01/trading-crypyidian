@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import Select, and_, func, literal, literal_column, or_, select
+from sqlalchemy import Select, and_, func, literal, literal_column, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from trading_bot.adapters.database.models import (
@@ -181,6 +181,7 @@ def _serialize_item(
     mode: str,
     workspace_label: str,
     admin_base_url: str,
+    delivery_projection: Any | None = None,
 ) -> OwnerNotificationItem:
     formatted = format_operational_alert_vi(
         event,
@@ -193,6 +194,16 @@ def _serialize_item(
     delivery_mode = (
         "HISTORY_ONLY" if event.event_type in HISTORY_ONLY_ALERT_EVENT_TYPES else "TELEGRAM_PUSH"
     )
+    if delivery_projection is not None:
+        delivery_status = delivery_projection.delivery_status
+        delivery_attempts = delivery_projection.delivery_attempts
+        delivery_last_error_code = delivery_projection.delivery_last_error_code
+        delivery_completed_at = delivery_projection.delivery_completed_at
+    else:
+        delivery_status = delivery.state if delivery is not None else None
+        delivery_attempts = delivery.attempts if delivery is not None else None
+        delivery_last_error_code = delivery.last_error_code if delivery is not None else None
+        delivery_completed_at = delivery.completed_at if delivery is not None else None
     return OwnerNotificationItem(
         event_id=event.id,
         event_type=event.event_type,
@@ -206,10 +217,10 @@ def _serialize_item(
         occurred_at=event.occurred_at,
         created_at=event.created_at,
         delivery_mode=delivery_mode,
-        delivery_status=delivery.state if delivery is not None else None,
-        delivery_attempts=delivery.attempts if delivery is not None else None,
-        delivery_last_error_code=delivery.last_error_code if delivery is not None else None,
-        delivery_completed_at=delivery.completed_at if delivery is not None else None,
+        delivery_status=delivery_status,
+        delivery_attempts=delivery_attempts,
+        delivery_last_error_code=delivery_last_error_code,
+        delivery_completed_at=delivery_completed_at,
         summary_fields=_extract_summary_fields(event.payload),
     )
 
@@ -223,6 +234,41 @@ async def _workspace_meta(session: AsyncSession, workspace_id: UUID) -> tuple[st
     if row is None:
         return str(workspace_id), "PAPER"
     return str(row[0]), str(row[1])
+
+
+def _is_postgres_session(session: AsyncSession) -> bool:
+    target = getattr(session, "sync_session", session)
+    bind = getattr(target, "bind", None)
+    if bind is None and callable(getattr(target, "get_bind", None)):
+        try:
+            bind = target.get_bind()
+        except Exception:  # noqa: BLE001
+            bind = None
+    dialect = getattr(bind, "dialect", None)
+    return getattr(dialect, "name", None) == "postgresql"
+
+
+async def _fetch_delivery_projections(
+    session: AsyncSession,
+    *,
+    workspace_id: UUID,
+    membership_id: UUID,
+    event_ids: list[UUID],
+) -> dict[UUID, Any]:
+    """Đọc trạng thái delivery qua projection đã khóa theo Owner và workspace."""
+    if not event_ids or not _is_postgres_session(session):
+        return {}
+    rows = (
+        await session.execute(
+            text(
+                "SELECT outbox_event_id, delivery_status, delivery_attempts, "
+                "delivery_last_error_code, delivery_completed_at "
+                "FROM public.wp04f_project_owner_deliveries(:ws, :mem, :ids)"
+            ),
+            {"ws": workspace_id, "mem": membership_id, "ids": event_ids},
+        )
+    ).all()
+    return {row.outbox_event_id: row for row in rows}
 
 
 def _base_notification_query(
@@ -355,6 +401,12 @@ async def list_owner_notifications(
     has_more = len(rows) > limit
     page_rows = rows[:limit]
     workspace_label, mode = await _workspace_meta(session, workspace_id)
+    delivery_by_id = await _fetch_delivery_projections(
+        session,
+        workspace_id=workspace_id,
+        membership_id=membership_id,
+        event_ids=[row["event_id"] for row in page_rows],
+    )
     items = tuple(
         _serialize_item(
             event,
@@ -362,6 +414,7 @@ async def list_owner_notifications(
             mode=mode,
             workspace_label=workspace_label,
             admin_base_url=admin_base_url,
+            delivery_projection=delivery_by_id.get(event.id),
         )
         for event, delivery in (_row_to_event_and_delivery(row) for row in page_rows)
     )
@@ -395,12 +448,19 @@ async def get_owner_notification(
         return None
     event, delivery = _row_to_event_and_delivery(row)
     workspace_label, mode = await _workspace_meta(session, workspace_id)
+    delivery_by_id = await _fetch_delivery_projections(
+        session,
+        workspace_id=workspace_id,
+        membership_id=membership_id,
+        event_ids=[event.id],
+    )
     return _serialize_item(
         event,
         delivery,
         mode=mode,
         workspace_label=workspace_label,
         admin_base_url=admin_base_url,
+        delivery_projection=delivery_by_id.get(event.id),
     )
 
 

@@ -7818,15 +7818,54 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
 - **GAP phát hiện khi chạy regression E2E:** `tests/e2e/test_admin_web_workflows.py` (7 cases) fail ở bước `harness.probe("seed", "migrator", ...)` của `tests/e2e/multibot_runtime_harness.py` với lỗi `new row violates row-level security policy for table "user_membership"` do `migrator` đã chuyển sang `crypidian_migrator` (`NOBYPASSRLS`) ở `CRY-134` (lỗi harness seed, không phải lỗi `SEC-28`; bước `bootstrap` và `bootstrap/verify` HTTP đã pass). Cần ticket cập nhật `multibot_runtime_harness.py` dùng `db-provisioner` hoặc `SET app.workspace_id` khi seed.
 - **Còn mở:** Không cho phạm vi `CRY-142`; sẵn sàng commit, push `origin/dev` và đóng `CRY-142`.
 
-### 2026-12-02 — Kiểm chứng tích hợp WP-04F + SEC-21 + SEC-01b
+### 2026-12-02 — Hợp nhất WP-04F + CRY-491/492 với `dev` mới nhất
 
-- **Merge audit:** Tích hợp `dev` (`80c0f9504b43b814208e7513e0dc1d36f6655735`) vào nhánh WP-04F. Hai nhánh khai báo cùng Alembic revision `m6a7b8c9d0e1`; giữ migration approval alert outbox và đổi filename thành `m6a7b8c9d0e1_wp04f_approval_alert_outbox_events.py`; giữ `o8c9d0e1f2a3_sec01b_direct_operational_grants.py` nối tiếp migration workspace-read-scope, và `o1b2c3d4e5f6_wp04f_legacy_delivery_projection.py` là sole head.
-- **Root cause và sửa E2E:** Sau SEC-01b, `crypidian_migrator` là `NOBYPASSRLS` và không còn nằm trong policy membership/role-binding dành cho `crypidian_admin_web`; E2E fixture seed bằng migrator vì thế bị từ chối ngay cả khi `app.workspace_id` đúng. Không mở lại policy/grants. Thêm `tests/e2e/compose_test_seed.py` để chỉ các bước fixture gọi DB admin; lifecycle E2E tách `seed_engine` đặc quyền khỏi `admin-web` engine, còn các luồng nghiệp vụ chạy bằng role least-privilege. Các bước test đổi role membership/revoke cũng dùng DB admin riêng cho fixture.
-- **Hợp đồng được phản chiếu ở tests:** Admin Web không còn đọc trực tiếp `owner_notification_delivery`; trạng thái xác minh qua API Owner theo membership. E2E downgrade kiểm tra `WP04F_DOWNGRADE_BLOCKED_EVIDENCE_PRESENT` khi còn dữ liệu và xác nhận Alembic vẫn ở head. Link Telegram phải qua `admin_allowed_hosts` và trỏ tới `/admin/notifications/{event_id}`, kể cả event settings.
+- **Lịch sử tích hợp:** Commit WP-04F ban đầu `30119c0` đã được tạo trên nhánh `codex/wp04f-owner-approval`. Sau đó tích hợp `dev` mới nhất (`159c5ef1758801ad9511fe5e724b6e289f1c3913`, gồm CRY-491/492/495/496 và CRY-145). Giữ xử lý trùng revision `m6a7b8c9d0e1` đã thực hiện ở vòng đầu; hai nhánh migration projection o1 và p9→q0 hội tụ qua `r1a2b3c4d5e6_merge_wp04f_projection_heads.py`, không sửa lại lịch sử các migration đã phát hành.
+- **Ranh giới quyền được giữ:** `owner_notifications.py` đọc payload đã lọc qua `wp04f_owner_notification_event_projection`; trạng thái delivery Owner được lấy từ `wp04f_project_owner_deliveries` và helper trạng thái có sẵn, không truy cập trực tiếp bảng ledger. Cảnh báo legacy dùng `wp04f_legacy_operational_alerts` cùng projection retry `wp04f_project_legacy_alert_delivery`; nếu scope Owner hiện hành không hợp lệ, phần aggregate không trả dòng và ứng dụng giữ số liệu legacy đã được projection cho phép. Không mở lại SELECT thô trên payload/ledger.
+- **E2E/fixture:** Giữ fixture seed đặc quyền tách biệt khỏi role ứng dụng. Probe CRY-274 nay xác nhận sự kiện pause qua alert read model thay vì SELECT payload thô dưới `crypidian_admin_web`. CRY-491 E2E dọn dữ liệu fixture trước lượt downgrade hợp lệ; migration o1 tiếp tục chặn downgrade khi evidence còn tồn tại.
 - **Kiểm chứng cuối trên cây tích hợp:**
-  - PostgreSQL Compose E2E: 14 bài trong notification/approval/SEC-01b/SEC-04–06 — **14 passed in 374.82s, 0 skipped**.
-  - Unit liên quan owner notification, CRY-274, SEC-21, SEC-28 — **118 passed in 3.83s**, 9 cảnh báo Starlette TestClient cookie deprecation.
-  - Ruff check: đạt; Ruff format check: **12 files already formatted**; mypy (`operational_alert_outbox.py`, `owner_notifications.py`, `approval_service.py`): **no issues**.
-  - `uv run alembic heads`: `o1b2c3d4e5f6 (head)`; `git diff --check`: đạt.
-- **Phạm vi tiếp theo:** Chưa viết script bootstrap local. Người dùng đã chọn chỉ setup stack local + config + migration, không seed Owner/workspace/bot/tài khoản QA. Theo quy trình thiết kế, cần trình bày hồ sơ thiết kế ngắn và nhận duyệt trước khi viết script.
-- **Đọc lại:** Đã đọc lại đoạn này, project-status, plan WP-04F Owner Telegram và review-hardening; nội dung khớp với test output và migration tree. Không thêm thuật ngữ giao dịch/AI mới.
+  - PostgreSQL Compose E2E notification/approval/CRY-274/SEC-01b/SEC-04–06: **14 passed in 324.39s, 0 skipped**.
+  - Unit liên quan notification, CRY-274/491/492/496, approval, DB hardening, Telegram và log redaction: **114 passed in 3.58s**, 9 cảnh báo deprecation Starlette TestClient cookie.
+  - Ruff check: đạt; Ruff format: **1.893 files already formatted**; mypy các module đã tích hợp: **6 files, no issues**.
+  - `uv run alembic heads`: `r1a2b3c4d5e6 (head)`; E2E schema chạy `alembic check`; `git diff --check`: đạt.
+- **Phạm vi tiếp theo:** Chưa viết script bootstrap local. Người dùng chọn setup local stack + config + migration, không tạo Owner/workspace/bot/tài khoản QA. Cần chốt bản thiết kế có thể review và nhận duyệt trước khi viết code theo quy trình thiết kế.
+- **Đọc lại:** Đã đọc lại đoạn ghi nhớ này cùng `project-status.md`, kế hoạch WP-04F, hardening review và memory hiện hành trên `dev`; phần nguyên nhân, quyết định, test output và việc còn mở khớp với trạng thái code. Không thêm thuật ngữ giao dịch/AI mới.
+
+### 2026-12-02 — CRY-495 [SEC-04/GAP]: Đồng bộ `multibot_runtime_harness.py` với migrator `NOBYPASSRLS`
+
+- **Bối cảnh:** Sau khi `CRY-134` chuyển `migrator` sang `crypidian_migrator` (`NOSUPERUSER NOBYPASSRLS`), `ComposeHarness.probe(..., "migrator", ...)` trong `tests/e2e/multibot_runtime_harness.py` bị lỗi RLS khi `seed` trên bảng đa tenant (`user_membership`).
+- **Thay đổi triển khai:**
+  - `tests/e2e/multibot_runtime_harness.py`: trong `ComposeHarness.probe`, chuyển `target_service` sang `"db-provisioner"` (`crypidian_admin` có `BYPASSRLS`) khi caller truyền `"migrator"`, đồng thời giữ nguyên `alembic upgrade head` chạy bằng `migrator` không-superuser.
+- **Kiểm chứng cuối:**
+  - `ruff check` & `ruff format --check` (`tests/e2e/multibot_runtime_harness.py`): đạt.
+  - Compose E2E (`tests/e2e/test_multibot_runtime_lease.py`): **1 passed in 100.86s** (0 skipped).
+- **GAP mới phát hiện khi chạy `test_admin_web_workflows.py`:** `src/trading_bot/adapters/database/repositories/bot_operations.py:145` (`bot_status`) truy vấn `SELECT max(bot_decision.created_at)` dưới role `crypidian_admin_web` (đã bị `f0a2c4e6b8d4` thu hồi `SELECT` trên `bot_decision`), gây `InsufficientPrivilege: permission denied for table bot_decision` và trả `503` ở `GET /admin/dashboard/bots/{id}/snapshot`. Đã tạo ticket GAP riêng để sửa `bot_operations.py` / `report_reader`.
+- **Còn mở:** Không cho `CRY-495`; chuyển `CRY-495` sang `Done`.
+
+### 2026-12-02 — CRY-496 [WP-06/GAP]: Sửa `bot_operations.py` đọc `bot_decision` dưới role `crypidian_admin_web`
+
+- **Bối cảnh:** `src/trading_bot/adapters/database/repositories/bot_operations.py:145` (`bot_runtime`) truy vấn trực tiếp `SELECT max(BotDecisionRecord.created_at)` dưới session của `crypidian_admin_web` (vốn đã bị migration `f0a2c4e6b8d4` thu hồi quyền `SELECT` trên `bot_decision`), gây `permission denied for table bot_decision` và trả `503` ở `GET /admin/dashboard/bots/{id}/snapshot`.
+- **Thay đổi triển khai:**
+  - `src/trading_bot/adapters/database/repositories/bot_operations.py`: kiểm tra `pg_catalog.has_table_privilege(CURRENT_USER, 'public.bot_decision', 'SELECT')` khi kết nối PostgreSQL; khi không có quyền `SELECT` (như `crypidian_admin_web`), fallback `last_tick_at` sang `bot_runtime_state.heartbeat_at` thay vì truy vấn bảng bị cấm.
+  - Tests: thêm `tests/unit/test_cry496_bot_operations_least_privilege.py`.
+- **Kiểm chứng cuối:**
+  - `ruff check` & `ruff format --check` (2 files): đạt (`All checks passed!`, `2 files already formatted`).
+  - `mypy` (`bot_operations.py`): `Success: no issues found in 1 source file`.
+  - Unit (`tests/unit/test_cry496_bot_operations_least_privilege.py`): **2 passed in 0.76s**.
+  - Compose E2E + Playwright (`tests/e2e/test_admin_web_workflows.py -k "test_admin_dashboard_live_snapshot_selection_polling_and_stale and interaction_viewport0"`): **1 passed, 6 deselected in 95.34s**.
+- **Ghi nhận ngoài phạm vi:** Khi chạy `test_admin_browser_session_navigation_accessibility_and_telegram_link[interaction_viewport0]`, toàn bộ luồng DB/auth/seed đã thông suốt nhưng chạm 1 lỗi UI touch-target tiền tồn tại ở trang `bot-detail` width `360px` (`input` height `18.39px < 44px`).
+- **Còn mở:** Không cho `CRY-496`; chuyển `CRY-496` sang `Done`.
+
+### 2026-12-02 — CRY-145 [SEC-35]: Gắn log redaction toàn cục & che URL Telegram Bot API
+
+- **Bối cảnh:** Hoàn thiện phần còn lại của `CRY-145` (`SEC-35`): bảo đảm redaction được gắn vào mọi logger/handler của các process và che token trong URL Telegram Bot API (`https://api.telegram.org/bot<token>/...`), `listenKey`, `csrf_token`, `Cookie`/`Set-Cookie`, chữ ký Binance.
+- **Thay đổi triển khai:**
+  - `src/trading_bot/observability/redaction.py`: mở rộng `_SENSITIVE_KEY_TOKENS` & `_KV_SECRET_RE` cho `listenKey`, `csrf_token`, `session_token`, `x-mbx-apikey`, `x-csrf-token`, `x-telegram-bot-api-secret-token`; thêm `_TELEGRAM_BOT_URL_RE` và `_COOKIE_HEADER_RE`; thêm `SecretRedactingLogFilter` (format `record.getMessage()` trước khi che rồi xóa `record.args` để tránh `TypeError` khi `%s` bị che) và `install_global_log_redaction()` gắn vào root logger, mọi handler, cùng `uvicorn`/`httpx`/`httpx2`/`httpcore`/`sqlalchemy`/`trading_bot`.
+  - `src/trading_bot/app.py`: gọi `install_global_log_redaction()` ngay khi khởi tạo `create_app()`.
+  - Tests: bổ sung test canary toàn diện vào `tests/unit/test_observability_redaction.py`.
+- **Kiểm chứng cuối:**
+  - `ruff check` & `ruff format --check` (3 files): đạt (`All checks passed!`, `3 files already formatted`).
+  - `mypy` (`redaction.py`, `app.py`): `Success: no issues found in 2 source files`.
+  - Unit (`test_observability_redaction.py`, `test_telegram_signal_worker.py`): **15 passed in 2.11s**.
+  - E2E (`tests/e2e/test_health_endpoint.py`): **1 passed in 1.90s**.
+- **Còn mở:** Không; chuyển `CRY-145` sang `Done`.

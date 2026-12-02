@@ -389,6 +389,28 @@ async def main() -> None:
         ).mappings().one()
         assert delivery_projection["delivery_state"] == "SENT"
         assert delivery_projection["delivery_attempts"] == 1
+        owner_delivery_projection = (
+            await conn.execute(
+                text(
+                    "SELECT outbox_event_id, delivery_status, delivery_attempts "
+                    "FROM public.wp04f_project_owner_deliveries(:ws, :mem, :ids)"
+                ),
+                {"ws": WS_A, "mem": MEM_A, "ids": [PROJECTION_EVT]},
+            )
+        ).mappings().one()
+        assert owner_delivery_projection["outbox_event_id"] == PROJECTION_EVT
+        assert owner_delivery_projection["delivery_status"] == "SENT"
+        assert owner_delivery_projection["delivery_attempts"] == 1
+        wrong_scope_projection = (
+            await conn.execute(
+                text(
+                    "SELECT outbox_event_id FROM "
+                    "public.wp04f_project_owner_deliveries(:ws, :mem, NULL)"
+                ),
+                {"ws": WS_B, "mem": MEM_A},
+            )
+        ).all()
+        assert wrong_scope_projection == []
         legacy_projection = (
             await conn.execute(
                 text(
@@ -525,7 +547,7 @@ asyncio.run(main())
             text=True,
             check=True,
         )
-        assert "o1b2c3d4e5f6 (head)" in heads.stdout, heads.stdout
+        assert "r1a2b3c4d5e6 (head)" in heads.stdout, heads.stdout
         subprocess.run(
             [
                 *base_cmd,
@@ -582,7 +604,7 @@ asyncio.run(main())
             text=True,
             check=True,
         )
-        assert "o1b2c3d4e5f6" in current.stdout, current.stdout
+        assert "r1a2b3c4d5e6" in current.stdout, current.stdout
 
         # 4a. Downgrade fail-closed khi còn evidence (KHÔNG được thành công)
         blocked_down = subprocess.run(

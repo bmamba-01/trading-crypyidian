@@ -396,7 +396,7 @@ asyncio.run(run_drill())
             capture_output=True,
             text=True,
         )
-        assert "o1b2c3d4e5f6" in current.stdout
+        assert "r1a2b3c4d5e6" in current.stdout
         subprocess.run(
             [
                 *base_cmd,

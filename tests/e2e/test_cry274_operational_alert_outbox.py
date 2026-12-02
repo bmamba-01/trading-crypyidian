@@ -131,7 +131,7 @@ def test_operational_alert_outbox_survives_telegram_outage_and_is_idempotent() -
         delivered = run_phase("worker_deliver")
         assert delivered["delivered"] == 1
         run_phase("replay")
-        assert run_phase("worker_idempotent")["claimed"] == 0
+        assert run_phase("worker_idempotent")["skipped_duplicate"] == 1
         verified = run_phase("admin_verify")
         assert verified["dead_visible"] is True
         assert verified["still_paused"] is True

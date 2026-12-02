@@ -223,10 +223,8 @@ def _principal(workspace: str, membership: str, user: str):
 
 
 def _admin_pause() -> dict:
-    from sqlalchemy import select
-
-    from trading_bot.adapters.database.models import OutboxEvent
     from trading_bot.application.bot_runtime_control import BotRuntimeControlService
+    from trading_bot.application.operational_alert_outbox import list_operational_alerts
     from trading_bot.application.outbox import UnitOfWork
 
     sessions = _sessions()
@@ -245,19 +243,13 @@ def _admin_pause() -> dict:
             workspace_id=workspace,
             actor_membership_id=UUID(STATE["owner"]),
         ) as unit:
-            events = (
-                await unit.session.execute(
-                    select(OutboxEvent.id, OutboxEvent.payload).where(
-                        OutboxEvent.workspace_id == workspace,
-                        OutboxEvent.event_type == "bot.paused",
-                    )
-                )
-            ).all()
+            alerts = await list_operational_alerts(
+                unit.session, workspace_id=workspace, include_delivered=True, limit=50
+            )
+            events = [alert for alert in alerts if alert.event_type == "bot.paused"]
             assert len(events) == 1, "noop không được phát thêm sự kiện"
-            event_id, event_payload = events[0]
-            assert event_payload["reason_code"] == "OPERATOR_PAUSE"
-            assert event_payload["bot_id"] == str(bot)
-            return {"pause_event": str(event_id), "revision": paused.revision}
+            assert events[0].reason == "CRY-274 E2E: tạm dừng khi Telegram outage"
+            return {"pause_event": str(events[0].event_id), "revision": paused.revision}
 
     return asyncio.run(run())
 

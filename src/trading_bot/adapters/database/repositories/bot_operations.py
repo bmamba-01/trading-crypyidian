@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from trading_bot.adapters.database.models import (
@@ -140,14 +140,30 @@ class BotOperationsRepository:
                 )
             )
         ).first()
-        last_decision = (
-            await self._session.execute(
-                select(func.max(BotDecisionRecord.created_at)).where(
-                    BotDecisionRecord.workspace_id == workspace_id,
-                    BotDecisionRecord.bot_id == bot_id,
-                )
+        can_read_decision = True
+        bind = self._session.bind
+        if bind is not None and bind.dialect.name == "postgresql":
+            can_read_decision = bool(
+                (
+                    await self._session.execute(
+                        text(
+                            "SELECT pg_catalog.has_table_privilege("
+                            "CURRENT_USER, 'public.bot_decision', 'SELECT')"
+                        )
+                    )
+                ).scalar_one()
             )
-        ).scalar_one_or_none()
+        if can_read_decision:
+            last_decision = (
+                await self._session.execute(
+                    select(func.max(BotDecisionRecord.created_at)).where(
+                        BotDecisionRecord.workspace_id == workspace_id,
+                        BotDecisionRecord.bot_id == bot_id,
+                    )
+                )
+            ).scalar_one_or_none()
+        else:
+            last_decision = state[2] if state is not None else None
         return BotRuntimeRow(
             entry_state=control.entry_state if control is not None else BotEntryState.ENABLED,
             control_revision=control.revision if control is not None else 0,

@@ -213,7 +213,7 @@ asyncio.run(main())
             text=True,
         )
         assert heads_out.stdout.strip().count("(head)") == 1, heads_out.stdout
-        assert "o1b2c3d4e5f6 (head)" in heads_out.stdout
+        assert "r1a2b3c4d5e6 (head)" in heads_out.stdout
 
         out = subprocess.run(
             [

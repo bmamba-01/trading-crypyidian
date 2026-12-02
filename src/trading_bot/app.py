@@ -325,6 +325,9 @@ def create_app(
     clock: Callable[[], datetime] | None = None,
 ) -> FastAPI:
     """Tạo ứng dụng mà không kết nối mạng hay tải credential khi import."""
+    from trading_bot.observability.redaction import install_global_log_redaction
+
+    install_global_log_redaction()
     app_settings = settings or AppSettings()
     admin_web_role = app_settings.process_role == "admin-web"
     scorer_policy_provider = _configured_scorer_policy_provider(app_settings)
