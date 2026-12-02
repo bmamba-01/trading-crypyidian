@@ -13,6 +13,18 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
 
 ## Nhật ký các vòng
 
+### 2026-12-02 — CRY-490 [WP-04F/Review3] Done: Cấu hình delivery cho mọi workspace có Owner Telegram
+
+- **Thay đổi:**
+  - `src/trading_bot/config/settings.py`: bổ sung `signal_notification_workspace_ids: tuple[UUID, ...]` (`TRADING_BOT_SIGNAL_NOTIFICATION_WORKSPACE_IDS`), parser/validator fail-closed (từ chối phần tử rỗng, UUID `0`, trùng lặp, sai định dạng, hoặc role khác `signal-worker`) và `effective_signal_notification_workspace_ids()` giữ tương thích ngược với `signal_workspace_id` đơn.
+  - `src/trading_bot/app.py`: khi `process_role == "signal-worker"` và `operational_alerts_enabled`, khởi chạy một `OperationalAlertOutboxConsumer` + `asyncio.Task` riêng cho từng workspace trong allowlist (`application.state.operational_alert_workers` / `operational_alert_worker_tasks`), await đóng toàn bộ khi shutdown, và kiểm tra readiness độc lập từng workspace tại `/health/ready` (`operational_alert_worker:<workspace_id>`).
+  - `compose.yaml`, `docs/operations/admin-guide.md`, `docs/implementation/04-admin-telegram.md`.
+  - `tests/unit/test_cry490_multi_workspace_notifications.py` và `tests/e2e/test_cry490_multi_workspace_notifications_e2e.py`.
+- **Kiểm chứng (trên worktree độc lập `feat/cry490-review3`):**
+  - `ruff format --check`, `ruff check`, `mypy`: 0 issues; `git diff --check`: sạch.
+  - Unit suite (12 files): **60 passed in 2.41s** (0 skipped).
+  - Compose PostgreSQL E2E (`tests/e2e/test_cry490_multi_workspace_notifications_e2e.py`): **1 passed in 30.08s** (0 skipped).
+
 ### 2026-12-02 — CRY-489 [WP-04F/Review2] Done: Đóng legacy sender bypass khỏi Owner delivery
 
 - **Thay đổi:**
