@@ -44,7 +44,17 @@ def upgrade() -> None:
                         OR rolcreaterole OR rolreplication)
             ) OR EXISTS (
                 SELECT 1 FROM pg_catalog.pg_auth_members
-                 WHERE member = guard_oid OR roleid = guard_oid
+                 WHERE member = guard_oid
+                    OR (
+                        roleid = guard_oid
+                        AND member <> COALESCE(
+                            (
+                                SELECT r.oid FROM pg_catalog.pg_roles r
+                                 WHERE r.rolname = 'crypidian_migrator'
+                            ),
+                            0
+                        )
+                    )
             ) THEN
                 RAISE EXCEPTION 'WP06_PAPER_ENTRY_BLOCK_SOURCE_ROLE_UNSAFE';
             END IF;

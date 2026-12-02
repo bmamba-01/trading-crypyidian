@@ -115,6 +115,8 @@ class AppSettings(BaseSettings):
     database_password_file: Path | None = None
     database_host: str = "postgres"
     database_name: str = "crypidian"
+    database_sslmode: str | None = None
+    database_sslrootcert: Path | None = None
     runtime_workspace_id: UUID | None = None
     ingestion_workspace_id: UUID | None = None
     signal_workspace_id: UUID | None = None
@@ -717,4 +719,25 @@ class AppSettings(BaseSettings):
                 "learning_shadow_observer_workspace_id chỉ dành cho process_role "
                 "learning-shadow-observer."
             )
+        return self
+
+    @model_validator(mode="after")
+    def validate_production_database_tls(self) -> AppSettings:
+        """SEC-05: môi trường production bắt buộc TLS verify-full + sslrootcert khi nối DB."""
+        if self.app_env == "production":
+            if self.database_sslmode is not None and self.database_sslmode != "verify-full":
+                raise ValueError(
+                    "Môi trường production bắt buộc TRADING_BOT_DATABASE_SSLMODE=verify-full "
+                    "(không cho phép hạ cấp sslmode)."
+                )
+            if self.database_user is not None or self.database_password_file is not None:
+                if self.database_sslmode != "verify-full":
+                    raise ValueError(
+                        "Môi trường production bắt buộc TRADING_BOT_DATABASE_SSLMODE=verify-full."
+                    )
+                if self.database_sslrootcert is None:
+                    raise ValueError(
+                        "Môi trường production bắt buộc TRADING_BOT_DATABASE_SSLROOTCERT "
+                        "khi kết nối database."
+                    )
         return self

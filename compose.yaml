@@ -22,6 +22,7 @@ services:
   postgres:
     # SEC-02: minor 18.6 (vá CVE-2026-14666 và các CVE 18.2–18.6); digest là OCI index đa kiến trúc.
     image: postgres:18.6-bookworm@sha256:bbf83594798e144bff365a9c191c5d779f181fb3135902064ab8ff11918020fc
+    command: ["postgres", "-c", "log_statement=ddl", "-c", "password_encryption=scram-sha-256"]
     environment:
       POSTGRES_DB: crypidian
       POSTGRES_USER: crypidian_admin
@@ -199,15 +200,15 @@ services:
     image: ${CRYPIDIAN_APP_IMAGE:-crypidian-app:local}
     command: ["alembic", "upgrade", "head"]
     environment:
-      TRADING_BOT_DATABASE_USER: crypidian_admin
-      TRADING_BOT_DATABASE_PASSWORD_FILE: /run/secrets/postgres_password
+      TRADING_BOT_DATABASE_USER: crypidian_migrator
+      TRADING_BOT_DATABASE_PASSWORD_FILE: /run/secrets/database_migrator_password
       TRADING_BOT_DATABASE_HOST: postgres
       TRADING_BOT_DATABASE_NAME: crypidian
     depends_on:
       db-provisioner:
         condition: service_completed_successfully
     secrets:
-      - postgres_password
+      - database_migrator_password
     networks:
       - backend
     volumes:
@@ -242,6 +243,7 @@ services:
         condition: service_healthy
     secrets:
       - postgres_password
+      - database_migrator_password
       - database_admin_web_password
       - database_trading_runtime_password
       - database_execution_gateway_password
@@ -837,6 +839,8 @@ secrets:
     file: ./.secrets/garage_rpc_secret
   postgres_password:
     file: ./.secrets/postgres_password
+  database_migrator_password:
+    file: ./.secrets/database_migrator_password
   database_admin_web_password:
     file: ./.secrets/database_admin_web_password
   mfa_encryption_key:

@@ -25,6 +25,7 @@ from trading_bot.adapters.database.engine import (
     create_session_factory,
     database_url_from_secret,
     runtime_session_timeouts,
+    worker_session_timeouts,
 )
 from trading_bot.adapters.database.repositories.flatten_snapshot import (
     PostgresFlattenSnapshotProvider,
@@ -253,6 +254,8 @@ def build_database_engine(settings: AppSettings) -> AsyncEngine | None:
         password_file=settings.database_password_file,
         host=settings.database_host,
         database=settings.database_name,
+        sslmode=settings.database_sslmode,
+        sslrootcert=settings.database_sslrootcert,
     )
     if settings.process_role == "trading-runtime":
         return create_database_engine(
@@ -264,7 +267,7 @@ def build_database_engine(settings: AppSettings) -> AsyncEngine | None:
     if settings.process_role == "admin-web":
         # MB-07a ruling 40: admin-web giữ L1 khi disable/control; mọi chờ/treo có giới hạn.
         return create_database_engine(database_url, session_timeouts=admin_web_session_timeouts())
-    return create_database_engine(database_url)
+    return create_database_engine(database_url, session_timeouts=worker_session_timeouts())
 
 
 def build_scorer_history_database_engine(settings: AppSettings) -> AsyncEngine | None:
@@ -278,6 +281,8 @@ def build_scorer_history_database_engine(settings: AppSettings) -> AsyncEngine |
         password_file=settings.scorer_history_database_password_file,
         host=settings.database_host,
         database=settings.database_name,
+        sslmode=settings.database_sslmode,
+        sslrootcert=settings.database_sslrootcert,
     )
     return create_database_engine(database_url, session_timeouts=admin_web_session_timeouts())
 
@@ -295,6 +300,8 @@ def build_admin_report_reader_database_engine(settings: AppSettings) -> AsyncEng
         password_file=settings.admin_report_reader_database_password_file,
         host=settings.database_host,
         database=settings.database_name,
+        sslmode=settings.database_sslmode,
+        sslrootcert=settings.database_sslrootcert,
     )
     return create_database_engine(database_url, session_timeouts=admin_web_session_timeouts())
 

@@ -7733,3 +7733,23 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - PostgreSQL Compose E2E (`tests/e2e/test_wp07_telegram_signal.py`, `task-1230`): **1 passed in 310.94s** trên image mới (0 container E2E rò rỉ).
 - **Còn mở:** Thay đổi migration/setting/test vừa làm đang ở working tree cục bộ (chưa commit/push vì người dùng chưa yêu cầu push đợt bổ sung này).
 - **Đọc lại sau cập nhật:** Đã đọc lại mục memory vừa ghi và kiểm `git diff --check`.
+
+### 2026-12-02 — CRY-134 [SEC-04+05+06]: Migrator không-superuser, TLS DB & timeout/DDL log theo role
+
+- **Bối cảnh:** Hoàn thiện chuỗi bảo mật DB (`SEC-04` tách `crypidian_migrator` không phải superuser để chạy `alembic upgrade head`, `SEC-05` hỗ trợ TLS `verify-full` + `sslrootcert` bắt buộc ở `production` cùng `pg_hba.prod.conf`, `SEC-06` áp đặt `statement_timeout` / `lock_timeout` / `idle_in_transaction_session_timeout` theo role qua `ALTER ROLE ... SET ...`, `worker_session_timeouts()` và bật `log_statement=ddl`, `password_encryption=scram-sha-256` trên Postgres).
+- **Thay đổi triển khai:**
+  - `scripts/prepare_local_secrets.py`, `scripts/provision_database_roles.py`: thêm secret `database_migrator_password`; cấu hình `crypidian_migrator` (`NOSUPERUSER NOCREATEDB CREATEROLE NOBYPASSRLS`, `createrole_self_grant = 'set, inherit'`), cấp quyền database & ownership `schema public`; cấu hình `ROLE_SESSION_TIMEOUTS` + `DEFAULT_WORKER_TIMEOUTS` cho toàn bộ 16 role trong `PROCESS_ROLES`.
+  - `src/trading_bot/adapters/database/engine.py`, `src/trading_bot/config/settings.py`, `src/trading_bot/app.py`: bổ sung `sslmode` & `sslrootcert` vào `database_url_from_secret`, validator `validate_production_database_tls` bắt buộc `verify-full` và `database_sslrootcert` khi `app_env == "production"`, thêm `worker_session_timeouts()` và truyền `sslmode`/`sslrootcert` ở `create_app`.
+  - `compose.yaml`, `infra/postgres/pg_hba.prod.conf`: bật `log_statement=ddl` và `password_encryption=scram-sha-256` cho `postgres`, chuyển `migrator` sang `crypidian_migrator` + secret riêng; tạo mẫu `pg_hba.prod.conf` (`hostssl ... scram-sha-256`, `hostnossl ... reject`).
+  - `migrations/env.py`, `migrations/versions/f0a2c4e6b8d4_wp06_admin_web_least_privilege.py`, `migrations/versions/a9c7e5f3d1b2_merge_wp06_wp07_heads.py`, `migrations/versions/f6c8e0a2b4da_wp06_paper_entry_block_source.py`: hỗ trợ `TRADING_BOT_DATABASE_SSLMODE` / `TRADING_BOT_DATABASE_SSLROOTCERT`; tạm cấp và thu hồi `CREATE ON SCHEMA public` trong transaction migrate của PostgreSQL để các role `NOLOGIN` nhận ownership function mà không giữ quyền `CREATE`; chuẩn hóa `grantor_name` (`crypidian_migrator` -> `crypidian_admin`), chỉ lock `pg_catalog` khi `rolsuper`, chỉ chạy `ALTER ROLE ... NOSUPERUSER` khi cờ role lệch, và loại trừ `crypidian_migrator` khi kiểm tra `pg_auth_members` của các guard role WP-06.
+  - Tests: `tests/unit/test_sec04_05_06_db_hardening.py`, `tests/e2e/test_sec04_05_06_db_hardening_e2e.py`.
+- **Lỗi gặp phải & cách xử lý:**
+  1. `permission denied for schema public` khi `ALTER FUNCTION ... OWNER TO <nologin_role>`: PostgreSQL yêu cầu target owner có `CREATE` trên schema `public` (bị thu hồi từ PostgreSQL 15+). Đã bọc `GRANT CREATE ON SCHEMA public TO PUBLIC` và `REVOKE CREATE ON SCHEMA public FROM PUBLIC` trong transaction `run_sync_migrations` của `migrations/env.py`.
+  2. `permission denied for function enqueue_expired_source_policy_events` khi `GRANT EXECUTE`: `createrole_self_grant = 'set'` thiếu `inherit`. Đã đổi thành `'set, inherit'` và loại trừ `crypidian_migrator` khỏi assertion `pg_auth_members` trong `a9c7e5f3d1b2` và `f6c8e0a2b4da`.
+  3. `permission denied for table pg_attribute` (`LOCK TABLE pg_catalog.*`) & `Only roles with the SUPERUSER attribute may change the SUPERUSER attribute` trong `f0a2c4e6b8d4`: non-superuser không thể khóa `pg_catalog` hoặc chạy `ALTER ROLE ... NOSUPERUSER`. Đã thêm kiểm tra `rolsuper` cho lock catalog và kiểm tra cờ role trước khi `ALTER ROLE`.
+- **Kiểm chứng cuối:**
+  - `ruff check` & `ruff format --check` (11 files): đạt (`All checks passed!`, `11 files already formatted`).
+  - `mypy` (`engine.py`, `settings.py`, `app.py`): `Success: no issues found in 3 source files`.
+  - Unit & regression (`test_sec04_05_06_db_hardening.py`, `test_db_role_least_privilege_migration.py`, `test_wp06_incident_eligibility_owner_migration.py`, `test_learning_paper_entry_block_source_migration.py`): **18 passed in 0.67s**.
+  - Compose E2E (`tests/e2e/test_sec04_05_06_db_hardening_e2e.py`): **1 passed in 19.52s** (0 skipped).
+- **Còn mở:** Không; sẵn sàng commit và push `origin/dev`, chuyển `CRY-134` sang `Done`.
