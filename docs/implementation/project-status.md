@@ -482,3 +482,7 @@ Hoàn thiện phần còn lại của `CRY-142`: thêm `verify_request_origin` /
 ### CRY-495 [SEC-04/GAP] — Đồng bộ `multibot_runtime_harness.py` với migrator `NOBYPASSRLS` — 02/12/2026
 
 Cập nhật `ComposeHarness.probe` trong `tests/e2e/multibot_runtime_harness.py` chuyển các lệnh probe `migrator` sang `db-provisioner` (`crypidian_admin` có `BYPASSRLS`), giữ `alembic upgrade head` chạy bằng `crypidian_migrator`. Kiểm chứng: `ruff check`/`format` đạt, Compose E2E `test_multibot_runtime_lease.py` **1 passed/100.86s**. Ghi nhận GAP mới: `bot_operations.py:145` đọc `max(bot_decision.created_at)` bằng `crypidian_admin_web` gây `503` ở `/admin/dashboard/bots/{id}/snapshot` sau `f0a2c4e6b8d4`.
+
+### CRY-496 [WP-06/GAP] — Sửa `bot_operations.py` không đọc `bot_decision` khi thiếu quyền `SELECT` — 02/12/2026
+
+Cập nhật `BotOperationsRepository.bot_runtime` trong `src/trading_bot/adapters/database/repositories/bot_operations.py` kiểm tra `has_table_privilege(CURRENT_USER, 'public.bot_decision', 'SELECT')` trên PostgreSQL và fallback `last_tick_at` sang `bot_runtime_state.heartbeat_at` dưới role `crypidian_admin_web`, khắc phục lỗi `503` tại `GET /admin/dashboard/bots/{id}/snapshot`. Kiểm chứng: `ruff` & `mypy` đạt, unit `test_cry496_bot_operations_least_privilege.py` **2 passed/0.76s**, E2E `test_admin_dashboard_live_snapshot_selection_polling_and_stale[interaction_viewport0]` **1 passed/95.34s**.

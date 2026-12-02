@@ -7843,3 +7843,17 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - Compose E2E (`tests/e2e/test_multibot_runtime_lease.py`): **1 passed in 100.86s** (0 skipped).
 - **GAP mới phát hiện khi chạy `test_admin_web_workflows.py`:** `src/trading_bot/adapters/database/repositories/bot_operations.py:145` (`bot_status`) truy vấn `SELECT max(bot_decision.created_at)` dưới role `crypidian_admin_web` (đã bị `f0a2c4e6b8d4` thu hồi `SELECT` trên `bot_decision`), gây `InsufficientPrivilege: permission denied for table bot_decision` và trả `503` ở `GET /admin/dashboard/bots/{id}/snapshot`. Đã tạo ticket GAP riêng để sửa `bot_operations.py` / `report_reader`.
 - **Còn mở:** Không cho `CRY-495`; chuyển `CRY-495` sang `Done`.
+
+### 2026-12-02 — CRY-496 [WP-06/GAP]: Sửa `bot_operations.py` đọc `bot_decision` dưới role `crypidian_admin_web`
+
+- **Bối cảnh:** `src/trading_bot/adapters/database/repositories/bot_operations.py:145` (`bot_runtime`) truy vấn trực tiếp `SELECT max(BotDecisionRecord.created_at)` dưới session của `crypidian_admin_web` (vốn đã bị migration `f0a2c4e6b8d4` thu hồi quyền `SELECT` trên `bot_decision`), gây `permission denied for table bot_decision` và trả `503` ở `GET /admin/dashboard/bots/{id}/snapshot`.
+- **Thay đổi triển khai:**
+  - `src/trading_bot/adapters/database/repositories/bot_operations.py`: kiểm tra `pg_catalog.has_table_privilege(CURRENT_USER, 'public.bot_decision', 'SELECT')` khi kết nối PostgreSQL; khi không có quyền `SELECT` (như `crypidian_admin_web`), fallback `last_tick_at` sang `bot_runtime_state.heartbeat_at` thay vì truy vấn bảng bị cấm.
+  - Tests: thêm `tests/unit/test_cry496_bot_operations_least_privilege.py`.
+- **Kiểm chứng cuối:**
+  - `ruff check` & `ruff format --check` (2 files): đạt (`All checks passed!`, `2 files already formatted`).
+  - `mypy` (`bot_operations.py`): `Success: no issues found in 1 source file`.
+  - Unit (`tests/unit/test_cry496_bot_operations_least_privilege.py`): **2 passed in 0.76s**.
+  - Compose E2E + Playwright (`tests/e2e/test_admin_web_workflows.py -k "test_admin_dashboard_live_snapshot_selection_polling_and_stale and interaction_viewport0"`): **1 passed, 6 deselected in 95.34s**.
+- **Ghi nhận ngoài phạm vi:** Khi chạy `test_admin_browser_session_navigation_accessibility_and_telegram_link[interaction_viewport0]`, toàn bộ luồng DB/auth/seed đã thông suốt nhưng chạm 1 lỗi UI touch-target tiền tồn tại ở trang `bot-detail` width `360px` (`input` height `18.39px < 44px`).
+- **Còn mở:** Không cho `CRY-496`; chuyển `CRY-496` sang `Done`.
