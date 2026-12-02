@@ -9,7 +9,33 @@ import sys
 import uuid
 from pathlib import Path
 
+import pytest
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
+_COPY_IGNORED = {
+    ".git",
+    ".env",
+    ".secrets",
+    ".superpowers",
+    ".venv",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+    "__pycache__",
+    "dist",
+    "build",
+}
+_DOCKER_ENVIRONMENT_KEYS = {
+    "PATH",
+    "HOME",
+    "DOCKER_HOST",
+    "DOCKER_CONTEXT",
+    "DOCKER_CONFIG",
+    "DOCKER_TLS",
+    "DOCKER_TLS_VERIFY",
+    "DOCKER_CERT_PATH",
+    "XDG_RUNTIME_DIR",
+}
 PAPER_SERVICES = (
     "admin-web",
     "trading-runtime",
@@ -25,10 +51,10 @@ def _available_port() -> int:
         return int(sock.getsockname()[1])
 
 
-def _run_setup(environment: dict[str, str]) -> subprocess.CompletedProcess[str]:
+def _run_setup(environment: dict[str, str], repo_root: Path) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        [sys.executable, str(REPO_ROOT / "scripts" / "setup_local.py")],
-        cwd=REPO_ROOT,
+        [sys.executable, str(repo_root / "scripts" / "setup_local.py")],
+        cwd=repo_root,
         env=environment,
         capture_output=True,
         text=True,
@@ -37,10 +63,12 @@ def _run_setup(environment: dict[str, str]) -> subprocess.CompletedProcess[str]:
     )
 
 
-def _compose(environment: dict[str, str], *arguments: str) -> subprocess.CompletedProcess[str]:
+def _compose(
+    environment: dict[str, str], repo_root: Path, *arguments: str
+) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         ["docker", "compose", "--profile", "paper", *arguments],
-        cwd=REPO_ROOT,
+        cwd=repo_root,
         env=environment,
         capture_output=True,
         text=True,
@@ -49,43 +77,65 @@ def _compose(environment: dict[str, str], *arguments: str) -> subprocess.Complet
     )
 
 
-def _compose_rows(environment: dict[str, str]) -> list[dict[str, object]]:
-    result = _compose(environment, "ps", "--all", "--format", "json")
+def _compose_rows(environment: dict[str, str], repo_root: Path) -> list[dict[str, object]]:
+    result = _compose(environment, repo_root, "ps", "--all", "--format", "json")
     assert result.returncode == 0, f"docker compose ps exited {result.returncode}"
     return [json.loads(line) for line in result.stdout.splitlines() if line.strip()]
 
 
-def _postgres_container_id(environment: dict[str, str]) -> str:
-    rows = _compose_rows(environment)
+def _postgres_container_id(environment: dict[str, str], repo_root: Path) -> str:
+    rows = _compose_rows(environment, repo_root)
     row = next(item for item in rows if item.get("Service") == "postgres")
     return str(row["ID"])
 
 
-def test_local_setup_creates_paper_stack_and_is_idempotent() -> None:
+def test_local_setup_creates_paper_stack_and_is_idempotent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     project_name = f"crypidian-local-setup-{uuid.uuid4().hex[:10]}"
-    environment = os.environ.copy()
+    monkeypatch.setenv("TRADING_BOT_DATABASE_PASSWORD", "local-setup-e2e-canary")
+    environment = {
+        key: value for key, value in os.environ.items() if key in _DOCKER_ENVIRONMENT_KEYS
+    }
     environment["COMPOSE_PROJECT_NAME"] = project_name
     environment["TRADING_BOT_WEB_PORT"] = str(_available_port())
+    repo_root = tmp_path / "repo"
+
+    def ignore_local_state(_directory: str, names: list[str]) -> set[str]:
+        return {
+            name
+            for name in names
+            if name in _COPY_IGNORED or (name.startswith(".env.") and name != ".env.example")
+        }
+
+    shutil.copytree(REPO_ROOT, repo_root, ignore=ignore_local_state)
+    assert "TRADING_BOT_DATABASE_PASSWORD" not in environment
+    assert not (repo_root / ".env").exists()
+    assert not (repo_root / ".secrets").exists()
 
     try:
-        first = _run_setup(environment)
+        first = _run_setup(environment, repo_root)
         assert first.returncode == 0, f"local setup exited {first.returncode}"
-        first_postgres_id = _postgres_container_id(environment)
+        first_postgres_id = _postgres_container_id(environment, repo_root)
 
-        second = _run_setup(environment)
+        second = _run_setup(environment, repo_root)
         assert second.returncode == 0, f"second local setup exited {second.returncode}"
-        assert _postgres_container_id(environment) == first_postgres_id
+        assert _postgres_container_id(environment, repo_root) == first_postgres_id
 
-        heads = _compose(environment, "run", "--rm", "--no-deps", "migrator", "alembic", "heads")
-        current = _compose(
-            environment, "run", "--rm", "--no-deps", "migrator", "alembic", "current"
+        heads = _compose(
+            environment, repo_root, "run", "--rm", "--no-deps", "migrator", "alembic", "heads"
         )
-        check = _compose(environment, "run", "--rm", "--no-deps", "migrator", "alembic", "check")
+        current = _compose(
+            environment, repo_root, "run", "--rm", "--no-deps", "migrator", "alembic", "current"
+        )
+        check = _compose(
+            environment, repo_root, "run", "--rm", "--no-deps", "migrator", "alembic", "check"
+        )
         assert heads.returncode == current.returncode == check.returncode == 0
         assert sum("(head)" in line for line in heads.stdout.splitlines()) == 1
         assert "(head)" in current.stdout
 
-        resolved_config = _compose(environment, "config", "--format", "json")
+        resolved_config = _compose(environment, repo_root, "config", "--format", "json")
         assert resolved_config.returncode == 0
         services = json.loads(resolved_config.stdout)["services"]
         assert all(
@@ -95,6 +145,7 @@ def test_local_setup_creates_paper_stack_and_is_idempotent() -> None:
 
         counts = _compose(
             environment,
+            repo_root,
             "exec",
             "-T",
             "postgres",
@@ -113,7 +164,7 @@ def test_local_setup_creates_paper_stack_and_is_idempotent() -> None:
         if shutil.which("docker") is not None:
             subprocess.run(
                 ["docker", "compose", "--profile", "paper", "down", "--volumes"],
-                cwd=REPO_ROOT,
+                cwd=repo_root,
                 env=environment,
                 capture_output=True,
                 text=True,

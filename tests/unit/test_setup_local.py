@@ -4,6 +4,7 @@ import importlib
 import json
 import os
 import stat
+import subprocess
 import sys
 from pathlib import Path
 from subprocess import CompletedProcess
@@ -93,24 +94,39 @@ def test_ensure_local_env_does_not_overwrite_file_created_during_race(
     subject = _subject()
     _make_repo(tmp_path, "TEMPLATE=value\n")
     env_file = tmp_path / ".env"
-    real_open = os.open
+    real_link = os.link
     wrote_racer = False
 
-    def racing_open(
-        path: str | bytes | os.PathLike[str] | os.PathLike[bytes], flags: int, mode: int = 0o777
-    ) -> int:
+    def racing_link(
+        source: str | bytes | os.PathLike[str], destination: str | bytes | os.PathLike[str]
+    ) -> None:
         nonlocal wrote_racer
-        if Path(path) == env_file and not wrote_racer:
+        if Path(destination) == env_file and not wrote_racer:
             wrote_racer = True
-            descriptor = real_open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-            with os.fdopen(descriptor, "wb") as stream:
-                stream.write(b"OTHER_WRITER=value\n")
-        return real_open(path, flags, mode)
+            env_file.write_bytes(b"OTHER_WRITER=value\n")
+        real_link(source, destination)
 
-    monkeypatch.setattr(subject.os, "open", racing_open)
+    monkeypatch.setattr(subject.os, "link", racing_link)
 
     assert subject.ensure_local_env(tmp_path) is False
     assert env_file.read_bytes() == b"OTHER_WRITER=value\n"
+
+
+def test_ensure_local_env_cleans_temporary_file_after_write_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    subject = _subject()
+    _make_repo(tmp_path, "TRADING_BOT_APP_ENV=local\n")
+
+    def fail_fchmod(descriptor: int, mode: int) -> None:
+        raise OSError("permission denied")
+
+    monkeypatch.setattr(subject.os, "fchmod", fail_fchmod)
+    with pytest.raises(subject.SetupError):
+        subject.ensure_local_env(tmp_path)
+
+    assert not (tmp_path / ".env").exists()
+    assert list(tmp_path.glob(".env.*.tmp")) == []
 
 
 def test_read_compose_services_parses_json_lines_and_rejects_invalid_lines() -> None:
@@ -128,6 +144,35 @@ def test_read_compose_services_parses_json_lines_and_rejects_invalid_lines() -> 
     assert parsed["postgres"][0].health == "healthy"
     with pytest.raises(subject.SetupError, match="JSON"):
         subject.read_compose_services("not-json")
+
+
+def test_read_compose_services_rejects_wrong_health_and_exit_code_types() -> None:
+    subject = _subject()
+
+    for invalid_health in ({}, [], False, None):
+        with pytest.raises(subject.SetupError, match="postgres"):
+            subject.read_compose_services(
+                json.dumps(
+                    {
+                        "Service": "postgres",
+                        "State": "running",
+                        "Health": invalid_health,
+                        "ExitCode": 0,
+                    }
+                )
+            )
+
+    with pytest.raises(subject.SetupError, match="migrator"):
+        subject.read_compose_services(
+            json.dumps(
+                {
+                    "Service": "migrator",
+                    "State": "exited",
+                    "Health": "",
+                    "ExitCode": "0",
+                }
+            )
+        )
 
 
 def test_check_local_services_requires_all_paper_services_and_successful_one_shots() -> None:
@@ -221,6 +266,24 @@ def test_run_setup_refuses_root_without_compose_before_writing_env(
     assert commands == []
 
 
+def test_main_uses_current_directory_and_refuses_outside_repo(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    subject = _subject()
+    monkeypatch.chdir(tmp_path)
+    received_roots: list[Path] = []
+
+    def reject_root(repo_root: Path, **kwargs: Any) -> None:
+        received_roots.append(repo_root)
+        raise subject.SetupError("bad repository root")
+
+    monkeypatch.setattr(subject, "run_setup", reject_root)
+
+    assert subject.main() == 1
+    assert received_roots == [tmp_path.resolve()]
+    assert not (tmp_path / ".env").exists()
+
+
 def test_run_setup_stops_before_up_when_config_validation_fails(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -241,6 +304,35 @@ def test_run_setup_stops_before_up_when_config_validation_fails(
     assert "compose" in str(captured.value).lower()
     assert "compose-canary-secret" not in str(captured.value)
     assert not any("up" in command for command in commands)
+
+
+def test_run_setup_reports_failed_migrator_after_compose_up_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    subject = _subject()
+    _make_repo(tmp_path)
+    secret = "compose-canary-secret"
+
+    def runner(args: list[str], **kwargs: Any) -> CompletedProcess[str]:
+        if "up" in args:
+            return CompletedProcess(args, 1, secret, "migration failed")
+        if "ps" in args:
+            rows = _healthy_services().splitlines()
+            rows = [
+                _status("migrator", "exited", exit_code=2)
+                if '"Service": "migrator"' in row
+                else row
+                for row in rows
+            ]
+            return CompletedProcess(args, 0, "\n".join(rows), "")
+        return CompletedProcess(args, 0, "", "")
+
+    with pytest.raises(subject.SetupError) as captured:
+        subject.run_setup(tmp_path, runner=runner, sleep=lambda _: None)
+
+    assert "migrator" in str(captured.value)
+    assert "2" in str(captured.value)
+    assert secret not in str(captured.value)
 
 
 def test_run_setup_times_out_with_missing_or_unhealthy_service(
@@ -273,6 +365,45 @@ def test_run_setup_times_out_with_missing_or_unhealthy_service(
             timeout_seconds=3,
             poll_seconds=2,
         )
+
+
+def test_run_setup_bounds_compose_ps_timeout_and_names_waiting_services(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    subject = _subject()
+    _make_repo(tmp_path)
+    observed_timeouts: list[float | None] = []
+
+    def runner(args: list[str], **kwargs: Any) -> CompletedProcess[str]:
+        if "ps" in args:
+            observed_timeouts.append(kwargs.get("timeout"))
+            raise subprocess.TimeoutExpired(args, kwargs.get("timeout"))
+        return CompletedProcess(args, 0, "", "")
+
+    monkeypatch.setattr(subject.time, "monotonic", lambda: 0.0)
+    with pytest.raises(subject.SetupError, match="postgres"):
+        subject.run_setup(tmp_path, runner=runner, sleep=lambda _: None, timeout_seconds=3)
+
+    assert observed_timeouts == [3]
+
+
+def test_run_setup_rejects_ready_snapshot_returned_after_deadline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    subject = _subject()
+    _make_repo(tmp_path)
+    elapsed = 0.0
+
+    def runner(args: list[str], **kwargs: Any) -> CompletedProcess[str]:
+        nonlocal elapsed
+        if "ps" in args:
+            elapsed = 4.0
+            return CompletedProcess(args, 0, _healthy_services(), "")
+        return CompletedProcess(args, 0, "", "")
+
+    monkeypatch.setattr(subject.time, "monotonic", lambda: elapsed)
+    with pytest.raises(subject.SetupError, match="thời gian chờ"):
+        subject.run_setup(tmp_path, runner=runner, sleep=lambda _: None, timeout_seconds=3)
 
 
 def test_setup_error_never_includes_compose_output_or_secret(

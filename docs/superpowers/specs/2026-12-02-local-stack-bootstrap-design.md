@@ -25,12 +25,12 @@ Các giá trị mặc định phải lấy từ `.env.example`, `compose.yaml` v
 
 ## Luồng đề xuất
 
-1. Xác định thư mục gốc repo bằng `compose.yaml` và `.env.example`; dừng với lỗi hướng dẫn nếu gọi từ nơi không thuộc repo.
-2. Nếu `.env` chưa tồn tại, tạo bản local từ `.env.example` theo cách không ghi đè và dùng quyền tệp `0600`. Nếu `.env` đã có, giữ nguyên byte và mode.
+1. Dùng thư mục làm việc hiện tại làm gốc repo; xác nhận có `compose.yaml` và `.env.example` trước mọi thay đổi. Nếu gọi lệnh từ nơi không phải repo, dừng với lỗi hướng dẫn.
+2. Nếu `.env` chưa tồn tại, ghi `.env.example` vào tệp tạm quyền `0600`, flush/fsync rồi tạo liên kết đích độc quyền để không thay thế file được tạo đồng thời. Nếu thao tác ghi lỗi, dọn tệp tạm và không để lại `.env` dở dang. Nếu `.env` đã có, giữ nguyên byte và mode.
 3. Gọi `prepare_local_secrets.py` bằng cùng Python interpreter. Chỉ bổ sung giá trị secret còn thiếu; giữ nguyên giá trị đã có, ép quyền thư mục/tệp về `0700`/`0600` và tạo lại `garage.env` từ khóa Garage hiện có; không in giá trị bí mật.
 4. Chạy `docker compose --profile paper config --quiet`; nếu cấu hình không hợp lệ thì dừng trước khi tạo hoặc khởi động container.
 5. Chạy `docker compose --profile paper up --detach --build` để dùng đúng topology PAPER đang được README hướng dẫn.
-6. Theo dõi `docker compose --profile paper ps --all --format json` trong thời hạn hữu hạn. Xác nhận các service chạy dài trong profile PAPER khỏe mạnh; `db-provisioner`, `migrator` và `mfa-volume-provisioner` kết thúc với mã 0. Khi có lỗi hoặc hết hạn, báo service và trạng thái để người vận hành xem log; không tự `down` để giữ nguyên bằng chứng lỗi.
+6. Theo dõi `docker compose --profile paper ps --all --format json` trong thời hạn hữu hạn; mỗi lần gọi nhận timeout bằng thời gian còn lại và trạng thái chỉ được chấp nhận nếu trả về trước deadline. Xác nhận các service chạy dài trong profile PAPER khỏe mạnh; `db-provisioner`, `migrator` và `mfa-volume-provisioner` kết thúc với mã 0. Nếu `up` lỗi, thử đọc một snapshot có timeout để chỉ ra service/exit code thất bại; nếu có lỗi hoặc hết hạn, báo service và trạng thái để người vận hành xem log. Không tự `down` để giữ nguyên bằng chứng lỗi.
 7. Khi thành công, in URL local, lệnh xem log/dừng stack và nhắc rằng khởi tạo Owner/MFA là bước riêng theo README.
 
 Tên project Compose có thể lấy theo cơ chế chuẩn của Compose (bao gồm `COMPOSE_PROJECT_NAME`); không tự xóa container, network, volume hay dữ liệu hiện có. Chỉ tạo tệp `.env` khi chưa có; không sửa file cấu hình đã được người vận hành tùy chỉnh. Helper secret giữ giá trị secret đã có nhưng chủ động chuẩn hóa quyền file theo chính sách hiện hành.
@@ -52,8 +52,8 @@ Tên project Compose có thể lấy theo cơ chế chuẩn của Compose (bao g
 
 ## Kiểm chứng và nghiệm thu
 
-- Unit test cho từ chối thư mục không phải gốc repo trước khi ghi file, khởi tạo `.env` chỉ khi thiếu, giữ nguyên `.env` đã có, thứ tự các lệnh, fail-fast, trạng thái thành công/lỗi của service và không đưa secret vào output.
-- Compose E2E với project name riêng: chạy setup từ DB/volume mới, xác nhận service khởi tạo thành công, Alembic hiện đúng một head và schema không còn chênh lệch (`alembic check`); chạy lại xác nhận không tạo lại/xóa dữ liệu; kiểm tra PAPER mode và không có Owner/workspace/bot được seed.
+- Unit test cho từ chối thư mục hiện tại không phải gốc repo trước khi ghi file, khởi tạo `.env` không để lại file dở dang khi lỗi và không ghi đè file xuất hiện đồng thời, parser từ chối dữ liệu sai kiểu, timeout giới hạn mỗi lần poll, chẩn đoán one-shot khi `up` lỗi, fail-fast và không đưa secret vào output.
+- Compose E2E với project name riêng và bản sao tạm của source đã loại `.env*` (trừ `.env.example`), `.secrets`, `.git`, cache/venv; chỉ truyền biến Docker cần thiết, không chuyển biến credential từ tiến trình cha. Chạy setup từ DB/volume mới, xác nhận service khởi tạo thành công, Alembic hiện đúng một head và schema không còn chênh lệch (`alembic check`); chạy lại xác nhận không tạo lại/xóa dữ liệu; kiểm tra PAPER mode và không có Owner/workspace/bot được seed.
 - README thay các lệnh khởi động thủ công bằng lệnh setup một bước, đồng thời giữ chỉ dẫn Owner/MFA, log, dừng, backup và reset có chủ đích.
 - Trước commit phải chạy unit và Compose E2E liên quan theo hướng dẫn repo; kết quả thật được ghi vào implementation memory và Itsaplan.
 

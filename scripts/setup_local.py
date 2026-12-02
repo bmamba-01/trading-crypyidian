@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -20,6 +21,7 @@ _RUNNING_SERVICES = (
 )
 _ONE_SHOT_SERVICES = ("mfa-volume-provisioner", "db-provisioner", "migrator")
 _COMPOSE = ("docker", "compose", "--profile", "paper")
+_START_FAILURE_STATUS_TIMEOUT_SECONDS = 10.0
 
 
 class SetupError(RuntimeError):
@@ -53,22 +55,31 @@ def ensure_local_env(repo_root: Path) -> bool:
     except OSError as exc:
         raise SetupError("Không đọc được tệp cấu hình mẫu `.env.example`.") from exc
 
+    temporary_path: Path | None = None
     try:
-        descriptor = os.open(env_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    except FileExistsError:
-        return False
-    except OSError as exc:
-        raise SetupError("Không thể tạo tệp cấu hình local `.env`.") from exc
-
-    try:
-        os.fchmod(descriptor, 0o600)
-        with os.fdopen(descriptor, "wb") as stream:
+        with tempfile.NamedTemporaryFile(
+            mode="wb", prefix=".env.", suffix=".tmp", dir=repo_root, delete=False
+        ) as stream:
+            temporary_path = Path(stream.name)
+            os.fchmod(stream.fileno(), 0o600)
             stream.write(content)
             stream.flush()
             os.fsync(stream.fileno())
+        try:
+            os.link(temporary_path, env_path)
+        except FileExistsError:
+            return False
+        return True
     except OSError as exc:
-        raise SetupError("Không thể ghi đầy đủ tệp cấu hình local `.env`.") from exc
-    return True
+        raise SetupError("Không thể tạo đầy đủ tệp cấu hình local `.env`.") from exc
+    finally:
+        if temporary_path is not None:
+            try:
+                temporary_path.unlink()
+            except FileNotFoundError:
+                pass
+            except OSError as exc:
+                raise SetupError("Không dọn được tệp cấu hình local tạm thời.") from exc
 
 
 def read_compose_services(output: str) -> dict[str, tuple[ComposeServiceState, ...]]:
@@ -86,16 +97,22 @@ def read_compose_services(output: str) -> dict[str, tuple[ComposeServiceState, .
 
         service = row.get("Service")
         state = row.get("State")
-        health = row.get("Health") or ""
+        health = row.get("Health", "")
         exit_code = row.get("ExitCode")
-        if not isinstance(service, str) or not service or not isinstance(state, str) or not state:
-            raise SetupError(f"Compose thiếu tên hoặc trạng thái service ở dòng {line_number}.")
+        if not isinstance(service, str) or not service:
+            raise SetupError(f"Compose thiếu tên service ở dòng {line_number}.")
+        if not isinstance(state, str) or not state:
+            raise SetupError(f"Compose thiếu trạng thái service {service} ở dòng {line_number}.")
         if not isinstance(health, str):
-            raise SetupError(f"Compose trả trạng thái health không hợp lệ ở dòng {line_number}.")
+            raise SetupError(
+                f"Compose trả trạng thái health không hợp lệ cho {service} ở dòng {line_number}."
+            )
         if exit_code is not None and (
             not isinstance(exit_code, int) or isinstance(exit_code, bool)
         ):
-            raise SetupError(f"Compose trả mã thoát không hợp lệ ở dòng {line_number}.")
+            raise SetupError(
+                f"Compose trả mã thoát không hợp lệ cho {service} ở dòng {line_number}."
+            )
 
         grouped.setdefault(service, []).append(
             ComposeServiceState(state=state.lower(), health=health.lower(), exit_code=exit_code)
@@ -150,15 +167,25 @@ def _run_step(
     repo_root: Path,
     runner: Callable[..., subprocess.CompletedProcess[str]],
     step: str,
+    *,
+    timeout_seconds: float | None = None,
+    timeout_message: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
     try:
+        options: dict[str, object] = {
+            "cwd": repo_root,
+            "capture_output": True,
+            "text": True,
+            "check": False,
+        }
+        if timeout_seconds is not None:
+            options["timeout"] = timeout_seconds
         result = runner(
             list(command),
-            cwd=repo_root,
-            capture_output=True,
-            text=True,
-            check=False,
+            **options,
         )
+    except subprocess.TimeoutExpired as exc:
+        raise SetupError(timeout_message or f"{step} hết thời gian chờ.") from exc
     except OSError as exc:
         raise SetupError(f"{step} không chạy được ({type(exc).__name__}).") from exc
     if result.returncode != 0:
@@ -206,14 +233,63 @@ def run_setup(
     print("Đang kiểm tra cấu hình Docker Compose PAPER…")
     _run_step((*_COMPOSE, "config", "--quiet"), root, runner, "Xác thực Compose")
 
+    status_command = (*_COMPOSE, "ps", "--all", "--format", "json")
     print("Đang dựng và khởi chạy stack PAPER local…")
-    _run_step((*_COMPOSE, "up", "--detach", "--build"), root, runner, "Khởi chạy Compose")
+    try:
+        _run_step((*_COMPOSE, "up", "--detach", "--build"), root, runner, "Khởi chạy Compose")
+    except SetupError as start_error:
+        try:
+            diagnostic = _run_step(
+                status_command,
+                root,
+                runner,
+                "Đọc trạng thái Compose sau lỗi khởi chạy",
+                timeout_seconds=min(_START_FAILURE_STATUS_TIMEOUT_SECONDS, float(timeout_seconds)),
+            )
+            diagnostic_assessment = check_local_services(read_compose_services(diagnostic.stdout))
+        except SetupError:
+            raise start_error from None
+        if diagnostic_assessment.failed:
+            details = "; ".join(diagnostic_assessment.failed)
+            raise SetupError(
+                f"{start_error} Stack PAPER có service lỗi: {details}."
+            ) from start_error
+        raise start_error
 
     deadline = time.monotonic() + timeout_seconds
-    status_command = (*_COMPOSE, "ps", "--all", "--format", "json")
+    assessment: ServiceAssessment | None = None
     while True:
-        status_result = _run_step(status_command, root, runner, "Đọc trạng thái Compose")
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            pending = assessment.pending if assessment is not None else ()
+            if not pending:
+                pending = tuple(
+                    f"{service}: chưa xác nhận trạng thái"
+                    for service in (*_RUNNING_SERVICES, *_ONE_SHOT_SERVICES)
+                )
+            raise SetupError(f"Hết thời gian chờ service PAPER: {'; '.join(pending)}.")
+        pending = (
+            assessment.pending
+            if assessment is not None
+            else tuple(
+                f"{service}: chưa xuất hiện trong Compose"
+                for service in (*_RUNNING_SERVICES, *_ONE_SHOT_SERVICES)
+            )
+        )
+        status_result = _run_step(
+            status_command,
+            root,
+            runner,
+            "Đọc trạng thái Compose",
+            timeout_seconds=remaining,
+            timeout_message=f"Hết thời gian chờ service PAPER: {'; '.join(pending)}.",
+        )
         assessment = check_local_services(read_compose_services(status_result.stdout))
+        if time.monotonic() >= deadline:
+            details = "; ".join(assessment.pending)
+            if assessment.ready:
+                details = "Compose chỉ trả trạng thái sẵn sàng sau thời hạn chờ"
+            raise SetupError(f"Hết thời gian chờ service PAPER: {details}.")
         if assessment.ready:
             break
         if assessment.failed:
@@ -238,8 +314,8 @@ def run_setup(
 
 
 def main() -> int:
-    """Chạy setup từ thư mục repo chứa script này."""
-    repo_root = Path(__file__).resolve().parents[1]
+    """Chạy setup từ thư mục repo hiện tại."""
+    repo_root = Path.cwd().resolve()
     try:
         run_setup(repo_root)
     except SetupError as exc:
