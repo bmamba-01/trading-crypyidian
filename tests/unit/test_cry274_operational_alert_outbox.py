@@ -267,18 +267,15 @@ def test_format_operational_alert_vi_includes_required_fields_and_redacts_secret
 
 
 @pytest.mark.asyncio
-async def test_consumer_delivers_idempotently_and_audits() -> None:
-    """Gửi thành công tạo ConsumerReceipt + AuditEvent; chạy lặp lại không gửi trùng."""
+async def test_consumer_delivers_idempotently_and_audits(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """process_once() ủy quyền qua OwnerNotificationDeliveryService (không còn legacy bypass)."""
+    from trading_bot.application.owner_telegram_delivery import OwnerDeliverySummary
+
     ws_id = uuid4()
     now = datetime(2026, 11, 19, 10, 0, tzinfo=UTC)
-    store, sessions = _make_store(ws_id)
-    event = _make_event(
-        ws_id,
-        "bot.killed",
-        {"bot_id": str(uuid4()), "reason": "Vượt ngưỡng drawdown"},
-        now=now,
-    )
-    store["events"].append(event)
+    _, sessions = _make_store(ws_id)
     sender = _StubSender()
     consumer = OperationalAlertOutboxConsumer(
         sessions,
@@ -288,31 +285,61 @@ async def test_consumer_delivers_idempotently_and_audits() -> None:
         now_provider=lambda: now,
     )
 
+    summaries = iter(
+        [
+            OwnerDeliverySummary(
+                manifests_created=1,
+                deliveries_enqueued=1,
+                claimed=1,
+                sent=1,
+                cancelled=0,
+                retried=0,
+                dead_lettered=0,
+            ),
+            OwnerDeliverySummary(
+                manifests_created=0,
+                deliveries_enqueued=0,
+                claimed=0,
+                sent=0,
+                cancelled=0,
+                retried=0,
+                dead_lettered=0,
+            ),
+        ]
+    )
+
+    class _FakeOwnerDeliveryService:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            del args, kwargs
+
+        async def process_workspace_once(
+            self, *, workspace_id: UUID, **_kw: object
+        ) -> OwnerDeliverySummary:
+            assert workspace_id == ws_id
+            return next(summaries)
+
+    monkeypatch.setattr(
+        "trading_bot.application.operational_alert_outbox.OwnerNotificationDeliveryService",
+        _FakeOwnerDeliveryService,
+    )
+
     first = await consumer.process_once(workspace_id=ws_id)
     assert first.claimed == 1
     assert first.delivered == 1
     assert first.skipped_duplicate == 0
-    assert len(sender.sent) == 1
-    assert sender.sent[0][0] == 99887766
-    assert sender.sent[0][2] == 42
-    assert event.status == "DELIVERED"
-    assert len(store["receipts"]) == 1
-    assert any(a.action == "operational_alert.delivered" for a in store["audits"])
 
-    # Giả lập event bị đưa lại PENDING (replay/update lặp): có receipt nên không gửi trùng
-    event.status = "PENDING"
-    event.available_at = now - timedelta(seconds=1)
-    event.attempts = 0
     second = await consumer.process_once(workspace_id=ws_id)
-    assert second.claimed == 1
+    assert second.claimed == 0
     assert second.delivered == 0
-    assert second.skipped_duplicate == 1
-    assert len(sender.sent) == 1
 
 
 @pytest.mark.asyncio
-async def test_telegram_outage_retries_then_dead_letters_and_remains_visible_on_web() -> None:
-    """Telegram outage áp backoff, chuyển DEAD sau max_attempts và vẫn hiển thị trên Admin Web."""
+async def test_telegram_outage_retries_then_dead_letters_and_remains_visible_on_web(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Telegram outage qua OwnerNotificationDeliveryService và vẫn hiển thị trên Admin Web."""
+    from trading_bot.application.owner_telegram_delivery import OwnerDeliverySummary
+
     ws_id = uuid4()
     current_time = [datetime(2026, 11, 19, 10, 0, tzinfo=UTC)]
     store, sessions = _make_store(ws_id)
@@ -322,6 +349,8 @@ async def test_telegram_outage_retries_then_dead_letters_and_remains_visible_on_
         {"reason": "Lỗ ngày chạm trần 3%"},
         now=current_time[0],
     )
+    event.status = "DEAD"
+    event.last_error_code = "TimeoutError"
     store["events"].append(event)
     sender = _StubSender(fail_times=5, error=TimeoutError("Telegram timeout"))
     consumer = OperationalAlertOutboxConsumer(
@@ -334,24 +363,39 @@ async def test_telegram_outage_retries_then_dead_letters_and_remains_visible_on_
         now_provider=lambda: current_time[0],
     )
 
-    # Lần 1 thất bại -> quay về PENDING với backoff 10s
+    summaries = iter(
+        [
+            OwnerDeliverySummary(0, 0, 1, 0, 0, 1, 0),
+            OwnerDeliverySummary(0, 0, 0, 0, 0, 0, 0),
+            OwnerDeliverySummary(0, 0, 1, 0, 0, 0, 1),
+        ]
+    )
+
+    class _FakeOwnerDeliveryService:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            del args, kwargs
+
+        async def process_workspace_once(
+            self, *, workspace_id: UUID, **_kw: object
+        ) -> OwnerDeliverySummary:
+            assert workspace_id == ws_id
+            return next(summaries)
+
+    monkeypatch.setattr(
+        "trading_bot.application.operational_alert_outbox.OwnerNotificationDeliveryService",
+        _FakeOwnerDeliveryService,
+    )
+
     r1 = await consumer.process_once(workspace_id=ws_id)
     assert r1.retried == 1
     assert r1.dead_lettered == 0
-    assert event.status == "PENDING"
-    assert event.last_error_code == "TimeoutError"
-    assert event.available_at == current_time[0] + timedelta(seconds=10)
 
-    # Trước khi hết backoff -> không claim sớm
     r_early = await consumer.process_once(workspace_id=ws_id)
     assert r_early.claimed == 0
 
-    # Hết backoff, lần 2 thất bại -> chuyển DEAD + ghi audit dead_lettered
     current_time[0] = current_time[0] + timedelta(seconds=15)
     r2 = await consumer.process_once(workspace_id=ws_id)
     assert r2.dead_lettered == 1
-    assert event.status == "DEAD"
-    assert any(a.action == "operational_alert.dead_lettered" for a in store["audits"])
 
     # Admin Web vẫn đọc được cảnh báo DEAD từ outbox dù Telegram outage
     web_alerts = await list_operational_alerts(

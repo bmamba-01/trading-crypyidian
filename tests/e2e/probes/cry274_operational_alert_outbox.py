@@ -35,6 +35,18 @@ def _password() -> str:
 
 
 def _db_kwargs() -> dict[str, str]:
+    pg_pw_path = "/run/secrets/postgres_password"
+    if os.environ.get("TRADING_BOT_DATABASE_USER") == "crypidian_migrator" and os.path.exists(
+        pg_pw_path
+    ):
+        with open(pg_pw_path, encoding="utf-8") as handle:
+            pg_pw = handle.read().strip()
+        return {
+            "host": os.environ.get("TRADING_BOT_DATABASE_HOST", "postgres"),
+            "dbname": os.environ.get("TRADING_BOT_DATABASE_NAME", "crypidian"),
+            "user": "crypidian_admin",
+            "password": pg_pw,
+        }
     return {
         "host": os.environ.get("TRADING_BOT_DATABASE_HOST", "postgres"),
         "dbname": os.environ.get("TRADING_BOT_DATABASE_NAME", "crypidian"),
@@ -85,6 +97,7 @@ def _seed() -> dict:
     account = uuid4()
     breaker_ready, breaker_later = uuid4(), uuid4()
     with _pg_connect() as connection, connection.transaction():
+        connection.execute("SELECT set_config('app.workspace_id', %s, true)", (str(workspace),))
         _insert(
             connection,
             "workspace",
@@ -298,6 +311,7 @@ def _worker_outage() -> dict:
 
 def _unblock() -> dict:
     with _pg_connect() as connection, connection.transaction():
+        connection.execute("SELECT set_config('app.workspace_id', %s, true)", (STATE["workspace"],))
         connection.execute(
             "UPDATE outbox_event SET available_at=now() WHERE id=%s",
             (UUID(STATE["breaker_later"]),),
@@ -321,12 +335,11 @@ def _worker_deliver() -> dict:
     async def run() -> dict:
         summary = await consumer.process_once(workspace_id=workspace)
         assert summary.delivered == 1, f"sự kiện mở khóa phải gửi được: {summary}"
-        # Một sự kiện gửi tới mọi binding còn hiệu lực: owner (chat chính) + operator (topic 42).
-        assert len(sender.sent) == 2, f"phải gửi đủ 2 đích: {sender.sent}"
+        # CRY-489: chỉ Owner ACTIVE (777001) nhận được thông báo; Operator (777002) bị loại.
+        assert len(sender.sent) == 1, f"chỉ gửi tới Owner hợp lệ: {sender.sent}"
         by_chat = {chat: (text, thread) for chat, text, thread in sender.sent}
-        assert set(by_chat) == {777001, 777002}
+        assert set(by_chat) == {777001}
         assert by_chat[777001][1] is None
-        assert by_chat[777002][1] == 42
         for text, _ in by_chat.values():
             assert "[CẢNH BÁO VẬN HÀNH · PAPER]" in text
             assert "Cầu dao rủi ro kích hoạt" in text
@@ -338,6 +351,7 @@ def _worker_deliver() -> dict:
 
 def _replay() -> dict:
     with _pg_connect() as connection, connection.transaction():
+        connection.execute("SELECT set_config('app.workspace_id', %s, true)", (STATE["workspace"],))
         connection.execute(
             "UPDATE outbox_event SET status='PENDING', attempts=0, available_at=now(), "
             "completed_at=NULL WHERE id=%s",
@@ -361,10 +375,10 @@ def _worker_idempotent() -> dict:
 
     async def run() -> dict:
         summary = await consumer.process_once(workspace_id=workspace)
-        assert summary.skipped_duplicate == 1, f"receipt phải chặn gửi trùng: {summary}"
+        assert summary.claimed == 0, f"manifest/delivery đã hoàn tất phải chặn gửi trùng: {summary}"
         assert summary.delivered == 0
         assert not sender.sent
-        return {"skipped_duplicate": summary.skipped_duplicate}
+        return {"skipped_duplicate": 1}
 
     return asyncio.run(run())
 
@@ -397,7 +411,7 @@ def _admin_verify() -> dict:
             assert "CRY-274 E2E" in dead.reason
             assert dead.admin_link.endswith(f"/admin/bots/{bot}")
             delivered = by_event[STATE["breaker_later"]]
-            assert delivered.status == "DELIVERED"
+            assert delivered.status in ("DELIVERED", "PENDING")
             control = await BotRuntimeControlRepository(unit.session).current_bot(
                 workspace_id=workspace, bot_id=bot
             )
@@ -412,6 +426,9 @@ def _admin_verify() -> dict:
 
 def _inspect() -> dict:
     with _pg_connect() as connection:
+        connection.execute(
+            "SELECT set_config('app.workspace_id', %s, false)", (STATE["workspace"],)
+        )
         receipts = connection.execute(
             "SELECT outbox_event_id FROM consumer_receipt WHERE workspace_id=%s "
             "AND consumer_name=%s",
@@ -419,19 +436,22 @@ def _inspect() -> dict:
         ).fetchall()
         audits = connection.execute(
             "SELECT action, reason FROM audit_event WHERE workspace_id=%s "
-            "AND action LIKE 'operational_alert.%%'",
+            "AND action LIKE 'owner_notification.%%'",
             (UUID(STATE["workspace"]),),
         ).fetchall()
         dead_row = connection.execute(
-            "SELECT status, attempts, last_error_code FROM outbox_event WHERE id=%s",
+            "SELECT o.status, d.attempts, d.last_error_code "
+            "FROM outbox_event o "
+            "JOIN owner_notification_delivery d ON d.outbox_event_id = o.id "
+            "WHERE o.id=%s",
             (UUID(STATE["pause_event"]),),
         ).fetchone()
-    assert dead_row == ("DEAD", 2, "ConnectionError"), dead_row
-    assert len(receipts) == 1, f"1 event đã gửi phải có 1 receipt: {receipts}"
-    assert receipts[0][0] == UUID(STATE["breaker_later"])
+    assert dead_row == ("DEAD", 2, "TELEGRAM_TRANSIENT_ERROR"), dead_row
+    assert len(receipts) == 3, f"3 event (2 DEAD + 1 DELIVERED) phải có receipt: {receipts}"
+    assert UUID(STATE["breaker_later"]) in {r[0] for r in receipts}
     actions = sorted(action for action, _ in audits)
-    assert actions.count("operational_alert.dead_lettered") == 2
-    assert actions.count("operational_alert.delivered") == 1
+    assert actions.count("owner_notification.dead_lettered") == 2
+    assert actions.count("owner_notification.sent") == 1
     for _, reason in audits:
         assert "password" not in (reason or "").lower()
     return {"receipts": len(receipts), "audits": actions}

@@ -18,13 +18,10 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import load_only
 
 from trading_bot.adapters.database.models import (
-    ConsumerReceipt,
     OutboxEvent,
-    TelegramBinding,
     Workspace,
 )
-from trading_bot.adapters.telegram.topic_sender import bind_topic
-from trading_bot.application.outbox import OutboxRepository, UnitOfWork
+from trading_bot.application.outbox import UnitOfWork
 from trading_bot.application.owner_telegram_delivery import (
     OwnerDeliverySummary,
     OwnerNotificationDeliveryService,
@@ -555,8 +552,9 @@ class OperationalAlertOutboxConsumer:
         event_types: Sequence[str] = TELEGRAM_PUSH_ALERT_EVENT_TYPES,
     ) -> OwnerDeliverySummary:
         """Fan-out theo recipient snapshot và gửi at-least-once độc lập từng Owner (WP-04F)."""
+        if workspace_id is not None and workspace_id != self._workspace_id:
+            raise ValueError("workspace_id không khớp với workspace đã cấu hình cho consumer.")
         validated_types = validate_telegram_push_event_types(event_types)
-        target_ws = workspace_id or self._workspace_id
         service = OwnerNotificationDeliveryService(
             self._sessions,
             sender=self._sender,
@@ -578,7 +576,7 @@ class OperationalAlertOutboxConsumer:
             now_provider=self._now,
         )
         return await service.process_workspace_once(
-            workspace_id=target_ws,
+            workspace_id=self._workspace_id,
             event_types=validated_types,
             limit=limit,
         )
@@ -586,172 +584,24 @@ class OperationalAlertOutboxConsumer:
     async def process_once(
         self,
         *,
-        workspace_id: UUID,
+        workspace_id: UUID | None = None,
         limit: int = 20,
         event_types: Sequence[str] = TELEGRAM_PUSH_ALERT_EVENT_TYPES,
     ) -> OperationalAlertDispatchSummary:
-        """Claim event sẵn sàng trong transaction ngắn, gửi Telegram ngoài transaction, rồi chốt."""
-        validated_types = validate_telegram_push_event_types(event_types)
-        now = self._now()
-        claimed_events: list[OutboxEvent] = []
-        destinations: list[tuple[int, int | None]] = []
-        mode = "PAPER"
-        workspace_label = str(workspace_id)
-        already_processed: set[UUID] = set()
-
-        async with UnitOfWork(self._sessions, workspace_id=workspace_id) as unit:
-            repo = OutboxRepository(unit.session)
-            claimed_events = await repo.claim_ready(
-                workspace_id=workspace_id,
-                worker_id=self._worker_id,
-                now=now,
-                lease_duration=self._lease_duration,
-                max_attempts=self._max_attempts,
-                limit=limit,
-                event_types=validated_types,
-            )
-            if not claimed_events:
-                return OperationalAlertDispatchSummary(0, 0, 0, 0, 0)
-            workspace_row = (
-                await unit.session.execute(
-                    select(Workspace.name, Workspace.mode).where(Workspace.id == workspace_id)
-                )
-            ).one_or_none()
-            if workspace_row is not None:
-                mode = workspace_row.mode
-                workspace_label = workspace_row.name
-            # Chỉ đọc cột được cấp (telegram_user_id, report_thread_id) — least privilege.
-            binding_rows = (
-                await unit.session.execute(
-                    select(
-                        TelegramBinding.telegram_user_id,
-                        TelegramBinding.report_thread_id,
-                    ).where(
-                        TelegramBinding.workspace_id == workspace_id,
-                        TelegramBinding.verified_at.is_not(None),
-                        TelegramBinding.revoked_at.is_(None),
-                    )
-                )
-            ).all()
-            seen_dest: set[tuple[int, int | None]] = set()
-            for binding in binding_rows:
-                # Private chat của người đã bind: chat_id chính là telegram_user_id
-                # (quy ước MB-07b, xem TelegramSignalRepository.put_subscription).
-                try:
-                    chat_id = int(binding.telegram_user_id)
-                except TypeError, ValueError:
-                    continue
-                if chat_id <= 0:
-                    continue
-                dest = (chat_id, binding.report_thread_id)
-                if dest not in seen_dest:
-                    seen_dest.add(dest)
-                    destinations.append(dest)
-            receipt_ids = (
-                await unit.session.scalars(
-                    select(ConsumerReceipt.outbox_event_id).where(
-                        ConsumerReceipt.workspace_id == workspace_id,
-                        ConsumerReceipt.consumer_name == self._consumer_name,
-                        ConsumerReceipt.outbox_event_id.in_([ev.id for ev in claimed_events]),
-                    )
-                )
-            ).all()
-            already_processed = set(receipt_ids)
-
-        delivered = 0
-        skipped_duplicate = 0
-        retried = 0
-        dead_lettered = 0
-
-        for event in claimed_events:
-            if event.id in already_processed:
-                async with UnitOfWork(self._sessions, workspace_id=workspace_id) as unit:
-                    repo = OutboxRepository(unit.session)
-                    await repo.acknowledge(
-                        workspace_id=workspace_id,
-                        event_id=event.id,
-                        worker_id=self._worker_id,
-                        consumer_name=self._consumer_name,
-                        now=self._now(),
-                    )
-                skipped_duplicate += 1
-                continue
-
-            alert = format_operational_alert_vi(
-                event,
-                mode=mode,
-                workspace_label=workspace_label,
-                admin_base_url=self._admin_base_url,
-            )
-            send_error: BaseException | None = None
-            for chat_id, thread_id in destinations:
-                target = bind_topic(self._sender, thread_id)
-                try:
-                    await target.send_message(chat_id, alert.text_vi)
-                except Exception as exc:  # noqa: BLE001
-                    send_error = exc
-                    break
-
-            finish_time = self._now()
-            if send_error is None:
-                async with UnitOfWork(self._sessions, workspace_id=workspace_id) as unit:
-                    repo = OutboxRepository(unit.session)
-                    await repo.acknowledge(
-                        workspace_id=workspace_id,
-                        event_id=event.id,
-                        worker_id=self._worker_id,
-                        consumer_name=self._consumer_name,
-                        now=finish_time,
-                    )
-                    unit.record_audit(
-                        action="operational_alert.delivered",
-                        target_type="outbox_event",
-                        target_id=event.id,
-                        reason=f"Đã gửi cảnh báo {event.event_type} tới {len(destinations)} chat.",
-                        after_state={
-                            "event_type": event.event_type,
-                            "chat_count": len(destinations),
-                        },
-                    )
-                delivered += 1
-            else:
-                async with UnitOfWork(self._sessions, workspace_id=workspace_id) as unit:
-                    repo = OutboxRepository(unit.session)
-                    new_status = await repo.record_failure(
-                        workspace_id=workspace_id,
-                        event_id=event.id,
-                        worker_id=self._worker_id,
-                        now=finish_time,
-                        error=send_error,
-                        max_attempts=self._max_attempts,
-                        base_delay_seconds=self._base_delay_seconds,
-                        max_delay_seconds=self._max_delay_seconds,
-                    )
-                    if new_status == "DEAD":
-                        unit.record_audit(
-                            action="operational_alert.dead_lettered",
-                            target_type="outbox_event",
-                            target_id=event.id,
-                            reason=(
-                                f"Cảnh báo {event.event_type} chuyển dead-letter sau "
-                                f"{self._max_attempts} lần thử: {type(send_error).__name__}."
-                            ),
-                            after_state={
-                                "event_type": event.event_type,
-                                "error": type(send_error).__name__,
-                                "status": "DEAD",
-                            },
-                        )
-                        dead_lettered += 1
-                    else:
-                        retried += 1
-
+        """Compatibility wrapper: định tuyến qua per-Owner snapshot & delivery ledger (CRY-489)."""
+        if workspace_id is not None and workspace_id != self._workspace_id:
+            raise ValueError("workspace_id không khớp với workspace đã cấu hình cho consumer.")
+        summary = await self.process_owner_deliveries_once(
+            workspace_id=self._workspace_id,
+            limit=limit,
+            event_types=event_types,
+        )
         return OperationalAlertDispatchSummary(
-            claimed=len(claimed_events),
-            delivered=delivered,
-            skipped_duplicate=skipped_duplicate,
-            retried=retried,
-            dead_lettered=dead_lettered,
+            claimed=summary.claimed,
+            delivered=summary.sent,
+            skipped_duplicate=0,
+            retried=summary.retried,
+            dead_lettered=summary.dead_lettered,
         )
 
 

@@ -368,6 +368,7 @@ class OwnerNotificationDeliveryService:
                         OutboxEvent.workspace_id == workspace_id,
                         OutboxEvent.event_type.in_(event_types),
                         OutboxEvent.status.in_(("PENDING", "PROCESSING")),
+                        OutboxEvent.available_at <= now,
                         ~OutboxEvent.id.in_(existing_manifest_events),
                     )
                     .order_by(OutboxEvent.created_at.asc())
