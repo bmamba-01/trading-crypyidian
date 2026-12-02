@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 from uuid import UUID
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict
 
 if TYPE_CHECKING:
@@ -41,19 +41,6 @@ _LIVE_EVENT_KINDS = frozenset(_LIVE_EVENT_ORDER)
 
 def _split_csv(value: str) -> tuple[str, ...]:
     return tuple(item.strip() for item in value.split(",") if item.strip())
-
-
-def _parse_workspace_uuid_list(value: str) -> tuple[UUID, ...]:
-    tokens = _split_csv(value)
-    try:
-        workspace_ids = tuple(UUID(token) for token in tokens)
-    except ValueError as error:
-        raise ValueError("owner_notification_workspace_ids phải gồm UUID hợp lệ.") from error
-    if any(workspace_id.int == 0 for workspace_id in workspace_ids):
-        raise ValueError("owner_notification_workspace_ids không được chứa UUID toàn-0.")
-    if len(workspace_ids) != len(set(workspace_ids)):
-        raise ValueError("owner_notification_workspace_ids không được chứa workspace trùng.")
-    return workspace_ids
 
 
 class _PrefixedDotEnvSettingsSource(PydanticBaseSettingsSource):
@@ -128,11 +115,12 @@ class AppSettings(BaseSettings):
     database_password_file: Path | None = None
     database_host: str = "postgres"
     database_name: str = "crypidian"
+    database_sslmode: str | None = None
+    database_sslrootcert: Path | None = None
     runtime_workspace_id: UUID | None = None
     ingestion_workspace_id: UUID | None = None
     signal_workspace_id: UUID | None = None
-    # CSV allowlist cho Owner alert delivery; rỗng thì tương thích signal_workspace_id cũ.
-    owner_notification_workspace_ids: str = ""
+    signal_notification_workspace_ids: tuple[UUID, ...] = ()
     market_signal_workspace_id: UUID | None = None
     learning_training_workspace_id: UUID | None = None
     learning_training_worker_poll_seconds: float = Field(default=5.0, gt=0, le=300)
@@ -538,16 +526,6 @@ class AppSettings(BaseSettings):
         enabled = set(_split_csv(self.ingestion_live_events))
         return tuple(kind for kind in _LIVE_EVENT_ORDER if kind in enabled)
 
-    @property
-    def owner_notification_workspaces(self) -> tuple[UUID, ...]:
-        """Danh sách workspace alert đã cấu hình; mặc định giữ một workspace cũ."""
-        if self.process_role != "signal-worker":
-            return ()
-        configured = _parse_workspace_uuid_list(self.owner_notification_workspace_ids)
-        if configured:
-            return configured
-        return (self.signal_workspace_id,) if self.signal_workspace_id is not None else ()
-
     @model_validator(mode="after")
     def validate_signal_worker_identity(self) -> AppSettings:
         """Buộc signal worker có workspace riêng và tham chiếu/tệp token Bot API."""
@@ -563,9 +541,6 @@ class AppSettings(BaseSettings):
         if self.process_role == "signal-worker":
             if self.signal_workspace_id is None:
                 raise ValueError("signal-worker cần signal_workspace_id từ deployment environment.")
-            if self.signal_workspace_id.int == 0:
-                raise ValueError("signal-worker không được dùng signal_workspace_id UUID toàn-0.")
-            _parse_workspace_uuid_list(self.owner_notification_workspace_ids)
             if (
                 not self.signal_worker_local_recording_sender
                 and self.telegram_bot_token_file is None
@@ -576,9 +551,9 @@ class AppSettings(BaseSettings):
                 )
         elif self.signal_workspace_id is not None:
             raise ValueError("signal_workspace_id chỉ dành cho process_role signal-worker.")
-        elif self.owner_notification_workspace_ids.strip():
+        if self.process_role != "signal-worker" and self.signal_notification_workspace_ids:
             raise ValueError(
-                "owner_notification_workspace_ids chỉ dành cho process_role signal-worker."
+                "signal_notification_workspace_ids chỉ dành cho process_role signal-worker."
             )
         if 0 < self.telegram_report_interval_minutes < 15:
             raise ValueError("telegram_report_interval_minutes phải là 0 (tắt) hoặc ≥ 15 phút.")
@@ -591,6 +566,50 @@ class AppSettings(BaseSettings):
                 "signal_worker_chat_max_messages_per_hour cho mỗi chat."
             )
         return self
+
+    @field_validator("signal_notification_workspace_ids", mode="before")
+    @classmethod
+    def _parse_signal_notification_workspace_ids(cls, raw: object) -> tuple[UUID, ...]:
+        if raw is None or raw == "" or raw == () or raw == []:
+            return ()
+        if isinstance(raw, str):
+            stripped = raw.strip()
+            if not stripped:
+                return ()
+            items: list[object] = [part.strip() for part in stripped.split(",")]
+        elif isinstance(raw, (list, tuple, set)):
+            items = list(raw)
+        else:
+            raise ValueError("signal_notification_workspace_ids phải là danh sách UUID.")
+
+        parsed: list[UUID] = []
+        seen: set[UUID] = set()
+        for item in items:
+            if item is None or (isinstance(item, str) and not item.strip()):
+                raise ValueError("signal_notification_workspace_ids không được chứa phần tử rỗng.")
+            try:
+                ws_id = item if isinstance(item, UUID) else UUID(str(item).strip())
+            except ValueError as exc:
+                raise ValueError(
+                    "signal_notification_workspace_ids chứa UUID không hợp lệ."
+                ) from exc
+            if ws_id.int == 0:
+                raise ValueError("signal_notification_workspace_ids không được chứa UUID 0.")
+            if ws_id in seen:
+                raise ValueError(
+                    "signal_notification_workspace_ids không được chứa workspace trùng lặp."
+                )
+            seen.add(ws_id)
+            parsed.append(ws_id)
+        return tuple(parsed)
+
+    def effective_signal_notification_workspace_ids(self) -> tuple[UUID, ...]:
+        """Danh sách workspace allowlist tường minh cho notification consumer (CRY-490)."""
+        if self.signal_notification_workspace_ids:
+            return self.signal_notification_workspace_ids
+        if self.signal_workspace_id is not None:
+            return (self.signal_workspace_id,)
+        return ()
 
     @model_validator(mode="after")
     def validate_market_signal_worker_identity(self) -> AppSettings:
@@ -749,4 +768,25 @@ class AppSettings(BaseSettings):
                 "learning_shadow_observer_workspace_id chỉ dành cho process_role "
                 "learning-shadow-observer."
             )
+        return self
+
+    @model_validator(mode="after")
+    def validate_production_database_tls(self) -> AppSettings:
+        """SEC-05: môi trường production bắt buộc TLS verify-full + sslrootcert khi nối DB."""
+        if self.app_env == "production":
+            if self.database_sslmode is not None and self.database_sslmode != "verify-full":
+                raise ValueError(
+                    "Môi trường production bắt buộc TRADING_BOT_DATABASE_SSLMODE=verify-full "
+                    "(không cho phép hạ cấp sslmode)."
+                )
+            if self.database_user is not None or self.database_password_file is not None:
+                if self.database_sslmode != "verify-full":
+                    raise ValueError(
+                        "Môi trường production bắt buộc TRADING_BOT_DATABASE_SSLMODE=verify-full."
+                    )
+                if self.database_sslrootcert is None:
+                    raise ValueError(
+                        "Môi trường production bắt buộc TRADING_BOT_DATABASE_SSLROOTCERT "
+                        "khi kết nối database."
+                    )
         return self

@@ -8,6 +8,7 @@ from pathlib import Path
 _DIRECTORY_MODE = 0o700
 _FILE_MODE = 0o600
 _DATABASE_ROLES: tuple[str, ...] = (
+    "migrator",
     "admin_web",
     "trading_runtime",
     "execution_gateway",

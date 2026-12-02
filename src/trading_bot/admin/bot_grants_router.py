@@ -27,6 +27,7 @@ class GrantBotPermissionRequest(BaseModel):
     reason: str = Field(min_length=1, max_length=500)
     expires_at: datetime | None = None
     permanent: bool = False
+    approval_id: UUID | None = None
 
 
 class RevokeBotPermissionRequest(BaseModel):
@@ -58,6 +59,11 @@ def _service(request: Request) -> BotGrantAdminService:
 
 
 def _raise_error(error: BotGrantAdminError) -> NoReturn:
+    if error.code is not None:
+        raise HTTPException(
+            status_code=error.status_code,
+            detail={"code": error.code, "message": error.message},
+        ) from error
     raise HTTPException(status_code=error.status_code, detail=error.message) from error
 
 
@@ -88,6 +94,7 @@ async def grant_bot_permission(
             reason=body.reason,
             expires_at=body.expires_at,
             permanent=body.permanent,
+            approval_id=body.approval_id,
             request_id=_request_id(request),
         )
     except BotGrantAdminError as error:

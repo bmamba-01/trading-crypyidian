@@ -9,7 +9,12 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 
 from trading_bot.auth.cookies import set_session_cookie
-from trading_bot.auth.dependencies import current_identity, raise_auth_failure, require_csrf
+from trading_bot.auth.dependencies import (
+    assert_same_origin,
+    current_identity,
+    raise_auth_failure,
+    require_csrf,
+)
 from trading_bot.auth.mfa_recovery import (
     DEFAULT_RECOVERY_CODE_COUNT,
     MAX_RECOVERY_CODE_COUNT,
@@ -175,6 +180,7 @@ async def recovery_login(
     limiter: Annotated[LoginRateLimiter, Depends(get_rate_limiter)],
 ) -> dict[str, object]:
     """Đăng nhập bằng mật khẩu + recovery code một lần (tiêu thụ nguyên tử `used_at`)."""
+    assert_same_origin(request)
     response.headers["Cache-Control"] = "no-store"
     normalized_email = body.email.strip().casefold()
     address = client_address(request)

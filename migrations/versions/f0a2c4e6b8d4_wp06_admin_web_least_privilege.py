@@ -716,14 +716,22 @@ def _lock_acl_catalogs(connection: sa.Connection) -> None:
     isolation: str = connection.exec_driver_sql("SHOW transaction_isolation").scalar_one()
     if isolation not in {"read committed", "read uncommitted"}:
         raise RuntimeError("WP06_CATALOG_READ_COMMITTED_REQUIRED")
-    connection.exec_driver_sql(
-        "LOCK TABLE pg_catalog.pg_attribute, pg_catalog.pg_auth_members, pg_catalog.pg_authid, "
-        "pg_catalog.pg_class, pg_catalog.pg_database, pg_catalog.pg_default_acl, "
-        "pg_catalog.pg_foreign_data_wrapper, pg_catalog.pg_foreign_server, pg_catalog.pg_language, "
-        "pg_catalog.pg_largeobject_metadata, pg_catalog.pg_namespace, pg_catalog.pg_parameter_acl, "
-        "pg_catalog.pg_proc, pg_catalog.pg_shdepend, pg_catalog.pg_tablespace, pg_catalog.pg_type "
-        "IN SHARE ROW EXCLUSIVE MODE"
+    is_superuser = bool(
+        connection.exec_driver_sql(
+            "SELECT rolsuper FROM pg_catalog.pg_roles WHERE rolname = CURRENT_USER"
+        ).scalar_one()
     )
+    if is_superuser:
+        connection.exec_driver_sql(
+            "LOCK TABLE pg_catalog.pg_attribute, pg_catalog.pg_auth_members, "
+            "pg_catalog.pg_authid, pg_catalog.pg_class, pg_catalog.pg_database, "
+            "pg_catalog.pg_default_acl, pg_catalog.pg_foreign_data_wrapper, "
+            "pg_catalog.pg_foreign_server, pg_catalog.pg_language, "
+            "pg_catalog.pg_largeobject_metadata, pg_catalog.pg_namespace, "
+            "pg_catalog.pg_parameter_acl, pg_catalog.pg_proc, pg_catalog.pg_shdepend, "
+            "pg_catalog.pg_tablespace, pg_catalog.pg_type "
+            "IN SHARE ROW EXCLUSIVE MODE"
+        )
     # PostgreSQL có thể nhả RowExclusiveLock của GRANT trước COMMIT. XID ghi vẫn giữ
     # ExclusiveLock, kể cả transaction đã PREPARE (pid NULL). Chỉ đợi tập XID hiện tại.
     connection.exec_driver_sql(
@@ -931,7 +939,9 @@ def _assert_expected_membership_options(rows: Iterable[Mapping[str, Any]]) -> No
             row["admin_option"],
             row["inherit_option"],
             row["set_option"],
-            row.get("grantor_name"),
+            "crypidian_admin"
+            if row.get("grantor_name") == "crypidian_migrator"
+            else row.get("grantor_name"),
         )
         for row in memberships
     )
@@ -940,6 +950,9 @@ def _assert_expected_membership_options(rows: Iterable[Mapping[str, Any]]) -> No
 
 
 def _admin_acl_manifest_key(row: Mapping[str, Any]) -> str:
+    normalized_row = dict(row)
+    if normalized_row.get("grantor_name") == "crypidian_migrator":
+        normalized_row["grantor_name"] = "crypidian_admin"
     fields = (
         "kind",
         "schema_name",
@@ -948,7 +961,7 @@ def _admin_acl_manifest_key(row: Mapping[str, Any]) -> str:
         "privilege_type",
         "grantor_name",
     )
-    return "|".join(str(row.get(field) or "") for field in fields)
+    return "|".join(str(normalized_row.get(field) or "") for field in fields)
 
 
 def _validate_admin_acl_rows(
@@ -1196,9 +1209,14 @@ def upgrade() -> None:
     _snapshot_and_move_direct_grants(connection, rows)
     op.execute(f"GRANT {SAFE_ROLE} TO {ADMIN} WITH INHERIT TRUE, SET FALSE, ADMIN FALSE")
     op.execute(f"REVOKE {APP_ROLE} FROM {ADMIN}")
-    op.execute(
-        f"ALTER ROLE {REPORT_READER} NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS"
-    )
+    report_reader_flags = connection.exec_driver_sql(
+        "SELECT rolsuper, rolbypassrls, rolinherit, rolcreatedb, rolcreaterole "
+        f"FROM pg_catalog.pg_roles WHERE rolname = '{REPORT_READER}'"
+    ).one()
+    if tuple(report_reader_flags) != (False, False, False, False, False):
+        op.execute(
+            f"ALTER ROLE {REPORT_READER} NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS"
+        )
     _configure_report_reader(connection)
     op.execute(
         f"GRANT SELECT ({_MANUAL_REPORT_READER_ACCOUNT_COLUMNS}) "

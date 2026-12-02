@@ -1,3 +1,4 @@
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import StrEnum
@@ -103,6 +104,18 @@ class Principal:
     mfa_verified_at: datetime
     mfa_method: MfaMethod | None = None
     session_id: UUID | None = None
+
+
+def permissions_for_roles(roles: Iterable[Role | str]) -> frozenset[Permission]:
+    """Tổng hợp tập quyền hiệu lực từ danh sách vai trò."""
+    effective: set[Permission] = set()
+    for item in roles:
+        try:
+            role = item if isinstance(item, Role) else Role(str(item).lower())
+        except ValueError:
+            continue
+        effective.update(ROLE_PERMISSIONS.get(role, frozenset()))
+    return frozenset(effective)
 
 
 def authorize(principal: Principal, permission: Permission, *, raise_error: bool = False) -> bool:

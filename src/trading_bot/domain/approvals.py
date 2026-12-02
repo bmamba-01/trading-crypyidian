@@ -45,6 +45,11 @@ from trading_bot.auth.policy import Permission
 LEGACY_UNBOUND_HASH = "LEGACY_UNBOUND"
 DEFAULT_CONFIG_APPROVAL_TTL = timedelta(hours=24)
 SHORT_RUNTIME_APPROVAL_TTL = timedelta(minutes=5)
+ACTION_ENVIRONMENT_DEMO_ENABLE = "environment.demo.enable"
+ACTION_ENVIRONMENT_LIVE_ENABLE = "environment.live.enable"
+ACTION_ACCOUNT_CREDENTIAL_BIND = "account.credential.bind"
+ACTION_MEMBER_INVITATION_CREATE = "member.invitation.create"
+ACTION_MEMBER_MFA_RESET = "member.mfa.reset"
 
 _SENSITIVE_KEY_MARKERS = (
     "secret",
@@ -267,6 +272,36 @@ _ACTION_POLICIES: dict[str, ApprovalActionPolicy] = {
         ttl=DEFAULT_CONFIG_APPROVAL_TTL,
         always_require_checker=True,
     ),
+    ACTION_ENVIRONMENT_DEMO_ENABLE: ApprovalActionPolicy(
+        action=ACTION_ENVIRONMENT_DEMO_ENABLE,
+        checker_permission=Permission.WORKSPACE_KILL,
+        ttl=SHORT_RUNTIME_APPROVAL_TTL,
+        always_require_checker=True,
+    ),
+    ACTION_ENVIRONMENT_LIVE_ENABLE: ApprovalActionPolicy(
+        action=ACTION_ENVIRONMENT_LIVE_ENABLE,
+        checker_permission=Permission.MEMBER_WRITE,
+        ttl=SHORT_RUNTIME_APPROVAL_TTL,
+        always_require_checker=True,
+    ),
+    ACTION_ACCOUNT_CREDENTIAL_BIND: ApprovalActionPolicy(
+        action=ACTION_ACCOUNT_CREDENTIAL_BIND,
+        checker_permission=Permission.SECRET_WRITE,
+        ttl=SHORT_RUNTIME_APPROVAL_TTL,
+        always_require_checker=True,
+    ),
+    ACTION_MEMBER_INVITATION_CREATE: ApprovalActionPolicy(
+        action=ACTION_MEMBER_INVITATION_CREATE,
+        checker_permission=Permission.MEMBER_WRITE,
+        ttl=DEFAULT_CONFIG_APPROVAL_TTL,
+        always_require_checker=True,
+    ),
+    ACTION_MEMBER_MFA_RESET: ApprovalActionPolicy(
+        action=ACTION_MEMBER_MFA_RESET,
+        checker_permission=Permission.MEMBER_WRITE,
+        ttl=SHORT_RUNTIME_APPROVAL_TTL,
+        always_require_checker=True,
+    ),
 }
 
 ALLOWED_APPROVAL_ACTIONS: frozenset[str] = frozenset(_ACTION_POLICIES.keys())
@@ -475,6 +510,19 @@ class ApprovalPolicy:
 
 
 __all__ = [
+    "ACTION_ACCOUNT_CREDENTIAL_BIND",
+    "ACTION_BOT_ENABLE",
+    "ACTION_BOT_GRANT_REVOKE",
+    "ACTION_BOT_GRANT_WRITE",
+    "ACTION_BOT_RUNTIME_RESUME",
+    "ACTION_BREAKER_RESUME",
+    "ACTION_ENVIRONMENT_DEMO_ENABLE",
+    "ACTION_ENVIRONMENT_LIVE_ENABLE",
+    "ACTION_MEMBER_INVITATION_CREATE",
+    "ACTION_MEMBER_MFA_RESET",
+    "ACTION_MEMBER_ROLE_WRITE",
+    "ACTION_WORKSPACE_FLATTEN_CONFIRM",
+    "ACTION_WORKSPACE_RUNTIME_RELEASE",
     "ALLOWED_APPROVAL_ACTIONS",
     "ALLOWED_STATUS_TRANSITIONS",
     "DEFAULT_CONFIG_APPROVAL_TTL",

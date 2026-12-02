@@ -147,12 +147,12 @@ def test_enqueue_protects_scope_and_sanitizes_extra_payload_recursively() -> Non
     payload = env.payload  # type: ignore[attr-defined]
     assert payload["workspace_id"] == str(workspace_id)
     assert payload["reason_code"] == "PUBLISHED"
-    assert payload["reason"] == "Công bố [LIÊN KẾT ĐÃ ẨN]"
+    assert payload["reason"] == "Công bố [ĐÃ ẨN URL]"
     assert "telegram_user_id" not in payload
     assert "api_token" not in payload
-    assert payload["external_url"] == "[LIÊN KẾT ĐÃ ẨN]"
+    assert payload["external_url"] == "[ĐÃ ẨN URL]"
     assert payload["details"] == {
-        "comment": "See [LIÊN KẾT ĐÃ ẨN]",
+        "comment": "See [ĐÃ ẨN URL]",
         "count": 3,
     }
     assert payload["version"] == 7
@@ -175,7 +175,7 @@ def test_formatter_removes_external_links_from_reason_but_keeps_admin_link() -> 
 
     assert "evil.example" not in message.text_vi
     assert "phish.test" not in message.text_vi
-    assert message.text_vi.count("[LIÊN KẾT ĐÃ ẨN]") == 3
+    assert message.text_vi.count("[ĐÃ ẨN URL]") == 3
     assert message.admin_link == "https://admin.example.test/admin/settings"
     assert message.admin_link in message.text_vi
 

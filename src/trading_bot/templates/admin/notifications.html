@@ -1,82 +1,87 @@
 {% extends "admin/base.html" %}
-{% block title %}Lịch sử thông báo · Crypidian{% endblock %}
+{% block title %}Lịch sử thông báo Owner · Crypidian{% endblock %}
 {% block head_extra %}<link rel="stylesheet" href="/static/pages/notifications.css">{% endblock %}
-{% block heading %}Lịch sử thông báo{% endblock %}
+{% block heading %}Lịch sử thông báo Owner{% endblock %}
 {% block content %}
-<div class="notification-page">
-  <p class="notification-page__lead">Sự kiện quan trọng của workspace và trạng thái gửi tới tài khoản Telegram của bạn.</p>
+<div class="notif-page">
+  <p class="ops-lead">Theo dõi các cảnh báo vận hành, thay đổi cấu hình, rủi ro, chiến lược và vòng đời phê duyệt trong workspace hiện tại cùng trạng thái gửi Telegram của riêng bạn.</p>
 
-  <section class="glass-card notification-panel" aria-label="Lọc lịch sử thông báo">
-    <form class="notification-filters" method="get" action="/admin/notifications">
-      <label class="notification-filter" for="notification-category">
-        <span>Nhóm sự kiện</span>
-        <select id="notification-category" name="category">
+  <section class="glass-card notif-card" aria-labelledby="notif-filter-heading">
+    <h2 id="notif-filter-heading" class="visually-hidden">Bộ lọc thông báo</h2>
+    <form method="get" action="/admin/notifications" class="notif-toolbar">
+      <div class="notif-field">
+        <label for="notif-category">Nhóm sự kiện</label>
+        <select id="notif-category" name="category">
           <option value="">Tất cả nhóm</option>
-          <option value="approval" {% if category == "approval" %}selected{% endif %}>Phê duyệt</option>
-          <option value="configuration" {% if category == "configuration" %}selected{% endif %}>Cấu hình & rủi ro</option>
-          <option value="strategy" {% if category == "strategy" %}selected{% endif %}>Chiến lược</option>
-          <option value="runtime" {% if category == "runtime" %}selected{% endif %}>Vận hành</option>
-        </select>
-      </label>
-      <label class="notification-filter" for="notification-delivery">
-        <span>Trạng thái Telegram</span>
-        <select id="notification-delivery" name="delivery_status">
-          <option value="">Tất cả trạng thái</option>
-          {% for value, label in [("PENDING", "Đang chờ gửi"), ("PROCESSING", "Đang gửi"), ("SENT", "Gửi thành công"), ("DEAD", "Gửi thất bại"), ("CANCELLED", "Đã hủy gửi"), ("NOT_SENT", "Không gửi Telegram"), ("NOT_TARGETED", "Không có delivery tới bạn")] %}
-          <option value="{{ value }}" {% if delivery_status == value %}selected{% endif %}>{{ label }}</option>
+          {% for cat in categories %}
+          <option value="{{ cat }}" {% if selected_category == cat %}selected{% endif %}>{{ category_labels.get(cat, cat) }}</option>
           {% endfor %}
         </select>
-      </label>
-      <button class="btn btn-primary notification-filter__submit" type="submit">
-        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg>
-        <span>Lọc</span>
-      </button>
-      {% if category or delivery_status %}<a class="notification-filter__reset" href="/admin/notifications">Xóa bộ lọc</a>{% endif %}
+      </div>
+      <div class="notif-field">
+        <label for="notif-status">Trạng thái gửi</label>
+        <select id="notif-status" name="delivery_status">
+          <option value="">Tất cả trạng thái</option>
+          {% for st in delivery_statuses %}
+          <option value="{{ st }}" {% if selected_status == st %}selected{% endif %}>{{ status_labels.get(st, st) }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="notif-field">
+        <label for="notif-limit">Số dòng / trang</label>
+        <select id="notif-limit" name="limit">
+          {% for size in (10, 20, 50, 100) %}
+          <option value="{{ size }}" {% if limit == size %}selected{% endif %}>{{ size }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="notif-actions">
+        <button type="submit" class="btn btn-primary">Lọc</button>
+        <a href="/admin/notifications" class="btn btn-secondary">Đặt lại</a>
+      </div>
     </form>
   </section>
 
-  <section class="notification-list" aria-label="Danh sách thông báo" aria-live="polite">
-    {% if items %}
-      {% for item in items %}
-      <article class="glass-card notification-row">
-        <span class="notification-row__icon notification-row__icon--{{ item.category }}" aria-hidden="true">
-          {% if item.category == "approval" %}<svg viewBox="0 0 24 24" focusable="false"><path d="m5 12 4 4L19 6"/><circle cx="12" cy="12" r="10"/></svg>
-          {% elif item.category == "strategy" %}<svg viewBox="0 0 24 24" focusable="false"><path d="m3 17 6-6 4 4 8-9"/><path d="M15 6h6v6"/></svg>
-          {% elif item.category == "configuration" %}<svg viewBox="0 0 24 24" focusable="false"><path d="M12 3v3m0 12v3M3 12h3m12 0h3M5.6 5.6l2.1 2.1m8.6 8.6 2.1 2.1m0-12.8-2.1 2.1m-8.6 8.6-2.1 2.1"/><circle cx="12" cy="12" r="4"/></svg>
-          {% else %}<svg viewBox="0 0 24 24" focusable="false"><path d="M4 13h4l3 7 5-16 3 9h2"/></svg>{% endif %}
-        </span>
-        <div class="notification-row__content">
-          <div class="notification-row__topline">
-            <h2><a href="/admin/notifications/{{ item.event_id }}">{{ item.title_vi }}</a></h2>
-            <span class="notification-status notification-status--{{ item.delivery_status | lower | replace('_', '-') }}">{{ status_label(item.delivery_status) }}</span>
-          </div>
-          <p class="notification-row__reason">{{ item.reason or "Không có lý do chi tiết." }}</p>
-          <div class="notification-row__meta">
-            <span>{{ {"approval": "Phê duyệt", "configuration": "Cấu hình & rủi ro", "strategy": "Chiến lược", "runtime": "Vận hành"}.get(item.category, "Thông báo") }}</span>
-            <time datetime="{{ item.occurred_at or item.created_at }}" title="{{ item.occurred_at or item.created_at }}">{{ (item.occurred_at or item.created_at) | local_minute }}</time>
-          </div>
+  {% if items %}
+  <ul class="notif-list" aria-label="Danh sách thông báo Owner">
+    {% for item in items %}
+    {% set st = item.delivery_status or ("HISTORY_ONLY" if item.delivery_mode == "HISTORY_ONLY" else "PENDING") %}
+    <li class="glass-card notif-card">
+      <div class="notif-card__head">
+        <div class="notif-card__badges">
+          <span class="badge badge-neutral">{{ item.mode }}</span>
+          <span class="badge badge-paper-subtle">{{ category_labels.get(item.category, item.category) }}</span>
+          <span class="badge {% if st == 'SENT' %}badge-success{% elif st == 'DEAD' %}badge-danger{% else %}badge-neutral{% endif %}">
+            {{ status_labels.get(st, st) }}
+          </span>
         </div>
-        <a class="notification-row__open" href="/admin/notifications/{{ item.event_id }}" aria-label="Xem chi tiết: {{ item.title_vi }}" title="Xem chi tiết">
-          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12h14m-6-6 6 6-6 6"/></svg>
-        </a>
-      </article>
-      {% endfor %}
-      {% if next_page_url %}
-      <nav class="notification-pagination" aria-label="Phân trang thông báo">
-        <a class="btn btn-secondary" href="{{ next_page_url }}">
-          <span>Xem thông báo cũ hơn</span>
-          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 5v14m-6-6 6 6 6-6"/></svg>
-        </a>
-      </nav>
-      {% endif %}
-    {% else %}
-      <div class="glass-card notification-empty">
-        <svg class="notification-empty__icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/></svg>
-        <h2>Chưa có thông báo phù hợp</h2>
-        <p>Sự kiện mới của workspace sẽ xuất hiện tại đây.</p>
-        {% if category or delivery_status %}<a href="/admin/notifications">Xóa bộ lọc</a>{% endif %}
+        <time datetime="{{ item.created_at }}">{{ item.created_at }}</time>
       </div>
+      <h3 class="notif-card__title">
+        <a href="/admin/notifications/{{ item.event_id }}">{{ item.title_vi }}</a>
+      </h3>
+      <p class="notif-card__reason">{{ item.reason }}</p>
+      <div class="notif-card__meta">
+        <span>Mã sự kiện: <code>{{ item.event_id }}</code> · <code>{{ item.event_type }}</code></span>
+        <a href="/admin/notifications/{{ item.event_id }}" class="btn btn-secondary btn-sm">Xem chi tiết</a>
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
+
+  <div class="notif-pagination">
+    <span>Đang hiển thị {{ items | length }} thông báo</span>
+    {% if next_cursor %}
+    <a
+      class="btn btn-primary"
+      href="/admin/notifications?cursor={{ next_cursor | urlencode }}&limit={{ limit }}{% if selected_category %}&category={{ selected_category | urlencode }}{% endif %}{% if selected_status %}&delivery_status={{ selected_status | urlencode }}{% endif %}"
+    >Trang tiếp theo</a>
     {% endif %}
+  </div>
+  {% else %}
+  <section class="glass-card notif-card">
+    <p class="ops-empty">Chưa có thông báo nào phù hợp bộ lọc trong workspace này.</p>
   </section>
+  {% endif %}
 </div>
 {% endblock %}

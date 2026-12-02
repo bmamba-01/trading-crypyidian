@@ -1,36 +1,40 @@
+"""CRY-483 E2E: Owner-only notification API, DB least-privilege & RLS isolation trên PostgreSQL Compose."""
 # ruff: noqa: E501
-"""PostgreSQL/Compose E2E cho CRY-483: API Owner-only, RLS và cách ly workspace."""
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
+import uuid
 from pathlib import Path
-from uuid import uuid4
 
 from scripts.docker_image import build_image_reference, ensure_image_available
 
 
-def test_owner_notification_api_workspace_scope_and_effective_grants_e2e() -> None:
-    """Kiểm tra API thật qua role Admin Web trên PostgreSQL Compose, không dùng Telegram."""
-    repo_root = Path(__file__).resolve().parents[2]
-    project_name = f"crypidian-cry483-scope-{uuid4().hex[:10]}"
-    env = os.environ.copy()
-    env.setdefault("APP_IMAGE", build_image_reference(repo_root))
-    env["CRYPIDIAN_APP_IMAGE"] = env["APP_IMAGE"]
-    env["COMPOSE_PROJECT_NAME"] = project_name
-    compose = [
+def test_owner_notification_read_scope_and_api_e2e() -> None:
+    repo_root = Path(__file__).parents[2]
+    subprocess.run(
+        [sys.executable, "scripts/prepare_local_secrets.py"],
+        check=True,
+        cwd=repo_root,
+        capture_output=True,
+    )
+    project = f"crypidian-cry483-e2e-{uuid.uuid4().hex[:10]}"
+    image = build_image_reference(repo_root)
+    env = os.environ | {"CRYPIDIAN_APP_IMAGE": image}
+    base_cmd = [
         "docker",
         "compose",
         "--profile",
         "paper",
         "--project-name",
-        project_name,
+        project,
         "-f",
-        str(repo_root / "compose.yaml"),
+        "compose.yaml",
     ]
-    mounts = [
+    vol_args = [
         "-v",
         f"{repo_root / 'migrations'}:/app/migrations:ro",
         "-v",
@@ -39,301 +43,272 @@ def test_owner_notification_api_workspace_scope_and_effective_grants_e2e() -> No
         f"{repo_root / '.secrets'}:/run/secrets:ro",
     ]
 
-    ensure_image_available(repo_root, env["APP_IMAGE"])
-    subprocess.run(
-        [sys.executable, str(repo_root / "scripts/prepare_local_secrets.py")],
-        cwd=repo_root,
-        check=True,
-    )
-
-    drill = r"""
+    drill_code = r"""
 import asyncio
 import json
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from uuid import UUID, uuid4
 
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 from sqlalchemy import text
+from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from trading_bot.application.outbox import UnitOfWork
-from trading_bot.auth.policy import MfaMethod, Principal, Role
+from trading_bot.admin.owner_notifications_router import _OWNER_READ_POLICY, router as owner_notifications_router
+from trading_bot.auth.policy import Permission, Principal, Role
 from trading_bot.auth.router import current_identity
 from trading_bot.auth.service import AuthIdentity
-from trading_bot.app import create_app
-from trading_bot.config.settings import AppSettings
-from urllib.parse import urlencode
 
-WS_A, WS_B = uuid4(), uuid4()
-USER_A1, USER_A2, USER_OP, USER_ANALYST, USER_B1 = (uuid4() for _ in range(5))
-MEM_A1, MEM_A2, MEM_OP, MEM_ANALYST, MEM_B1 = (uuid4() for _ in range(5))
-BIND_A1, BIND_A2, BIND_B1 = (uuid4() for _ in range(3))
-EVENT_A = [uuid4() for _ in range(22)]
-EVENT_B = uuid4()
-NOW = datetime(2026, 12, 1, 8, 0, tzinfo=UTC)
 
-def identity(user_id, workspace_id, membership_id, role):
-    return AuthIdentity(
-        principal=Principal(
-            user_id=user_id,
-            workspace_id=workspace_id,
-            membership_id=membership_id,
-            roles=frozenset({role}),
-            mfa_verified_at=NOW,
-            mfa_method=MfaMethod.TOTP,
-        ),
-        email=f"{str(user_id)[:8]}@e2e.test",
-    )
+async def run_drill() -> None:
+    pw = open("/run/secrets/postgres_password", encoding="utf-8").read().strip()
+    seed_url = f"postgresql+psycopg://crypidian_admin:{pw}@postgres:5432/crypidian"
+    web_pw = open("/run/secrets/database_admin_web_password", encoding="utf-8").read().strip()
+    web_url = f"postgresql+psycopg://crypidian_admin_web:{web_pw}@postgres:5432/crypidian"
+    worker_pw = open("/run/secrets/database_signal_worker_password", encoding="utf-8").read().strip()
+    worker_url = f"postgresql+psycopg://crypidian_signal_worker:{worker_pw}@postgres:5432/crypidian"
 
-class _HttpResponse:
-    def __init__(self, status_code, headers, body):
-        self.status_code = status_code
-        self.headers = headers
-        self.text = body.decode("utf-8")
-        self._body = body
+    seed_eng = create_async_engine(seed_url)
+    web_eng = create_async_engine(web_url)
+    worker_eng = create_async_engine(worker_url)
+    web_sessions = async_sessionmaker(web_eng, expire_on_commit=False)
 
-    def json(self):
-        return json.loads(self._body)
+    t0 = datetime(2026, 12, 2, 2, 0, tzinfo=UTC)
+    ws_a, ws_b = uuid4(), uuid4()
+    u_a1, u_a2, u_op, u_an, u_b1 = uuid4(), uuid4(), uuid4(), uuid4(), uuid4()
+    m_a1, m_a2, m_op, m_an, m_b1 = uuid4(), uuid4(), uuid4(), uuid4(), uuid4()
+    b_a1, b_a2, b_b1 = uuid4(), uuid4(), uuid4()
 
-async def asgi_get(app, path, params=None):
-    messages = []
-    request_sent = False
-    query_string = urlencode(params or {}).encode("ascii")
+    events_a: list[UUID] = []
+    evt_b1 = uuid4()
 
-    async def receive():
-        nonlocal request_sent
-        if request_sent:
-            return {"type": "http.disconnect"}
-        request_sent = True
-        return {"type": "http.request", "body": b"", "more_body": False}
-
-    async def send(message):
-        messages.append(message)
-
-    scope = {
-        "type": "http",
-        "asgi": {"version": "3.0", "spec_version": "2.3"},
-        "http_version": "1.1",
-        "method": "GET",
-        "scheme": "http",
-        "path": path,
-        "raw_path": path.encode("ascii"),
-        "query_string": query_string,
-        "root_path": "",
-        "headers": [(b"host", b"test")],
-        "client": ("127.0.0.1", 50000),
-        "server": ("test", 80),
-        "state": {},
-    }
-    await app(scope, receive, send)
-    start = next(message for message in messages if message["type"] == "http.response.start")
-    body = b"".join(
-        message.get("body", b"")
-        for message in messages
-        if message["type"] == "http.response.body"
-    )
-    headers = {key.decode("latin-1").lower(): value.decode("latin-1") for key, value in start["headers"]}
-    return _HttpResponse(start["status"], headers, body)
-
-async def main():
-    admin_pw = Path("/run/secrets/postgres_password").read_text(encoding="utf-8").strip()
-    web_pw = Path("/run/secrets/database_admin_web_password").read_text(encoding="utf-8").strip()
-    admin_engine = create_async_engine(f"postgresql+psycopg://crypidian_admin:{admin_pw}@postgres:5432/crypidian")
-    web_engine = create_async_engine(f"postgresql+psycopg://crypidian_admin_web:{web_pw}@postgres:5432/crypidian")
-    web_sessions = async_sessionmaker(web_engine, expire_on_commit=False)
-
-    # Seed hai tenant, hai Owner A, Owner B, Operator/Analyst và 23 event.
-    async with admin_engine.begin() as conn:
-        for ws, slug in ((WS_A, f"cry483-a-{WS_A.hex[:8]}"), (WS_B, f"cry483-b-{WS_B.hex[:8]}")):
+    async with seed_eng.begin() as conn:
+        for ws, slug in ((ws_a, "ws-483-a"), (ws_b, "ws-483-b")):
+            await conn.execute(text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": str(ws)})
             await conn.execute(
                 text("INSERT INTO workspace (id, slug, name, mode, status) VALUES (:id, :slug, :slug, 'PAPER', 'ACTIVE')"),
                 {"id": ws, "slug": slug},
             )
-        accounts = (
-            (USER_A1, "a1"), (USER_A2, "a2"), (USER_OP, "operator"),
-            (USER_ANALYST, "analyst"), (USER_B1, "b1"),
-        )
-        for user_id, label in accounts:
+        for uid, em in (
+            (u_a1, "a1@483.test"),
+            (u_a2, "a2@483.test"),
+            (u_op, "op@483.test"),
+            (u_an, "an@483.test"),
+            (u_b1, "b1@483.test"),
+        ):
             await conn.execute(
-                text("INSERT INTO user_account (id, email_normalized, password_hash, status) VALUES (:id, :email, 'hash', 'ACTIVE')"),
-                {"id": user_id, "email": f"{label}-{user_id.hex[:8]}@cry483.test"},
+                text("INSERT INTO user_account (id, email_normalized, password_hash, status) VALUES (:id, :em, 'h', 'ACTIVE')"),
+                {"id": uid, "em": em},
             )
-        memberships = (
-            (MEM_A1, WS_A, USER_A1, "owner"),
-            (MEM_A2, WS_A, USER_A2, "owner"),
-            (MEM_OP, WS_A, USER_OP, "operator"),
-            (MEM_ANALYST, WS_A, USER_ANALYST, "analyst_reviewer"),
-            (MEM_B1, WS_B, USER_B1, "owner"),
-        )
-        for membership_id, ws, user_id, role in memberships:
+
+        await conn.execute(text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": str(ws_a)})
+        for mid, uid, role in (
+            (m_a1, u_a1, "owner"),
+            (m_a2, u_a2, "owner"),
+            (m_op, u_op, "operator"),
+            (m_an, u_an, "analyst"),
+        ):
             await conn.execute(
                 text("INSERT INTO user_membership (id, workspace_id, user_id, status) VALUES (:id, :ws, :uid, 'ACTIVE')"),
-                {"id": membership_id, "ws": ws, "uid": user_id},
+                {"id": mid, "ws": ws_a, "uid": uid},
             )
             await conn.execute(
                 text("INSERT INTO role_binding (id, workspace_id, membership_id, role) VALUES (:id, :ws, :mid, :role)"),
-                {"id": uuid4(), "ws": ws, "mid": membership_id, "role": role},
+                {"id": uuid4(), "ws": ws_a, "mid": mid, "role": role},
             )
-        for binding_id, ws, membership_id, tg_id in (
-            (BIND_A1, WS_A, MEM_A1, "700001"),
-            (BIND_A2, WS_A, MEM_A2, "700002"),
-            (BIND_B1, WS_B, MEM_B1, "700003"),
-        ):
+        for bid, mid, tg in ((b_a1, m_a1, "83001"), (b_a2, m_a2, "83002")):
             await conn.execute(
                 text("INSERT INTO telegram_binding (id, workspace_id, membership_id, telegram_user_id, verified_at) VALUES (:id, :ws, :mid, :tg, :now)"),
-                {"id": binding_id, "ws": ws, "mid": membership_id, "tg": tg_id, "now": NOW},
+                {"id": bid, "ws": ws_a, "mid": mid, "tg": tg, "now": t0},
             )
 
-        for index, event_id in enumerate(EVENT_A):
+        # Seed 25 events ở Workspace A để kiểm tra pagination 20 + cursor
+        for i in range(25):
+            eid = uuid4()
+            events_a.append(eid)
+            ts = t0 + timedelta(seconds=i)
             await conn.execute(
                 text(
-                    "INSERT INTO outbox_event (id, workspace_id, event_type, aggregate_type, aggregate_id, occurred_at, "
-                    "correlation_id, idempotency_key, schema_version, payload, status, attempts, created_at) "
-                    "VALUES (:id, :ws, 'approval.requested', 'approval_request', :agg, :now, :corr, :key, 1, "
-                    "CAST(:payload AS jsonb), 'PENDING', 0, :created)"
+                    "INSERT INTO outbox_event (id, workspace_id, event_type, aggregate_type, aggregate_id, occurred_at, created_at, "
+                    "correlation_id, idempotency_key, schema_version, payload, status, attempts) "
+                    "VALUES (:id, :ws, 'bot.paused', 'bot_instance', :agg, :ts, :ts, :corr, :ik, 1, CAST(:pl AS jsonb), 'DELIVERED', 1)"
                 ),
                 {
-                    "id": event_id,
-                    "ws": WS_A,
+                    "id": eid,
+                    "ws": ws_a,
                     "agg": uuid4(),
-                    "now": NOW + timedelta(seconds=index),
+                    "ts": ts,
                     "corr": uuid4(),
-                    "key": f"cry483-a-{index}-{event_id.hex}",
-                    "payload": json.dumps({
-                        "reason": "Owner review; password=super-secret-value",
-                        "status": "PENDING",
-                        "telegram_chat_id": "700001",
-                        "raw_diff": {"secret": "must-not-leak"},
-                    }),
-                    "created": NOW + timedelta(seconds=index),
+                    "ik": f"ik-483-{i}",
+                    "pl": json.dumps({"reason": f"Pause #{i}", "chat_id": "83001"}),
                 },
             )
+
+        # Workspace B
+        await conn.execute(text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": str(ws_b)})
         await conn.execute(
-            text(
-                "INSERT INTO outbox_event (id, workspace_id, event_type, aggregate_type, aggregate_id, occurred_at, "
-                "correlation_id, idempotency_key, schema_version, payload, status, attempts, created_at) "
-                "VALUES (:id, :ws, 'bot.paused', 'bot', :agg, :now, :corr, 'cry483-event-b', 1, '{}'::jsonb, 'PENDING', 0, :now)"
-            ),
-            {"id": EVENT_B, "ws": WS_B, "agg": uuid4(), "now": NOW, "corr": uuid4()},
-        )
-        manifest_a, manifest_b = uuid4(), uuid4()
-        await conn.execute(
-            text("INSERT INTO owner_notification_recipient_manifest (id, workspace_id, outbox_event_id, recipient_count, resolved_at) VALUES (:id, :ws, :event, 2, :now)"),
-            {"id": manifest_a, "ws": WS_A, "event": EVENT_A[0], "now": NOW},
+            text("INSERT INTO user_membership (id, workspace_id, user_id, status) VALUES (:id, :ws, :uid, 'ACTIVE')"),
+            {"id": m_b1, "ws": ws_b, "uid": u_b1},
         )
         await conn.execute(
-            text("INSERT INTO owner_notification_recipient_manifest (id, workspace_id, outbox_event_id, recipient_count, resolved_at) VALUES (:id, :ws, :event, 1, :now)"),
-            {"id": manifest_b, "ws": WS_B, "event": EVENT_B, "now": NOW},
+            text("INSERT INTO role_binding (id, workspace_id, membership_id, role) VALUES (:id, :ws, :mid, 'owner')"),
+            {"id": uuid4(), "ws": ws_b, "mid": m_b1},
+        )
+        await conn.execute(
+            text("INSERT INTO telegram_binding (id, workspace_id, membership_id, telegram_user_id, verified_at) VALUES (:id, :ws, :mid, '83009', :now)"),
+            {"id": b_b1, "ws": ws_b, "mid": m_b1, "now": t0},
         )
         await conn.execute(
             text(
-                "INSERT INTO owner_notification_delivery (id, workspace_id, manifest_id, outbox_event_id, telegram_binding_id, membership_id, state, attempts, available_at, completed_at) "
-                "VALUES (:id1, :ws, :manifest, :event, :bind1, :mem1, 'SENT', 1, :now, :now), "
-                "(:id2, :ws, :manifest, :event, :bind2, :mem2, 'PENDING', 0, :now, NULL)"
+                "INSERT INTO outbox_event (id, workspace_id, event_type, aggregate_type, aggregate_id, occurred_at, created_at, "
+                "correlation_id, idempotency_key, schema_version, payload, status, attempts) "
+                "VALUES (:id, :ws, 'bot.killed', 'workspace', :ws, :ts, :ts, :corr, 'ik-483-b1', 1, CAST(:pl AS jsonb), 'PENDING', 0)"
             ),
-            {"id1": uuid4(), "id2": uuid4(), "ws": WS_A, "manifest": manifest_a, "event": EVENT_A[0],
-             "bind1": BIND_A1, "mem1": MEM_A1, "bind2": BIND_A2, "mem2": MEM_A2, "now": NOW},
+            {"id": evt_b1, "ws": ws_b, "ts": t0, "corr": uuid4(), "pl": json.dumps({"reason": "WS B event"})},
+        )
+
+    # Signal worker tạo manifest & delivery cho event mới nhất ở Workspace A (A1 SENT, A2 DEAD)
+    latest_a = events_a[-1]
+    manifest_id = uuid4()
+    async with worker_eng.begin() as conn:
+        await conn.execute(text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": str(ws_a)})
+        await conn.execute(
+            text("INSERT INTO owner_notification_recipient_manifest (id, workspace_id, outbox_event_id, resolved_at, recipient_count) VALUES (:id, :ws, :eid, :now, 2)"),
+            {"id": manifest_id, "ws": ws_a, "eid": latest_a, "now": t0},
         )
         await conn.execute(
             text(
-                "INSERT INTO owner_notification_delivery (id, workspace_id, manifest_id, outbox_event_id, telegram_binding_id, membership_id, state, attempts, available_at, completed_at) "
-                "VALUES (:id, :ws, :manifest, :event, :bind, :mem, 'SENT', 1, :now, :now)"
+                "INSERT INTO owner_notification_delivery (id, workspace_id, manifest_id, outbox_event_id, telegram_binding_id, membership_id, state, attempts, completed_at) "
+                "VALUES (:id, :ws, :mid, :eid, :bid, :mem, 'SENT', 1, :now)"
             ),
-            {"id": uuid4(), "ws": WS_B, "manifest": manifest_b, "event": EVENT_B, "bind": BIND_B1, "mem": MEM_B1, "now": NOW},
+            {"id": uuid4(), "ws": ws_a, "mid": manifest_id, "eid": latest_a, "bid": b_a1, "mem": m_a1, "now": t0},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO owner_notification_delivery (id, workspace_id, manifest_id, outbox_event_id, telegram_binding_id, membership_id, state, attempts, completed_at, last_error_code) "
+                "VALUES (:id, :ws, :mid, :eid, :bid, :mem, 'DEAD', 5, :now, 'TELEGRAM_DEFINITIVE_REJECTION')"
+            ),
+            {"id": uuid4(), "ws": ws_a, "mid": manifest_id, "eid": latest_a, "bid": b_a2, "mem": m_a2, "now": t0},
         )
 
-    # ACL thật: không có table-level SELECT, không đọc cột trạng thái tổng quát hay manifest.
-    async with web_engine.connect() as conn:
-        assert await conn.scalar(text("SELECT has_table_privilege(current_user, 'public.outbox_event', 'SELECT')")) is False
-        assert await conn.scalar(text("SELECT has_column_privilege(current_user, 'public.outbox_event', 'payload', 'SELECT')")) is False
-        assert await conn.scalar(text("SELECT has_column_privilege(current_user, 'public.outbox_event', 'status', 'SELECT')")) is False
-        assert await conn.scalar(text("SELECT has_table_privilege(current_user, 'public.owner_notification_recipient_manifest', 'SELECT')")) is False
-        assert await conn.scalar(text("SELECT has_table_privilege(current_user, 'public.owner_notification_delivery', 'SELECT')")) is False
-
-    # Owner A1 chỉ nhận trạng thái của mình qua projection, không truy vấn trực tiếp ledger.
-    async with UnitOfWork(web_sessions, workspace_id=WS_A, actor_membership_id=MEM_A1, snapshot_read_only=True) as unit:
-        from trading_bot.application.owner_notifications import get_owner_notification
-
-        own_a1 = await get_owner_notification(
-            unit.session, workspace_id=WS_A, membership_id=MEM_A1, event_id=EVENT_A[0]
+    # 1. Kiểm tra DB least-privilege & RLS trực tiếp với crypidian_admin_web
+    async with web_eng.connect() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true), set_config('app.membership_id', :mem, true)"),
+            {"ws": str(ws_a), "mem": str(m_a1)},
         )
-        assert own_a1 is not None and own_a1["delivery_status"] == "SENT", own_a1
+        # Bị chặn đọc manifest & cột ngoài allowlist trên outbox_event
+        for sql in (
+            "SELECT count(*) FROM owner_notification_recipient_manifest",
+            "SELECT correlation_id FROM outbox_event LIMIT 1",
+        ):
+            failed = False
+            try:
+                await conn.execute(text(sql))
+            except ProgrammingError:
+                failed = True
+                await conn.rollback()
+            assert failed, f"Expected permission denied for: {sql}"
 
-    app = create_app(AppSettings(app_env="test", process_role="admin-web"), session_factory=web_sessions)
+        # Bản ghi delivery chỉ đọc qua projection an toàn trong API, không đọc trực tiếp từ Admin Web.
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true), set_config('app.membership_id', :mem, true)"),
+            {"ws": str(ws_a), "mem": str(m_a1)},
+        )
+        denied = False
+        try:
+            await conn.execute(text("SELECT state FROM owner_notification_delivery"))
+        except ProgrammingError:
+            denied = True
+            await conn.rollback()
+        assert denied, "Admin Web không được đọc trực tiếp bảng delivery"
+
+        # Non-Owner bị API chặn; bảng delivery vẫn không được đọc trực tiếp.
+
+    # 2. Kiểm tra qua FastAPI router + crypidian_admin_web thật
+    active_identity = [None]
+    app = FastAPI()
+    app.include_router(owner_notifications_router)
     app.state.session_factory = web_sessions
-    app.dependency_overrides[current_identity] = lambda: identity(USER_A1, WS_A, MEM_A1, Role.OWNER)
-    first = await asgi_get(app, "/api/v1/owner-notifications")
-    assert first.status_code == 200, first.text
-    assert first.headers["cache-control"] == "no-store"
-    first_page = first.json()
-    assert len(first_page["items"]) == 20, first_page
-    assert first_page["next_cursor"]
-    all_ids = {item["event_id"] for item in first_page["items"]}
-    second = await asgi_get(
-        app,
-        "/api/v1/owner-notifications",
-        params={"cursor": first_page["next_cursor"]},
-    )
-    assert second.status_code == 200, second.text
-    all_ids.update(item["event_id"] for item in second.json()["items"])
-    assert all_ids == {str(event_id) for event_id in EVENT_A}, all_ids
-    assert not any("700001" in json.dumps(item) for item in first_page["items"])
-    assert all("payload" not in item and "raw_diff" not in item for item in first_page["items"])
-    assert any("[ĐÃ ẨN BÍ MẬT]" in item["reason"] for item in first_page["items"] if item["reason"])
+    app.dependency_overrides[current_identity] = lambda: active_identity[0]
+    if _OWNER_READ_POLICY.dependency is not None:
+        app.dependency_overrides[_OWNER_READ_POLICY.dependency] = lambda: active_identity[0]
 
-    # Current Owner chỉ thấy status của mình; A2 không bị gộp vào response của A1.
-    detail_a1 = await asgi_get(app, f"/api/v1/owner-notifications/{EVENT_A[0]}")
-    assert detail_a1.status_code == 200, detail_a1.text
-    assert detail_a1.json()["notification"]["delivery_status"] == "SENT"
-    assert "membership_id" not in detail_a1.text and "telegram_binding_id" not in detail_a1.text
-    assert "700002" not in detail_a1.text
+    def _ident(uid: UUID, mid: UUID, ws: UUID, role: Role) -> AuthIdentity:
+        return AuthIdentity(
+            principal=Principal(
+                user_id=uid,
+                membership_id=mid,
+                workspace_id=ws,
+                roles=frozenset({role}),
+                mfa_verified_at=t0,
+            ),
+            email="u@483.test",
+        )
 
-    # Workspace B không phân biệt ID thuộc tenant khác với ID không tồn tại.
-    app.dependency_overrides[current_identity] = lambda: identity(USER_B1, WS_B, MEM_B1, Role.OWNER)
-    cross = await asgi_get(app, f"/api/v1/owner-notifications/{EVENT_A[0]}")
-    missing = await asgi_get(app, f"/api/v1/owner-notifications/{uuid4()}")
-    assert cross.status_code == missing.status_code == 404
-    assert cross.json() == missing.json()
-    assert cross.headers["cache-control"] == "no-store"
-    own_b = await asgi_get(app, f"/api/v1/owner-notifications/{EVENT_B}")
-    assert own_b.status_code == 200 and own_b.json()["notification"]["event_id"] == str(EVENT_B)
+    with TestClient(app) as client:
+        # Owner A1: page 1 (20 items) + cursor -> page 2 (5 items)
+        active_identity[0] = _ident(u_a1, m_a1, ws_a, Role.OWNER)
+        r1 = client.get("/api/v1/owner-notifications")
+        assert r1.status_code == 200 and r1.headers["cache-control"] == "no-store"
+        body1 = r1.json()
+        assert len(body1["items"]) == 20 and body1["next_cursor"] is not None
+        assert body1["items"][0]["event_id"] == str(latest_a)
+        assert body1["items"][0]["delivery_status"] == "SENT"  # A1 thấy SENT, không thấy DEAD của A2
+        assert "83001" not in json.dumps(body1) and "chat_id" not in json.dumps(body1)
 
-    # Operator và Analyst bị từ chối ở route policy trước khi đọc outbox.
-    app.dependency_overrides[current_identity] = lambda: identity(USER_OP, WS_A, MEM_OP, Role.OPERATOR)
-    operator = await asgi_get(app, "/api/v1/owner-notifications")
-    app.dependency_overrides[current_identity] = lambda: identity(USER_ANALYST, WS_A, MEM_ANALYST, Role.ANALYST_REVIEWER)
-    analyst = await asgi_get(app, "/api/v1/owner-notifications")
-    assert operator.status_code == analyst.status_code == 403
-    assert operator.headers["cache-control"] == analyst.headers["cache-control"] == "no-store"
+        r2 = client.get(f"/api/v1/owner-notifications?cursor={body1['next_cursor']}")
+        assert r2.status_code == 200 and len(r2.json()["items"]) == 5 and r2.json()["next_cursor"] is None
 
-    await admin_engine.dispose()
-    await web_engine.dispose()
-    print(json.dumps({"ok": True, "workspace_a_events": len(all_ids), "workspace_b_event": str(EVENT_B)}))
+        # Owner A2 đọc cùng event -> thấy delivery_status=DEAD của riêng A2
+        active_identity[0] = _ident(u_a2, m_a2, ws_a, Role.OWNER)
+        ra2 = client.get(f"/api/v1/owner-notifications/{latest_a}")
+        assert ra2.status_code == 200 and ra2.json()["item"]["delivery_status"] == "DEAD"
 
-asyncio.run(main())
+        # Owner A1 đoán event B -> 404; Owner B1 đoán event A -> 404
+        active_identity[0] = _ident(u_a1, m_a1, ws_a, Role.OWNER)
+        assert client.get(f"/api/v1/owner-notifications/{evt_b1}").status_code == 404
+        active_identity[0] = _ident(u_b1, m_b1, ws_b, Role.OWNER)
+        assert client.get(f"/api/v1/owner-notifications/{latest_a}").status_code == 404
+
+        # Non-Owner (Operator / Risk Admin) -> 403
+        for uid, mid, role in ((u_op, m_op, Role.OPERATOR), (u_an, m_an, Role.RISK_ADMIN)):
+            active_identity[0] = _ident(uid, mid, ws_a, role)
+            assert client.get("/api/v1/owner-notifications").status_code == 403
+            assert client.get(f"/api/v1/owner-notifications/{latest_a}").status_code == 403
+
+    await seed_eng.dispose()
+    await web_eng.dispose()
+    await worker_eng.dispose()
+    print(json.dumps({"ok": True}))
+
+
+asyncio.run(run_drill())
 """
 
+    ensure_image_available(repo_root, image)
     try:
         subprocess.run(
-            [*compose, "up", "--detach", "--wait", "--wait-timeout", "180", "postgres"],
+            [*base_cmd, "up", "--detach", "--wait", "--wait-timeout", "180", "postgres"],
             env=env,
             cwd=repo_root,
             check=True,
         )
         subprocess.run(
-            [*compose, "run", "--rm", "--no-deps", "db-provisioner"],
+            [*base_cmd, "run", "--rm", "--no-deps", "db-provisioner"],
             env=env,
             cwd=repo_root,
             check=True,
         )
         subprocess.run(
             [
-                *compose,
+                *base_cmd,
                 "run",
                 "--rm",
                 "--no-deps",
                 "-T",
-                *mounts,
+                *vol_args,
                 "migrator",
                 "alembic",
                 "upgrade",
@@ -345,12 +320,12 @@ asyncio.run(main())
         )
         subprocess.run(
             [
-                *compose,
+                *base_cmd,
                 "run",
                 "--rm",
                 "--no-deps",
                 "-T",
-                *mounts,
+                *vol_args,
                 "migrator",
                 "alembic",
                 "check",
@@ -359,17 +334,61 @@ asyncio.run(main())
             cwd=repo_root,
             check=True,
         )
-        heads = subprocess.run(
+        res = subprocess.run(
             [
-                *compose,
+                *base_cmd,
                 "run",
                 "--rm",
                 "--no-deps",
                 "-T",
-                *mounts,
+                *vol_args,
+                "migrator",
+                "python",
+                "-c",
+                drill_code,
+            ],
+            env=env,
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            timeout=180,
+        )
+        assert res.returncode == 0, res.stdout + "\n" + res.stderr
+        assert json.loads(res.stdout.strip().splitlines()[-1])["ok"] is True
+
+        # Migration từ chối downgrade khi delivery history còn tồn tại.
+        downgrade = subprocess.run(
+            [
+                *base_cmd,
+                "run",
+                "--rm",
+                "--no-deps",
+                "-T",
+                *vol_args,
                 "migrator",
                 "alembic",
-                "heads",
+                "downgrade",
+                "m6a7b8c9d0e1",
+            ],
+            env=env,
+            cwd=repo_root,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        assert downgrade.returncode != 0
+        assert "WP04F_DOWNGRADE_BLOCKED_EVIDENCE_PRESENT" in downgrade.stderr
+        current = subprocess.run(
+            [
+                *base_cmd,
+                "run",
+                "--rm",
+                "--no-deps",
+                "-T",
+                *vol_args,
+                "migrator",
+                "alembic",
+                "current",
             ],
             env=env,
             cwd=repo_root,
@@ -377,31 +396,29 @@ asyncio.run(main())
             capture_output=True,
             text=True,
         )
-        assert heads.stdout.strip() == "o1b2c3d4e5f6 (head)", heads.stdout
-        result = subprocess.run(
+        assert "o1b2c3d4e5f6" in current.stdout
+        subprocess.run(
             [
-                *compose,
+                *base_cmd,
                 "run",
                 "--rm",
                 "--no-deps",
                 "-T",
-                *mounts,
+                *vol_args,
                 "migrator",
-                "python",
-                "-c",
-                drill,
+                "alembic",
+                "upgrade",
+                "head",
             ],
             env=env,
             cwd=repo_root,
-            capture_output=True,
-            text=True,
+            check=True,
         )
-        assert result.returncode == 0, result.stdout + "\n" + result.stderr
-        assert '"ok": true' in result.stdout, result.stdout
     finally:
         subprocess.run(
-            [*compose, "down", "-v", "--remove-orphans"],
+            [*base_cmd, "down", "--volumes", "--remove-orphans"],
             env=env,
             cwd=repo_root,
             check=False,
+            capture_output=True,
         )

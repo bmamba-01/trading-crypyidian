@@ -12,18 +12,30 @@ from sqlalchemy.ext.asyncio import (
 
 
 def database_url_from_secret(
-    *, username: str, password_file: Path, host: str, database: str
+    *,
+    username: str,
+    password_file: Path,
+    host: str,
+    database: str,
+    sslmode: str | None = None,
+    sslrootcert: Path | None = None,
 ) -> URL:
     """Tạo URL kết nối từ secret file, không ghép mật khẩu vào chuỗi URL."""
     password = password_file.read_text(encoding="utf-8").strip()
     if not password:
         raise ValueError("Tệp mật khẩu database rỗng")
+    query: dict[str, str] = {}
+    if sslmode is not None and sslmode.strip():
+        query["sslmode"] = sslmode.strip()
+    if sslrootcert is not None:
+        query["sslrootcert"] = str(sslrootcert)
     return URL.create(
         "postgresql+psycopg",
         username=username,
         password=password,
         host=host,
         database=database,
+        query=query,
     )
 
 
@@ -77,6 +89,15 @@ def admin_web_session_timeouts() -> SessionTimeouts:
         lock_timeout_ms=5_000,
         idle_in_transaction_timeout_ms=15_000,
         statement_timeout_ms=30_000,
+    )
+
+
+def worker_session_timeouts() -> SessionTimeouts:
+    """Timeout mặc định cho worker đọc/ghi nền (SEC-06)."""
+    return SessionTimeouts(
+        lock_timeout_ms=5_000,
+        idle_in_transaction_timeout_ms=30_000,
+        statement_timeout_ms=60_000,
     )
 
 

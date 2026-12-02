@@ -27,12 +27,20 @@ def database_url() -> str:
 
     password_file = os.getenv("TRADING_BOT_DATABASE_PASSWORD_FILE")
     password = Path(password_file).read_text(encoding="utf-8").strip() if password_file else None
+    query: dict[str, str] = {}
+    sslmode = os.getenv("TRADING_BOT_DATABASE_SSLMODE")
+    sslrootcert = os.getenv("TRADING_BOT_DATABASE_SSLROOTCERT")
+    if sslmode and sslmode.strip():
+        query["sslmode"] = sslmode.strip()
+    if sslrootcert and sslrootcert.strip():
+        query["sslrootcert"] = sslrootcert.strip()
     url = URL.create(
         "postgresql+psycopg",
         username=os.getenv("TRADING_BOT_DATABASE_USER", "crypidian_admin"),
         password=password,
         host=os.getenv("TRADING_BOT_DATABASE_HOST", "postgres"),
         database=os.getenv("TRADING_BOT_DATABASE_NAME", "crypidian"),
+        query=query,
     )
     return url.render_as_string(hide_password=False)
 
@@ -58,7 +66,13 @@ def run_sync_migrations(connection: Connection) -> None:
         include_object=include_object,
     )
     with context.begin_transaction():
+        if connection.dialect.name == "postgresql":
+            # Cho phép các NOLOGIN role nhận ownership function/object trong lúc migration
+            # (PostgreSQL yêu cầu target owner có CREATE trên schema public), rồi thu hồi ngay.
+            connection.exec_driver_sql("GRANT CREATE ON SCHEMA public TO PUBLIC")
         context.run_migrations()
+        if connection.dialect.name == "postgresql":
+            connection.exec_driver_sql("REVOKE CREATE ON SCHEMA public FROM PUBLIC")
 
 
 async def run_migrations_online() -> None:

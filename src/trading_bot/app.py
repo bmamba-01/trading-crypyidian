@@ -25,6 +25,7 @@ from trading_bot.adapters.database.engine import (
     create_session_factory,
     database_url_from_secret,
     runtime_session_timeouts,
+    worker_session_timeouts,
 )
 from trading_bot.adapters.database.repositories.flatten_snapshot import (
     PostgresFlattenSnapshotProvider,
@@ -91,7 +92,7 @@ from trading_bot.admin.learning_training_router import router as learning_traini
 from trading_bot.admin.live_monitor_router import router as live_monitor_router
 from trading_bot.admin.members_router import router as members_router
 from trading_bot.admin.owner_notifications_router import (
-    pages_router as owner_notification_pages_router,
+    html_router as owner_notifications_html_router,
 )
 from trading_bot.admin.owner_notifications_router import (
     router as owner_notifications_router,
@@ -253,6 +254,8 @@ def build_database_engine(settings: AppSettings) -> AsyncEngine | None:
         password_file=settings.database_password_file,
         host=settings.database_host,
         database=settings.database_name,
+        sslmode=settings.database_sslmode,
+        sslrootcert=settings.database_sslrootcert,
     )
     if settings.process_role == "trading-runtime":
         return create_database_engine(
@@ -264,7 +267,7 @@ def build_database_engine(settings: AppSettings) -> AsyncEngine | None:
     if settings.process_role == "admin-web":
         # MB-07a ruling 40: admin-web giữ L1 khi disable/control; mọi chờ/treo có giới hạn.
         return create_database_engine(database_url, session_timeouts=admin_web_session_timeouts())
-    return create_database_engine(database_url)
+    return create_database_engine(database_url, session_timeouts=worker_session_timeouts())
 
 
 def build_scorer_history_database_engine(settings: AppSettings) -> AsyncEngine | None:
@@ -278,6 +281,8 @@ def build_scorer_history_database_engine(settings: AppSettings) -> AsyncEngine |
         password_file=settings.scorer_history_database_password_file,
         host=settings.database_host,
         database=settings.database_name,
+        sslmode=settings.database_sslmode,
+        sslrootcert=settings.database_sslrootcert,
     )
     return create_database_engine(database_url, session_timeouts=admin_web_session_timeouts())
 
@@ -295,6 +300,8 @@ def build_admin_report_reader_database_engine(settings: AppSettings) -> AsyncEng
         password_file=settings.admin_report_reader_database_password_file,
         host=settings.database_host,
         database=settings.database_name,
+        sslmode=settings.database_sslmode,
+        sslrootcert=settings.database_sslrootcert,
     )
     return create_database_engine(database_url, session_timeouts=admin_web_session_timeouts())
 
@@ -311,7 +318,6 @@ def create_app(
     rights_worker_factory: Callable[..., Any] | None = None,
     live_market_ingestion_factory: Callable[..., Any] | None = None,
     signal_worker_factory: Callable[..., Any] | None = None,
-    operational_alert_worker_factory: Callable[..., Any] | None = None,
     market_signal_worker_factory: Callable[..., Any] | None = None,
     signal_outcome_worker_factory: Callable[..., Any] | None = None,
     training_supervisor_factory: Callable[..., Any] | None = None,
@@ -492,7 +498,10 @@ def create_app(
                 else None
             )
             application.state.bot_grant_service = (
-                BotGrantAdminService(active_session_factory)
+                BotGrantAdminService(
+                    active_session_factory,
+                    approval_service=application.state.approval_service,
+                )
                 if admin_web_role and active_session_factory is not None
                 else None
             )
@@ -571,6 +580,7 @@ def create_app(
                     active_session_factory,
                     action_challenge_service=action_challenge_service,
                     require_action_step_up=require_action_step_up,
+                    approval_service=application.state.approval_service,
                 )
                 if active_session_factory is not None
                 else None
@@ -612,6 +622,7 @@ def create_app(
                     operations_factory=application.state.bot_operations_service.for_principal,
                     action_challenge_service=action_challenge_service,
                     require_action_step_up=require_action_step_up,
+                    approval_service=application.state.approval_service,
                 )
                 if active_session_factory is not None
                 else None
@@ -721,7 +732,8 @@ def create_app(
             listings_task: asyncio.Task[None] | None = None
             signal_worker_task: asyncio.Task[None] | None = None
             trade_result_worker_task: asyncio.Task[None] | None = None
-            operational_alert_worker_tasks: list[asyncio.Task[None]] = []
+            operational_alert_worker_task: asyncio.Task[None] | None = None
+            operational_alert_worker_tasks: dict[UUID, asyncio.Task[None]] = {}
             market_signal_worker_task: asyncio.Task[None] | None = None
             signal_outcome_task: asyncio.Task[None] | None = None
             training_supervisor_task: asyncio.Task[None] | None = None
@@ -965,44 +977,39 @@ def create_app(
                     )
                     application.state.telegram_trade_result_worker_task = trade_result_worker_task
                 if app_settings.operational_alerts_enabled:
-                    # Mỗi consumer giữ một workspace scope rõ; danh sách là deployment allowlist.
-                    alert_factory = (
-                        operational_alert_worker_factory or OperationalAlertOutboxConsumer
-                    )
-                    alert_workers = [
-                        alert_factory(
+                    # CRY-274 + CRY-490: mỗi workspace trong allowlist có một consumer độc lập
+                    # dùng chung sender/pacer nhưng khóa chặt UoW và trạng thái từng workspace.
+                    alert_workspace_ids = app_settings.effective_signal_notification_workspace_ids()
+                    alert_workers: dict[UUID, OperationalAlertOutboxConsumer] = {}
+                    for alert_ws_id in alert_workspace_ids:
+                        alert_consumer = OperationalAlertOutboxConsumer(
                             active_session_factory,
                             sender=telegram_sender,
-                            workspace_id=notification_workspace_id,
-                            worker_id=f"telegram-operational-alert-{uuid4().hex}",
+                            workspace_id=alert_ws_id,
+                            worker_id=f"telegram-operational-alert-{alert_ws_id.hex[:8]}-{uuid4().hex[:8]}",
                             admin_base_url=app_settings.admin_public_base_url,
                             admin_allowed_hosts=app_settings.allowed_host_list,
                             max_attempts=app_settings.operational_alert_max_attempts,
                             tick_seconds=app_settings.signal_worker_tick_seconds,
                         )
-                        for notification_workspace_id in app_settings.owner_notification_workspaces
-                    ]
-                    operational_alert_worker_tasks = [
-                        asyncio.create_task(
-                            worker.run(stopping),
-                            name=f"telegram-operational-alert-worker-{workspace_id}",
+                        alert_task = asyncio.create_task(
+                            alert_consumer.run(stopping),
+                            name=f"telegram-operational-alert-worker-{alert_ws_id.hex[:8]}",
                         )
-                        for worker, workspace_id in zip(
-                            alert_workers,
-                            app_settings.owner_notification_workspaces,
-                            strict=True,
-                        )
-                    ]
+                        alert_workers[alert_ws_id] = alert_consumer
+                        operational_alert_worker_tasks[alert_ws_id] = alert_task
                     application.state.operational_alert_workers = alert_workers
                     application.state.operational_alert_worker_tasks = (
                         operational_alert_worker_tasks
                     )
-                    if alert_workers:
-                        # Giữ alias singular cho probe và integrations cũ.
-                        application.state.operational_alert_worker = alert_workers[0]
-                        application.state.operational_alert_worker_task = (
-                            operational_alert_worker_tasks[0]
-                        )
+                    first_ws = alert_workspace_ids[0] if alert_workspace_ids else None
+                    application.state.operational_alert_worker = (
+                        alert_workers[first_ws] if first_ws is not None else None
+                    )
+                    operational_alert_worker_task = (
+                        operational_alert_worker_tasks[first_ws] if first_ws is not None else None
+                    )
+                    application.state.operational_alert_worker_task = operational_alert_worker_task
             elif app_settings.process_role == "market-signal-worker":
                 if active_session_factory is None:
                     raise RuntimeError("market-signal-worker cần database session factory.")
@@ -1135,16 +1142,9 @@ def create_app(
             if trade_result_worker_task is not None:
                 with contextlib.suppress(asyncio.CancelledError, TimeoutError):
                     await asyncio.wait_for(trade_result_worker_task, timeout=10)
-            if operational_alert_worker_tasks:
-                try:
-                    await asyncio.wait_for(
-                        asyncio.gather(*operational_alert_worker_tasks, return_exceptions=True),
-                        timeout=10,
-                    )
-                except TimeoutError:
-                    for task in operational_alert_worker_tasks:
-                        task.cancel()
-                    await asyncio.gather(*operational_alert_worker_tasks, return_exceptions=True)
+            for alert_task in operational_alert_worker_tasks.values():
+                with contextlib.suppress(asyncio.CancelledError, TimeoutError):
+                    await asyncio.wait_for(alert_task, timeout=10)
             if market_signal_worker_task is not None:
                 with contextlib.suppress(asyncio.CancelledError, TimeoutError):
                     await asyncio.wait_for(market_signal_worker_task, timeout=10)
@@ -1238,9 +1238,9 @@ def create_app(
         app.include_router(scalping_validation_api_router)
         app.include_router(bot_control_router)
         app.include_router(telegram_binding_router)
-        app.include_router(telegram_signal_router)
         app.include_router(owner_notifications_router)
-        app.include_router(owner_notification_pages_router)
+        app.include_router(owner_notifications_html_router)
+        app.include_router(telegram_signal_router)
         app.include_router(research_source_router)
         app.include_router(research_source_admin_router)
         app.include_router(learning_model_registry_router)
@@ -1429,25 +1429,23 @@ def create_app(
                     trade_report.state is WorkerReadinessState.DEGRADED and trade_report.reason_code
                 ):
                     degraded_reasons["telegram_trade_result_worker"] = trade_report.reason_code
-            alert_workers = getattr(app.state, "operational_alert_workers", [])
-            alert_tasks = getattr(app.state, "operational_alert_worker_tasks", [])
-            alert_not_ready = 0
-            alert_degraded = 0
-            for alert_worker, alert_task in zip(alert_workers, alert_tasks, strict=True):
+            alert_workers = getattr(app.state, "operational_alert_workers", None) or {}
+            alert_tasks = getattr(app.state, "operational_alert_worker_tasks", None) or {}
+            for alert_ws_id, alert_worker in alert_workers.items():
+                component_name = f"operational_alert_worker:{alert_ws_id}"
                 alert_report = _worker_readiness_report(
-                    component="operational_alert_worker",
+                    component=component_name,
                     worker=alert_worker,
-                    task=alert_task,
+                    task=alert_tasks.get(alert_ws_id),
                     missing_secret_reason=missing_token_reason,
                 )
                 if alert_report.state is WorkerReadinessState.NOT_READY:
-                    alert_not_ready += 1
-                elif alert_report.state is WorkerReadinessState.DEGRADED:
-                    alert_degraded += 1
-            if alert_not_ready:
-                degraded_reasons["operational_alert_workers_not_ready"] = str(alert_not_ready)
-            if alert_degraded:
-                degraded_reasons["operational_alert_workers_degraded"] = str(alert_degraded)
+                    pending.append(component_name)
+                    reasons[component_name] = alert_report.reason_code or "NO_SUCCESSFUL_TICK"
+                elif (
+                    alert_report.state is WorkerReadinessState.DEGRADED and alert_report.reason_code
+                ):
+                    degraded_reasons[component_name] = alert_report.reason_code
             if pending:
                 return JSONResponse(
                     status_code=503,

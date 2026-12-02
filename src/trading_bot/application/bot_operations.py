@@ -36,6 +36,7 @@ from trading_bot.adapters.database.repositories.bot_operations import (
     BotRuntimeRow,
     WorkspaceControlRow,
 )
+from trading_bot.admin.approval_service import ApprovalError, ApprovalService, ApprovalTarget
 from trading_bot.application.bot_lifecycle_guard import BotLifecycleGuard, BotNotFlatError
 from trading_bot.application.bot_runtime_control import (
     BotRuntimeControlError,
@@ -178,16 +179,19 @@ class BotOperationsService:
         lifecycle_guard_factory: Callable[[Any], Any] = BotLifecycleGuard,
         action_challenge_service: ActionChallengeService | None = None,
         require_action_step_up: bool = False,
+        approval_service: ApprovalService | None = None,
     ) -> None:
         self._sessions = sessions
         self._clock = clock or (lambda: datetime.now(UTC))
         self._action_challenge_service = action_challenge_service
         self._require_action_step_up = require_action_step_up
+        self._approval_service = approval_service
         self._control = control_service or BotRuntimeControlService(
             sessions,
             clock=self._clock,
             action_challenge_service=action_challenge_service,
             require_action_step_up=require_action_step_up,
+            approval_service=approval_service,
         )
         self._unit_of_work_factory = unit_of_work_factory
         self._operations_repository_factory = operations_repository_factory
@@ -211,10 +215,17 @@ class PrincipalBotOperations:
         return await self._mutation(self._control.pause_bot(bot_id, reason), bot_id, "bot_instance")
 
     async def resume_bot(
-        self, bot_id: UUID, reason: str, expected_revision: int | None
+        self,
+        bot_id: UUID,
+        reason: str,
+        expected_revision: int | None,
+        *,
+        approval_id: UUID | None = None,
     ) -> BotControlResult:
         return await self._mutation(
-            self._control.resume_bot(bot_id, reason, expected_revision), bot_id, "bot_instance"
+            self._control.resume_bot(bot_id, reason, expected_revision, approval_id=approval_id),
+            bot_id,
+            "bot_instance",
         )
 
     async def kill_workspace(self, reason: str) -> WorkspaceControlResult:
@@ -223,10 +234,14 @@ class PrincipalBotOperations:
         )
 
     async def release_workspace(
-        self, reason: str, expected_revision: int | None
+        self,
+        reason: str,
+        expected_revision: int | None,
+        *,
+        approval_id: UUID | None = None,
     ) -> WorkspaceControlResult:
         return await self._mutation(
-            self._control.release_workspace(reason, expected_revision),
+            self._control.release_workspace(reason, expected_revision, approval_id=approval_id),
             self._principal.workspace_id,
             "workspace",
         )
@@ -334,7 +349,12 @@ class PrincipalBotOperations:
             raise BotRuntimeControlError(UNAVAILABLE) from None
 
     async def enable_bot(
-        self, bot_id: UUID, reason: str, *, step_up: StepUpProof | None = None
+        self,
+        bot_id: UUID,
+        reason: str,
+        *,
+        step_up: StepUpProof | None = None,
+        approval_id: UUID | None = None,
     ) -> BotEnableResult:
         """Bật lại account PAPER chỉ khi runtime, control, incident và config đã đối soát."""
         correlation_id = uuid4()
@@ -378,6 +398,26 @@ class PrincipalBotOperations:
                 precondition_error = _enable_snapshot_error(snapshot)
                 if precondition_error is not None:
                     raise BotRuntimeControlError(precondition_error)
+                if self._service._approval_service is not None:
+                    if approval_id is None:
+                        raise ApprovalError(
+                            409,
+                            "APPROVAL_REQUIRED",
+                            "Thao tác bật lại bot cần phê duyệt hai người (SEC-21).",
+                        )
+                    await self._service._approval_service.consume_request(
+                        uow.session,
+                        principal,
+                        approval_id,
+                        expected_action=ACTION_BOT_ENABLE,
+                        expected_target=ApprovalTarget(
+                            action=ACTION_BOT_ENABLE,
+                            subject_type="bot_instance",
+                            subject_id=bot_id,
+                            payload={"bot_id": str(bot_id)},
+                        ),
+                        expected_revision=None,
+                    )
                 changed = await repository.enable_account(principal.workspace_id, row.account_id)
                 uow.record_audit(
                     action="bot.enabled" if changed else "bot.enabled.noop",

@@ -1,4 +1,4 @@
-"""Playwright cho lịch sử Owner, deep link an toàn và bố cục mobile."""
+"""Playwright E2E cho WP-04F Task 6 (CRY-484): trang lịch sử thông báo, detail & deep link."""
 
 from __future__ import annotations
 
@@ -6,276 +6,313 @@ import socket
 import threading
 import time
 from collections.abc import Iterator
-from datetime import UTC, datetime
-from urllib.parse import parse_qs, urlsplit
-from uuid import UUID
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Annotated
+from urllib.parse import parse_qs, quote
+from uuid import UUID, uuid4
 
 import pytest
 import uvicorn
-from playwright.sync_api import Browser, Page, expect, sync_playwright
+from fastapi import FastAPI, Query, Request, Response
+from fastapi.responses import HTMLResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from playwright.sync_api import Page, sync_playwright
 
 from tests.e2e.csp_harness import (
-    browser_violations,  # noqa: F401 - fixture nạp qua usefixtures
+    browser_violations,  # noqa: F401
+    install_security_headers,
     watch_browser_violations,
 )
-from trading_bot.admin import owner_notifications_router as notification_pages
-from trading_bot.app import create_app
+from trading_bot.admin.owner_notifications_router import (
+    _OWNER_READ_POLICY,
+)
+from trading_bot.admin.owner_notifications_router import (
+    html_router as owner_notifications_html_router,
+)
+from trading_bot.admin.session_redirect import safe_next_path
+from trading_bot.application.owner_notifications import (
+    OwnerNotificationItem,
+    OwnerNotificationPage,
+)
 from trading_bot.auth.policy import MfaMethod, Principal, Role
-from trading_bot.auth.service import AuthenticationFailure, AuthIdentity, LoginResult
-from trading_bot.config.settings import AppSettings
+from trading_bot.auth.router import current_identity
+from trading_bot.auth.service import AuthenticationFailure, AuthIdentity
 
 pytestmark = pytest.mark.usefixtures("browser_violations")
 
-SESSION_VALUE = "notification-page-e2e-cookie"
-CSRF = "notification-page-e2e-csrf"
-WORKSPACE = UUID("9b2299f1-a58e-45c7-b0ad-83feb0862510")
-OTHER_WORKSPACE = UUID("4c338ef2-b69f-46c8-a9be-5220f7977353")
-MEMBERSHIP = UUID("a93c4b18-f76c-4cfb-9bad-9e0aee5ccadc")
-USER = UUID("d33fa90f-697d-43bd-8b8f-0a89f3e97f57")
-EVENT = UUID("4b17e9f1-2d77-44a7-a9cf-d372f547e573")
-NEXT_CURSOR = "owner-notification-next-cursor"
+ROOT = Path(__file__).resolve().parents[2]
+TEMPLATES_DIR = ROOT / "src/trading_bot/templates"
+STATIC_DIR = ROOT / "src/trading_bot/static"
+
+WS_A = UUID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
+WS_B = UUID("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb")
+OWNER_COOKIE = "owner-session-484"
+OP_COOKIE = "op-session-484"
 
 
-class _UnitOfWork:
-    def __init__(self, *_args: object, **_kwargs: object) -> None:
+class _DummyUow:
+    def __init__(self, sessions: object, **kwargs: object) -> None:
+        del sessions, kwargs
         self.session = object()
 
-    async def __aenter__(self) -> _UnitOfWork:
+    async def __aenter__(self) -> _DummyUow:
         return self
 
-    async def __aexit__(self, *_args: object) -> None:
+    async def __aexit__(self, exc_type: object, exc: object, tb: object) -> None:
         return None
 
 
-class _SwitchableAuth:
-    def __init__(self) -> None:
-        self.expired = False
-        self.role = Role.OWNER
-        self.workspace_id = WORKSPACE
-
-    async def authenticate(self, cookie: str | None) -> AuthIdentity:
-        if self.expired or cookie != SESSION_VALUE:
-            raise AuthenticationFailure(401, "Phiên đăng nhập không hợp lệ hoặc đã hết hạn")
-        principal = Principal(
-            workspace_id=self.workspace_id,
-            membership_id=MEMBERSHIP,
-            user_id=USER,
-            roles=frozenset({self.role}),
-            mfa_verified_at=datetime.now(UTC),
-            mfa_method=MfaMethod.TOTP,
+def _make_items() -> list[OwnerNotificationItem]:
+    t0 = datetime(2026, 12, 2, 3, 0, tzinfo=UTC)
+    items: list[OwnerNotificationItem] = []
+    for i in range(25):
+        eid = UUID(int=1000 + i)
+        cat = "approval" if i == 0 else "runtime"
+        ev_type = "approval.requested" if i == 0 else "bot.paused"
+        title = "Yêu cầu phê duyệt mới" if i == 0 else f"Tạm dừng bot #{i}"
+        status = "DEAD" if i == 1 else "SENT"
+        items.append(
+            OwnerNotificationItem(
+                event_id=eid,
+                event_type=ev_type,
+                category=cat,
+                title_vi=title,
+                mode="PAPER",
+                reason=f"Lý do vận hành #{i}",
+                admin_link=f"/admin/notifications/{eid}",
+                aggregate_type="bot_instance",
+                aggregate_id=uuid4(),
+                occurred_at=t0 - timedelta(seconds=i),
+                created_at=t0 - timedelta(seconds=i),
+                delivery_mode="TELEGRAM_PUSH",
+                delivery_status=status,
+                delivery_attempts=1,
+                delivery_last_error_code=None,
+                delivery_completed_at=t0 - timedelta(seconds=i),
+                summary_fields={"entry_state": "PAUSED"},
+            )
         )
-        return AuthIdentity(principal=principal, email="owner@example.test")
-
-    async def issue_csrf_token(self, _cookie: str | None) -> str:
-        return CSRF
-
-    async def verify_csrf(self, _cookie: str | None, token: str | None) -> None:
-        if token != CSRF:
-            raise AuthenticationFailure(403, "Mã CSRF không hợp lệ")
-
-    async def reauthenticate(self, _cookie: str | None, **_arguments: str) -> None:
-        raise AuthenticationFailure(401, "Thông tin xác thực không hợp lệ")
-
-    async def login(self, **_arguments: str) -> LoginResult:
-        self.expired = False
-        return LoginResult(
-            cookie_value=SESSION_VALUE,
-            csrf_token=CSRF,
-            principal=Principal(
-                workspace_id=self.workspace_id,
-                membership_id=MEMBERSHIP,
-                user_id=USER,
-                roles=frozenset({self.role}),
-                mfa_verified_at=datetime.now(UTC),
-                mfa_method=MfaMethod.TOTP,
-            ),
-            email="owner@example.test",
-        )
-
-
-def _notification(index: int = 0) -> dict[str, object]:
-    event_id = EVENT if index == 0 else UUID(int=EVENT.int + index)
-    return {
-        "event_id": str(event_id),
-        "event_type": "approval.approved",
-        "category": "approval",
-        "title_vi": "Đã phê duyệt thay đổi" if index == 0 else f"Thông báo {index + 1}",
-        "aggregate_type": "approval_request",
-        "aggregate_id": str(event_id),
-        "occurred_at": "2026-12-01T08:30:00+00:00",
-        "created_at": "2026-12-01T08:30:00+00:00",
-        "reason": "Đã ẩn bí mật trong nội dung",
-        "action": "publish",
-        "status": "APPROVED",
-        "environment": "PAPER",
-        "subject_type": "strategy_release",
-        "delivery_status": "SENT",
-        "delivery_attempts": 1,
-        "delivery_completed_at": "2026-12-01T08:30:02+00:00",
-    }
+    return items
 
 
 @pytest.fixture
-def server(
+def notif_server(
     monkeypatch: pytest.MonkeyPatch,
-) -> Iterator[tuple[str, _SwitchableAuth, list[dict[str, object]]]]:
-    app = create_app(AppSettings(app_env="test", allowed_hosts="127.0.0.1,localhost"))
-    auth = _SwitchableAuth()
-    list_calls: list[dict[str, object]] = []
-    monkeypatch.setattr(notification_pages, "UnitOfWork", _UnitOfWork)
+) -> Iterator[tuple[str, list[OwnerNotificationItem]]]:
+    items = _make_items()
+    cross_ws_event_id = UUID(int=9999)
+    now = datetime.now(UTC)
 
-    async def list_stub(_session: object, **kwargs: object) -> dict[str, object]:
-        list_calls.append(kwargs)
-        if kwargs.get("cursor") == NEXT_CURSOR:
-            return {"items": [_notification(20)], "next_cursor": None}
-        return {"items": [_notification(index) for index in range(20)], "next_cursor": NEXT_CURSOR}
-
-    async def detail_stub(_session: object, **kwargs: object) -> dict[str, object] | None:
-        if (
-            kwargs["workspace_id"] == WORKSPACE
-            and kwargs["membership_id"] == MEMBERSHIP
-            and kwargs["event_id"] == EVENT
-        ):
-            return _notification()
-        return None
-
-    monkeypatch.setattr(notification_pages, "list_owner_notifications", list_stub)
-    monkeypatch.setattr(notification_pages, "get_owner_notification", detail_stub)
-    app.state.session_factory = object()
-
-    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    sock.bind(("127.0.0.1", 0))
-    port = sock.getsockname()[1]
-    sock.close()
-    uv = uvicorn.Server(
-        uvicorn.Config(app, host="127.0.0.1", port=port, log_level="error", access_log=False)
+    owner_ident = AuthIdentity(
+        principal=Principal(
+            user_id=UUID(int=1),
+            membership_id=UUID(int=2),
+            workspace_id=WS_A,
+            roles=frozenset({Role.OWNER}),
+            mfa_verified_at=now,
+            mfa_method=MfaMethod.TOTP,
+            session_id=uuid4(),
+        ),
+        email="owner@crypidian.io",
     )
-    thread = threading.Thread(target=uv.run, daemon=True)
-    thread.start()
-    time.sleep(0.6)
-    app.state.auth_service = auth
+    op_ident = AuthIdentity(
+        principal=Principal(
+            user_id=UUID(int=3),
+            membership_id=UUID(int=4),
+            workspace_id=WS_A,
+            roles=frozenset({Role.OPERATOR}),
+            mfa_verified_at=now,
+            mfa_method=MfaMethod.TOTP,
+            session_id=uuid4(),
+        ),
+        email="operator@crypidian.io",
+    )
+
+    monkeypatch.setattr("trading_bot.admin.owner_notifications_router.UnitOfWork", _DummyUow)
+
+    async def _fake_list(
+        session: object,
+        *,
+        workspace_id: UUID,
+        membership_id: UUID,
+        cursor: str | None = None,
+        limit: int = 20,
+        category: str | None = None,
+        delivery_status: str | None = None,
+    ) -> OwnerNotificationPage:
+        del session, workspace_id, membership_id
+        filtered = list(items)
+        if category:
+            filtered = [x for x in filtered if x.category == category]
+        if delivery_status:
+            filtered = [x for x in filtered if x.delivery_status == delivery_status]
+        offset = int(cursor) if cursor else 0
+        page_slice = filtered[offset : offset + limit]
+        nxt = str(offset + limit) if offset + limit < len(filtered) else None
+        return OwnerNotificationPage(items=tuple(page_slice), next_cursor=nxt)
+
+    async def _fake_get(
+        session: object,
+        *,
+        workspace_id: UUID,
+        membership_id: UUID,
+        event_id: UUID,
+    ) -> OwnerNotificationItem | None:
+        del session, workspace_id, membership_id
+        if event_id == cross_ws_event_id:
+            return None
+        return next((x for x in items if x.event_id == event_id), None)
+
+    monkeypatch.setattr(
+        "trading_bot.admin.owner_notifications_router.list_owner_notifications",
+        _fake_list,
+    )
+    monkeypatch.setattr(
+        "trading_bot.admin.owner_notifications_router.get_owner_notification",
+        _fake_get,
+    )
+
+    app = FastAPI()
+    templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
+    templates.env.filters.update(
+        label_vi=lambda v: str(v),
+        local_time=lambda v: str(v),
+        number_vi=lambda v: str(v),
+        number2_vi=lambda v: str(v),
+        local_minute=lambda v: str(v),
+        pnl_tone=lambda v: "neutral",
+    )
+    app.state.templates = templates
     app.state.session_factory = object()
-    yield f"http://127.0.0.1:{port}", auth, list_calls
-    uv.should_exit = True
-    thread.join(timeout=3)
+    app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+    app.include_router(owner_notifications_html_router)
+    install_security_headers(app)
 
+    def _resolve_cookie(request: Request) -> AuthIdentity:
+        token = request.cookies.get("session")
+        if token == OWNER_COOKIE:
+            return owner_ident
+        if token == OP_COOKIE:
+            return op_ident
+        raise AuthenticationFailure(401, "Chưa đăng nhập.")
 
-def _login(page: Page) -> None:
-    page.get_by_label("Mã không gian làm việc").fill("paper-workspace")
-    page.get_by_label("Địa chỉ thư điện tử").fill("owner@example.test")
-    page.get_by_label("Mật khẩu").fill("not-a-real-password")
-    page.get_by_label("Mã xác thực 6 chữ số").fill("123456")
-    page.get_by_role("button", name="Đăng nhập").click()
+    app.dependency_overrides[current_identity] = _resolve_cookie
+    if _OWNER_READ_POLICY.dependency is not None:
+        app.dependency_overrides[_OWNER_READ_POLICY.dependency] = _resolve_cookie
 
-
-def _next_param(url: str) -> str | None:
-    values = parse_qs(urlsplit(url).query).get("next")
-    return values[0] if values else None
-
-
-def _authenticated_page(browser: Browser, base: str, viewport: dict[str, int]) -> Page:
-    context = browser.new_context(viewport=viewport)
-    context.add_cookies([{"name": "crypidian_session", "value": SESSION_VALUE, "url": base}])
-    return context.new_page()
-
-
-def test_owner_history_shows_twenty_items_and_filters_survive_pagination(
-    server: tuple[str, _SwitchableAuth, list[dict[str, object]]],
-) -> None:
-    base, _auth, calls = server
-    with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(headless=True)
-        page = _authenticated_page(browser, base, {"width": 1280, "height": 900})
-        watch_browser_violations(page)
-
-        response = page.goto(
-            f"{base}/admin/notifications?category=approval&delivery_status=SENT",
-            wait_until="domcontentloaded",
+    @app.get("/admin/login", response_class=HTMLResponse)
+    def login_get(next_url: Annotated[str, Query(alias="next")] = "/admin") -> HTMLResponse:
+        safe = safe_next_path(next_url) or "/admin"
+        return HTMLResponse(
+            f"""<!doctype html><html lang="vi"><body>
+            <h1>Đăng nhập Admin</h1>
+            <form method="post" action="/admin/login">
+              <input type="hidden" name="next" value="{safe}">
+              <button type="submit" id="login-submit">Đăng nhập Owner</button>
+            </form></body></html>"""
         )
-        assert response is not None
-        assert response.status == 200
-        expect(page.get_by_role("heading", name="Lịch sử thông báo")).to_be_visible()
-        expect(page.locator(".notification-row")).to_have_count(20)
-        expect(page.locator("#notification-category")).to_have_value("approval")
-        expect(page.locator("#notification-delivery")).to_have_value("SENT")
-        assert calls[-1]["limit"] == 20
-        assert calls[-1]["category"] == "approval"
-        assert calls[-1]["delivery_status"] == "SENT"
 
-        page.get_by_role("link", name="Xem thông báo cũ hơn").click()
-        page.wait_for_url("**/admin/notifications?cursor=**")
-        assert urlsplit(page.url).query.startswith("cursor=")
-        assert "category=approval" in page.url
-        assert "delivery_status=SENT" in page.url
-        assert calls[-1]["cursor"] == NEXT_CURSOR
-        expect(page.locator(".notification-row")).to_have_count(1)
-        expect(page.get_by_role("link", name="Xem thông báo cũ hơn")).to_have_count(0)
-        browser.close()
+    @app.post("/admin/login")
+    async def login_post(request: Request) -> Response:
+        body = (await request.body()).decode("utf-8")
+        values = parse_qs(body)
+        next_val = values.get("next", ["/admin"])[0]
+        safe = safe_next_path(next_val) or "/admin"
+        resp = Response(status_code=303, headers={"Location": safe})
+        resp.set_cookie("session", OWNER_COOKIE, httponly=True, path="/")
+        return resp
+
+    @app.get("/admin/telegram", response_class=HTMLResponse)
+    def telegram_page(request: Request) -> HTMLResponse:
+        return templates.TemplateResponse(
+            request=request,
+            name="admin/telegram_bindings.html",
+            context={"identity": owner_ident, "csrf_token": "csrf", "bindings": []},
+        )
+
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+
+    config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
+    server = uvicorn.Server(config)
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    for _ in range(50):
+        if server.started:
+            break
+        time.sleep(0.05)
+
+    yield f"http://127.0.0.1:{port}", items
+    server.should_exit = True
+    thread.join(timeout=5)
 
 
-def test_owner_detail_renders_only_sanitized_event_fields(
-    server: tuple[str, _SwitchableAuth, list[dict[str, object]]],
+def test_owner_notifications_playwright_desktop_mobile_and_deep_link(
+    notif_server: tuple[str, list[OwnerNotificationItem]],
 ) -> None:
-    base, _auth, _calls = server
-    with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(headless=True)
-        page = _authenticated_page(browser, base, {"width": 1280, "height": 860})
-        watch_browser_violations(page)
+    base_url, items = notif_server
+    target_event = items[0]
 
-        response = page.goto(f"{base}/admin/notifications/{EVENT}", wait_until="domcontentloaded")
-        assert response is not None
-        assert response.status == 200
-        expect(page.get_by_role("heading", name="Đã phê duyệt thay đổi")).to_be_visible()
-        expect(page.get_by_text("Đã ẩn bí mật trong nội dung")).to_be_visible()
-        expect(page.get_by_text("Gửi thành công").first).to_be_visible()
-        assert "telegram_chat_id" not in page.content()
-        assert "telegram_user_id" not in page.content()
-        assert "raw_diff" not in page.content()
-        browser.close()
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        # 1. Visitor chưa đăng nhập mở deep link -> login -> quay đúng detail event
+        anon_ctx = browser.new_context(viewport={"width": 1440, "height": 900})
+        anon_page: Page = anon_ctx.new_page()
+        watch_browser_violations(anon_page)
+        anon_page.goto(f"{base_url}/admin/notifications/{target_event.event_id}")
+        assert (
+            f"/admin/login?next={quote(f'/admin/notifications/{target_event.event_id}', safe='')}"
+            in anon_page.url
+        )
+        anon_page.click("#login-submit")
+        anon_page.wait_for_url(f"{base_url}/admin/notifications/{target_event.event_id}")
+        assert target_event.title_vi in anon_page.content()
+        assert "chat_id" not in anon_page.content()
 
+        # 2. Owner xem list mặc định 20 + pagination + filter
+        anon_page.goto(f"{base_url}/admin/notifications")
+        assert anon_page.locator(".notif-list > li").count() == 20
+        with anon_page.expect_navigation():
+            anon_page.click("text=Trang tiếp theo")
+        assert anon_page.locator(".notif-list > li").count() == 5
 
-def test_guest_login_returns_to_exact_notification_detail(
-    server: tuple[str, _SwitchableAuth, list[dict[str, object]]],
-) -> None:
-    base, auth, _calls = server
-    auth.expired = True
-    target = f"/admin/notifications/{EVENT}"
-    with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(headless=True)
-        page = browser.new_context().new_page()
-        watch_browser_violations(page)
+        anon_page.select_option("#notif-category", "approval")
+        with anon_page.expect_navigation():
+            anon_page.click("button:has-text('Lọc')")
+        assert anon_page.locator(".notif-list > li").count() == 1
+        assert "Yêu cầu phê duyệt mới" in anon_page.content()
 
-        page.goto(f"{base}{target}", wait_until="domcontentloaded")
-        assert urlsplit(page.url).path == "/admin/login"
-        assert _next_param(page.url) == target
-        expect(page.locator('input[name="next"]')).to_have_value(target)
-        _login(page)
-        page.wait_for_url(f"{base}{target}")
-        expect(page.get_by_role("heading", name="Đã phê duyệt thay đổi")).to_be_visible()
-        browser.close()
+        # 3. Cross-workspace event -> 404
+        resp_cross = anon_page.goto(f"{base_url}/admin/notifications/{UUID(int=9999)}")
+        assert resp_cross is not None
+        assert resp_cross.status == 404
 
+        # 4. /admin/telegram có link tới /admin/notifications
+        anon_page.goto(f"{base_url}/admin/telegram")
+        assert anon_page.locator("a[href='/admin/notifications']").count() >= 1
+        anon_ctx.close()
 
-def test_non_owner_is_denied_cross_workspace_is_404_and_mobile_has_no_horizontal_overflow(
-    server: tuple[str, _SwitchableAuth, list[dict[str, object]]],
-) -> None:
-    base, auth, _calls = server
-    with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(headless=True)
-        page = _authenticated_page(browser, base, {"width": 375, "height": 812})
-        watch_browser_violations(page)
+        # 5. Non-Owner bị chặn 403
+        op_ctx = browser.new_context(viewport={"width": 1440, "height": 900})
+        op_ctx.add_cookies([{"name": "session", "value": OP_COOKIE, "url": base_url}])
+        op_page = op_ctx.new_page()
+        resp_op = op_page.goto(f"{base_url}/admin/notifications")
+        assert resp_op is not None
+        assert resp_op.status == 403
+        op_ctx.close()
 
-        auth.role = Role.OPERATOR
-        denied = page.request.get(f"{base}/admin/notifications")
-        assert denied.status == 403
+        # 6. Mobile layout (390x844) không tràn ngang
+        mob_ctx = browser.new_context(viewport={"width": 390, "height": 844})
+        mob_ctx.add_cookies([{"name": "session", "value": OWNER_COOKIE, "url": base_url}])
+        mob_page = mob_ctx.new_page()
+        watch_browser_violations(mob_page)
+        mob_page.goto(f"{base_url}/admin/notifications")
+        assert mob_page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+        mob_page.goto(f"{base_url}/admin/notifications/{target_event.event_id}")
+        assert mob_page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+        mob_ctx.close()
 
-        auth.role = Role.OWNER
-        auth.workspace_id = OTHER_WORKSPACE
-        missing = page.request.get(f"{base}/admin/notifications/{EVENT}")
-        assert missing.status == 404
-        assert missing.headers.get("cache-control") == "no-store"
-
-        auth.workspace_id = WORKSPACE
-        page.goto(f"{base}/admin/notifications", wait_until="domcontentloaded")
-        expect(page.get_by_role("heading", name="Lịch sử thông báo")).to_be_visible()
-        assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
         browser.close()

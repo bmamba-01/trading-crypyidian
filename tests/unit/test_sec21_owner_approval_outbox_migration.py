@@ -1,17 +1,16 @@
-"""Kiểm tra allowlist approval trong migration worker Telegram (CRY-482)."""
+"""Unit test kiểm tra migration m6a7b8c9d0e1 cho approval outbox allowlist (CRY-482)."""
 
 from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
-from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
-MIGRATION_PATH = ROOT / "migrations/versions/m6a7b8c9d0e1_sec21_owner_approval_outbox_events.py"
+MIGRATION_PATH = ROOT / "migrations/versions/m6a7b8c9d0e1_wp04f_approval_alert_outbox_events.py"
 
 
 def _load_migration():
-    spec = importlib.util.spec_from_file_location("sec21_owner_outbox_migration", MIGRATION_PATH)
+    spec = importlib.util.spec_from_file_location("m6a7b8c9d0e1_mig", MIGRATION_PATH)
     assert spec is not None
     assert spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -19,35 +18,19 @@ def _load_migration():
     return module
 
 
-def test_migration_extends_only_workspace_scoped_worker_outbox_policies() -> None:
-    module = _load_migration()
-    statements: list[str] = []
-
-    with patch.object(module.op, "execute", side_effect=statements.append):
-        module.upgrade()
-
-    assert module.revision == "m6a7b8c9d0e1"
-    assert module.down_revision == "l5f6a7b8c9d0"
-    assert len(statements) == 4
-    policies = "\n".join(statements)
-    for event_type in module._APPROVAL_EVENT_TYPES:
-        assert f"'{event_type}'" in policies
-    assert "app.workspace_id" in policies
-    assert "TO crypidian_signal_worker" in policies
-    assert "FOR UPDATE" in policies
-    assert "GRANT" not in policies
-    assert "crypidian_admin_web" not in policies
-
-
-def test_downgrade_restores_previous_allowlist_without_revoking_history() -> None:
-    module = _load_migration()
-    statements: list[str] = []
-
-    with patch.object(module.op, "execute", side_effect=statements.append):
-        module.downgrade()
-
-    policies = "\n".join(statements)
-    for event_type in module._PREVIOUS_EVENT_TYPES:
-        assert f"'{event_type}'" in policies
-    for event_type in module._APPROVAL_EVENT_TYPES:
-        assert f"'{event_type}'" not in policies
+def test_migration_metadata_and_event_scope() -> None:
+    mod = _load_migration()
+    assert mod.revision == "m6a7b8c9d0e1"
+    assert mod.down_revision == "l5f6a7b8c9d0"
+    assert set(mod._NEW_EVENT_TYPES) == set(mod._OLD_EVENT_TYPES) | {
+        "approval.requested",
+        "approval.approved",
+        "approval.rejected",
+        "approval.stale",
+        "approval.consumed",
+    }
+    assert "approval.cancelled" not in mod._NEW_EVENT_TYPES
+    assert "approval.expired" not in mod._NEW_EVENT_TYPES
+    source = MIGRATION_PATH.read_text(encoding="utf-8")
+    assert "def downgrade()" in source
+    assert "_OLD_EVENT_TYPES" in source

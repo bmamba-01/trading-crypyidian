@@ -308,7 +308,7 @@ async def run_drill() -> None:
             and event.payload.get("reason", "").startswith("Công bố cấu hình đầu tiên")
         )
         assert "evil.example" not in first_publish.payload["reason"]
-        assert "[LIÊN KẾT ĐÃ ẨN]" in first_publish.payload["reason"]
+        assert "[ĐÃ ẨN URL]" in first_publish.payload["reason"]
 
     # Approval cancelled/expired chỉ vào history; consumer không được claim để gửi Telegram.
     history_only_ids = [uuid4(), uuid4()]

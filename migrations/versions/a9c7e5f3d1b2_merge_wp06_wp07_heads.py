@@ -25,7 +25,14 @@ def upgrade() -> None:
                candidate.rolinherit, candidate.rolcreatedb, candidate.rolcreaterole,
                candidate.rolreplication,
                EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members membership
-                        WHERE membership.roleid = candidate.oid
+                        WHERE (membership.roleid = candidate.oid
+                               AND membership.member <> COALESCE(
+                                   (
+                                       SELECT r.oid FROM pg_catalog.pg_roles r
+                                        WHERE r.rolname = 'crypidian_migrator'
+                                   ),
+                                   0
+                               ))
                            OR membership.member = candidate.oid) AS has_membership
           INTO role_state
           FROM pg_catalog.pg_roles candidate
@@ -104,7 +111,14 @@ def _create_incident_guard_role() -> None:
                candidate.rolinherit, candidate.rolcreatedb, candidate.rolcreaterole,
                candidate.rolreplication,
                EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members membership
-                        WHERE membership.roleid = candidate.oid
+                        WHERE (membership.roleid = candidate.oid
+                               AND membership.member <> COALESCE(
+                                   (
+                                       SELECT r.oid FROM pg_catalog.pg_roles r
+                                        WHERE r.rolname = 'crypidian_migrator'
+                                   ),
+                                   0
+                               ))
                            OR membership.member = candidate.oid) AS has_membership
           INTO role_state
           FROM pg_catalog.pg_roles candidate

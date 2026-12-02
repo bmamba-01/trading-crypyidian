@@ -31,7 +31,9 @@ def test_upgrade_uses_workspace_scoped_minimal_delivery_projection() -> None:
     sql = "\n".join(statements)
     projection = module._LEGACY_ALERT_PROJECTION_FUNCTION
     assert module.revision == "o1b2c3d4e5f6"
-    assert module.down_revision == "n7b8c9d0e1f2"
+    assert module.down_revision == "o8c9d0e1f2a3"
+    assert "CREATE FUNCTION public.wp04f_owner_notification_owner_scope" in sql
+    assert "OWNER TO crypidian_admin_report_scope_owner" in sql
     assert (
         "GRANT SELECT (workspace_id, outbox_event_id, membership_id, state, attempts, "
         "completed_at, last_error_code)"
@@ -79,7 +81,9 @@ def test_downgrade_restores_outbox_attempt_projection_without_delivery_grant() -
     assert "REVOKE SELECT (workspace_id, id, outbox_event_id)" in sql
     assert "DROP POLICY wp04f_legacy_owner_manifest_projection_select" in sql
     assert "DROP FUNCTION public.wp04f_owner_notification_delivery_status(uuid, uuid, uuid)" in sql
+    assert "DROP FUNCTION public.wp04f_legacy_operational_alerts(uuid, boolean, integer)" in sql
+    assert "DROP FUNCTION public.wp04f_owner_notification_owner_scope(uuid)" in sql
+    assert "NO FORCE ROW LEVEL SECURITY" in sql
+    assert "WP04F_DOWNGRADE_BLOCKED_EVIDENCE_PRESENT" in sql
     assert "GRANT SELECT ON TABLE public.owner_notification_delivery TO crypidian_admin_web" in sql
     assert "GRANT SELECT (payload) ON TABLE public.outbox_event TO crypidian_admin_web" in sql
-    assert "e.attempts" in sql
-    assert "owner_notification_delivery" not in module._LEGACY_ALERT_PROJECTION_DOWNGRADE.lower()

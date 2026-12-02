@@ -421,7 +421,7 @@ class TestMicroscopeWebRouter:
 
         # Xác nhận thông tin Card
         assert "SC-BINANCE-USDM-VOL-BREAKOUT-001" in html
-        assert "Donchian Trend &amp; Volatility Breakout" in html or "Donchian Trend" in html
+        assert "Wick Rejection &amp; ATR Volatility" in html or "Wick Rejection" in html
 
         # Xác nhận Presets
         assert "Mẫu nến Điển hình có sẵn (Presets)" in html

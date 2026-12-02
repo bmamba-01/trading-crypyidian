@@ -44,14 +44,13 @@
   1. Bấm **Xem trước (Preview)** để kiểm tra số bot, vị thế mở và lệnh đang chờ sẽ bị đóng/hủy.
   2. Xác nhận **Confirm Flatten**; theo dõi tiến độ qua status live region trên trang chi tiết thao tác (`/admin/flatten/operations/{operation_id}`).
 
-### 3.4. Liên kết Telegram (`/admin/telegram`)
+### 3.4. Liên kết Telegram (`/admin/telegram`) và Lịch sử thông báo Owner (`/admin/notifications`)
 - Tạo liên kết một lần (có thời điểm hết hạn rõ ràng) để ghép tài khoản Telegram với tư cách thành viên trong workspace.
 - Cho phép **Thu hồi (Revoke)** liên kết và cấu hình **Topic** nhận cảnh báo.
-- Giao diện tuyệt đối không hiển thị Telegram user ID thô.
-- Các sự kiện được gửi theo workspace: mỗi sự kiện chỉ tới Owner đang hoạt động đã xác minh liên kết Telegram trong workspace phát sinh sự kiện. Owner mới liên kết sau lần chụp danh sách người nhận không nhận lại sự kiện cũ; liên kết bị thu hồi hoặc mất quyền Owner trước lúc gửi sẽ bị bỏ qua.
-- Chọn **Lịch sử thông báo** để mở `/admin/notifications`. Danh sách mặc định 20 sự kiện, có thể lọc theo nhóm/trạng thái gửi và xem các mục cũ hơn. Mở một sự kiện để xem nguồn, thời điểm, tài nguyên, lý do đã làm sạch và trạng thái gửi tới Owner hiện tại.
-- Nút mở trong tin Telegram dẫn tới đúng trang chi tiết; nếu phiên hết hạn, đăng nhập xong sẽ quay lại sự kiện đó. Link chỉ được gửi khi `ADMIN_PUBLIC_BASE_URL` dùng HTTPS và hostname/port nằm trong `allowed_hosts`; cấu hình không đạt thì tin vẫn gửi nhưng không có link.
-- `approval.cancelled` và `approval.expired` vẫn xuất hiện trong lịch sử với trạng thái **Không gửi Telegram**; chúng không tạo delivery và không đẩy tin.
+- Giao diện tuyệt đối không hiển thị Telegram user ID thô hoặc `chat_id`.
+- **Lịch sử thông báo Owner (`/admin/notifications` và `/admin/notifications/{event_id}`):** chỉ **Owner** của workspace hiện tại mới được truy cập (thành viên khác nhận `403`, sự kiện workspace khác trả `404`). Hỗ trợ phân trang cursor (mặc định 20 dòng/trang), lọc theo nhóm và trạng thái gửi Telegram của riêng Owner đang đăng nhập.
+- **Deep link từ Telegram:** tin nhắn Telegram gắn mã sự kiện ổn định và liên kết HTTPS dựng từ `ADMIN_PUBLIC_BASE_URL`; khi chưa đăng nhập sẽ tự động chuyển qua `/admin/login?next=...` (`safe_next_path`) rồi quay đúng trang chi tiết sự kiện sau khi xác thực.
+- **Cấu hình nhiều workspace cho `signal-worker` (`TRADING_BOT_SIGNAL_NOTIFICATION_WORKSPACE_IDS`):** khi triển khai có nhiều workspace có Owner liên kết Telegram, khai báo danh sách UUID cách nhau bằng dấu phẩy trong `TRADING_BOT_SIGNAL_NOTIFICATION_WORKSPACE_IDS` (từ chối phần tử rỗng, UUID `0` hoặc trùng lặp; nếu để trống sẽ dùng `TRADING_BOT_SIGNAL_WORKSPACE_ID` đơn). Mỗi workspace được chạy một `OperationalAlertOutboxConsumer` riêng, kiểm tra sức khỏe độc lập qua `/health/ready` (`operational_alert_worker:<workspace_id>`). Khi thêm/bớt workspace, cập nhật biến môi trường và recreate `telegram-signal-worker`.
 
 ### 3.5. Báo cáo, Biểu đồ & Nghiên cứu
 - **Báo cáo & Xuất CSV (`/admin/reports`, `/admin/reports/export.csv`):** lọc theo bot, thời gian, loại giao dịch; gắn nhãn mẫu âm tính cho AI learning.

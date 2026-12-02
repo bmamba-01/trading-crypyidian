@@ -33,11 +33,11 @@ def build_default_demo_cards() -> list[StrategyCard]:
     port_trigger = TypedPort("trigger_signal", DataType.BOOLEAN_FLAG, "Ngòi nổ breakout")
     port_zone = TypedPort("candidate_order", DataType.CATEGORICAL_STATE, "Tọa độ vào lệnh và SL/TP")
 
-    # Chiến lược 1: Donchian Trend & Volatility Breakout (Orthogonal & Clean)
+    # Chiến lược 1 (v1.1.0, SC-2): Từ chối râu dưới theo biến động ATR (khớp trung thực đồ thị).
     card1 = StrategyCard(
         card_id="SC-BINANCE-USDM-VOL-BREAKOUT-001",
-        name="Donchian Trend & Volatility Breakout",
-        version="1.0.0",
+        name="Wick Rejection & ATR Volatility",
+        version="1.1.0",
         author="Crypidian Core Quant Team",
         created_at=datetime(2026, 11, 5, 8, 30, tzinfo=UTC),
         layers=[
@@ -89,8 +89,8 @@ def build_default_demo_cards() -> list[StrategyCard]:
                 "l5_trigger",
                 CompositionLayer.L5_STRATEGY_TRIGGER,
                 NodeExecutionRole.STATELESS_TRANSFORM,
-                "breakout_candle_trigger",
-                {},
+                "threshold_trigger",
+                {"threshold": 0.5, "direction": "LONG"},
                 (port_gate, port_lower_wick),
                 (port_trigger,),
             ),
@@ -115,6 +115,7 @@ def build_default_demo_cards() -> list[StrategyCard]:
         parameters=[
             ParameterBound("atr_period", 7.0, 30.0, 1.0, 14.0),
             ParameterBound("min_atr", 0.001, 0.05, 0.001, 0.005),
+            ParameterBound("min_wick_ratio", 0.35, 0.75, 0.05, 0.50),
         ],
         compatibility=CompatibilityMap(
             target_venues=("binance_usdm",),

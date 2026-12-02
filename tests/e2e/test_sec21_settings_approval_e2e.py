@@ -10,6 +10,8 @@ from uuid import uuid4
 
 from scripts.docker_image import build_image_reference
 
+from tests.e2e.compose_test_seed import database_admin_seed_options
+
 
 def test_sec21_settings_approval_e2e() -> None:
     """Compose Postgres E2E: DRAFT→request→checker→publish, bypass/self/revoke/tamper fail."""
@@ -439,6 +441,7 @@ asyncio.run(main())
                 "run",
                 "--rm",
                 "--no-deps",
+                *database_admin_seed_options(repo_root),
                 "migrator",
                 "/app/.venv/bin/python",
                 "-c",

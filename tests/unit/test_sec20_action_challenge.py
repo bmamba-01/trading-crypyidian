@@ -753,8 +753,9 @@ async def test_sect19_settings_publish_strategy_and_symbols_requires_stepup() ->
             request_id: UUID | None = None,
             step_up: Any = None,
             _verified_step_up: bool = False,
+            approval_id: UUID | None = None,
         ) -> dict[str, Any]:
-            del reason, request_id, _verified_step_up
+            del reason, request_id, _verified_step_up, approval_id
             assert self._requires_publish_step_up(settings_v1, settings_v2) is True
             await self._verify_publish_step_up(
                 principal,

@@ -95,6 +95,12 @@ def test_operational_alert_outbox_survives_telegram_outage_and_is_idempotent() -
             "--rm",
             "--no-deps",
             "-T",
+            "-v",
+            f"{root / 'src/trading_bot'}:/app/src/trading_bot:ro",
+            "-v",
+            f"{root / 'migrations'}:/app/migrations:ro",
+            "-v",
+            f"{root / '.secrets'}:/run/secrets:ro",
             PHASE_SERVICES[phase],
             "python",
             "-c",
@@ -109,7 +115,14 @@ def test_operational_alert_outbox_survives_telegram_outage_and_is_idempotent() -
     try:
         compose("up", "--detach", "--wait", "--wait-timeout", "180", "postgres")
         compose("run", "--rm", "--no-deps", "db-provisioner")
-        compose("run", "--rm", "--no-deps", "migrator")  # alembic upgrade head
+        compose(
+            "run",
+            "--rm",
+            "--no-deps",
+            "-v",
+            f"{root / 'migrations'}:/app/migrations:ro",
+            "migrator",
+        )  # alembic upgrade head
         run_phase("seed")
         paused = run_phase("admin_pause")
         assert paused["revision"] == 1

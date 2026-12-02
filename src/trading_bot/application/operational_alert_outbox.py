@@ -9,9 +9,10 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
+from urllib.parse import urlsplit
 from uuid import UUID
 
-from sqlalchemy import select, text
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from trading_bot.adapters.database.models import (
@@ -30,24 +31,6 @@ from trading_bot.ports.telegram import TelegramMessageSender
 OPERATIONAL_ALERT_CONSUMER = "telegram_operational_alert_worker"
 
 logger = logging.getLogger(__name__)
-
-# Event set của dashboard CRY-274 trước WP-04F. API legacy giữ nguyên phạm vi cũ.
-LEGACY_OPERATIONAL_ALERT_EVENT_TYPES: tuple[str, ...] = (
-    "bot.paused",
-    "bot.resumed",
-    "bot.killed",
-    "bot.kill_released",
-    "bot.disabled",
-    "bot.enabled",
-    "workspace.flatten.confirmed",
-    "workspace.flatten.failed",
-    "account.foreign_activity.detected",
-    "incident.foreign_activity.detected",
-    "learning.incident.entry_hold.confirmed",
-    "learning.incident.entry_hold.released",
-    "ops.circuit_breaker.tripped",
-    "ops.circuit_breaker.resumed",
-)
 
 # Danh sách các sự kiện vận hành cần đẩy cảnh báo tới người đã liên kết Telegram
 # và hiển thị fallback trên Admin Web khi Telegram lỗi/dead-letter.
@@ -82,11 +65,18 @@ OPERATIONAL_ALERT_EVENT_TYPES: tuple[str, ...] = (
     "approval.expired",
 )
 
-APPROVAL_HISTORY_ONLY_EVENT_TYPES = frozenset({"approval.cancelled", "approval.expired"})
-TELEGRAM_PUSH_EVENT_TYPES: tuple[str, ...] = tuple(
+# Các sự kiện chỉ lưu lịch sử trên Admin Web, tuyệt đối không tạo Telegram delivery.
+HISTORY_ONLY_ALERT_EVENT_TYPES: frozenset[str] = frozenset(
+    {
+        "approval.cancelled",
+        "approval.expired",
+    }
+)
+
+TELEGRAM_PUSH_ALERT_EVENT_TYPES: tuple[str, ...] = tuple(
     event_type
     for event_type in OPERATIONAL_ALERT_EVENT_TYPES
-    if event_type not in APPROVAL_HISTORY_ONLY_EVENT_TYPES
+    if event_type not in HISTORY_ONLY_ALERT_EVENT_TYPES
 )
 
 _EVENT_TITLES_VI: dict[str, str] = {
@@ -112,43 +102,64 @@ _EVENT_TITLES_VI: dict[str, str] = {
     "strategy_release.retired": "Thu hồi phiên bản chiến lược",
     "watchlist.version_created": "Cập nhật danh sách cặp giao dịch (Universe)",
     "approval.requested": "Yêu cầu phê duyệt mới",
-    "approval.approved": "Yêu cầu đã được phê duyệt",
-    "approval.rejected": "Yêu cầu đã bị từ chối",
-    "approval.stale": "Yêu cầu phê duyệt đã lỗi thời",
-    "approval.consumed": "Yêu cầu phê duyệt đã được sử dụng",
-    "approval.cancelled": "Yêu cầu phê duyệt đã được hủy",
+    "approval.approved": "Yêu cầu phê duyệt đã được chấp thuận",
+    "approval.rejected": "Yêu cầu phê duyệt bị từ chối",
+    "approval.stale": "Yêu cầu phê duyệt đã lỗi thời (STALE)",
+    "approval.consumed": "Yêu cầu phê duyệt đã được thực thi",
+    "approval.cancelled": "Yêu cầu phê duyệt đã bị hủy",
     "approval.expired": "Yêu cầu phê duyệt đã hết hạn",
 }
 
 _SECRET_PATTERNS: tuple[re.Pattern[str], ...] = (
-    re.compile(r"\b\d{6,}:[A-Za-z0-9_-]{20,}\b"),
-    re.compile(r"\bBearer\s+[A-Za-z0-9._\-+/=]{8,}\b", re.IGNORECASE),
     re.compile(
         r"(?i)\b(api[_-]?key|api[_-]?secret|secret[_-]?key|password|passwd|bot[_-]?token|"
         r"access[_-]?token|refresh[_-]?token|private[_-]?key)\s*[:=]\s*\S+"
     ),
+    re.compile(r"\bBearer\s+[A-Za-z0-9._\-+/=]{8,}\b", re.IGNORECASE),
+    re.compile(r"\b\d{6,}:[A-Za-z0-9_-]{20,}\b"),
 )
 _REDACTED = "[ĐÃ ẨN BÍ MẬT]"
-_LINK_REDACTED = "[LIÊN KẾT ĐÃ ẨN]"
-_RESERVED_ALERT_PAYLOAD_KEYS = frozenset({"workspaceid", "reason", "reasoncode"})
-_SENSITIVE_ALERT_PAYLOAD_SUFFIXES = (
-    "apikey",
-    "apisecret",
-    "authorization",
-    "chatid",
-    "credential",
-    "credentials",
-    "password",
-    "privatekey",
-    "secret",
-    "telegramuserid",
-    "token",
+_EXTERNAL_URL_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"(?i)\b(?:https?|ftp|tg)://[^\s<>\"')\]}]+"),
+    re.compile(r"(?i)\bjavascript:[^\s<>\"')\]}]+"),
+    re.compile(r"(?i)\bwww\.[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+(?:/[^\s<>\"')\]}]*)?"),
+    re.compile(
+        r"(?i)(?<![@\w.-])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+"
+        r"[a-z]{2,63}(?::\d{1,5})?(?:/[^\s<>\"')\]}]*)?"
+    ),
 )
-_EXTERNAL_LINK_PATTERN = re.compile(
-    r"(?:\b(?:https?|ftp|tg)://[^\s<>{}]+|\bwww\.[^\s<>{}]+|"
-    r"(?<![@\w.-])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}"
-    r"(?::\d{1,5})?(?:/[^\s<>{}]*)?)",
-    re.IGNORECASE,
+_REDACTED_URL = "[ĐÃ ẨN URL]"
+_PROTECTED_ENVELOPE_KEYS: frozenset[str] = frozenset({"workspace_id", "reason", "reason_code"})
+_FORBIDDEN_PAYLOAD_KEYS: frozenset[str] = frozenset(
+    {
+        "chat_id",
+        "telegram_user_id",
+        "telegram_binding_id",
+        "api_key",
+        "api_secret",
+        "secret",
+        "secret_key",
+        "password",
+        "passwd",
+        "bot_token",
+        "access_token",
+        "refresh_token",
+        "private_key",
+        "token",
+        "raw_diff",
+        "authorization",
+    }
+)
+_FORBIDDEN_KEY_MARKERS: tuple[str, ...] = (
+    "secret",
+    "password",
+    "passwd",
+    "private_key",
+    "bot_token",
+    "access_token",
+    "refresh_token",
+    "api_key",
+    "api_secret",
 )
 
 
@@ -188,18 +199,9 @@ class OperationalAlertView:
     completed_at: datetime | None
 
 
-@dataclass(frozen=True, slots=True)
-class OperationalAlertDispatchSummary:
-    """Kết quả API tương thích CRY-274; bộ đếm là delivery theo Owner, không theo event."""
+class _OperationalAlertEvent(Protocol):
+    """Giao diện tối thiểu của event thật và dữ liệu projection đã làm sạch."""
 
-    claimed: int
-    delivered: int
-    skipped_duplicate: int
-    retried: int
-    dead_lettered: int
-
-
-class _AlertEvent(Protocol):
     @property
     def id(self) -> UUID: ...
 
@@ -211,10 +213,54 @@ class _AlertEvent(Protocol):
 
 
 @dataclass(frozen=True, slots=True)
-class _LegacyAlertEvent:
+class _OperationalAlertProjection:
+    """Event view-model chỉ gồm các field projection cho phép trả về."""
+
     id: UUID
     event_type: str
     payload: dict[str, Any]
+
+
+@dataclass(frozen=True, slots=True)
+class OperationalAlertDispatchSummary:
+    """Kết quả một lượt poll/gửi của consumer outbox cảnh báo vận hành."""
+
+    claimed: int
+    delivered: int
+    skipped_duplicate: int
+    retried: int
+    dead_lettered: int
+
+
+def _is_forbidden_payload_key(key: str) -> bool:
+    normalized = re.sub(r"[^a-z0-9]", "", key.casefold())
+    forbidden_keys = {
+        re.sub(r"[^a-z0-9]", "", item.casefold()) for item in _FORBIDDEN_PAYLOAD_KEYS
+    } | SENSITIVE_PAYLOAD_KEYS
+    if normalized in forbidden_keys:
+        return True
+    normalized_markers = tuple(
+        re.sub(r"[^a-z0-9]", "", item.casefold()) for item in _FORBIDDEN_KEY_MARKERS
+    ) + ("token",)
+    return any(normalized.endswith(marker) for marker in normalized_markers)
+
+
+def _sanitize_payload_value(value: Any) -> Any:
+    if isinstance(value, str):
+        return sanitize_alert_text(value)
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    if isinstance(value, UUID):
+        return str(value)
+    if isinstance(value, Mapping):
+        return {
+            str(k): _sanitize_payload_value(v)
+            for k, v in value.items()
+            if not _is_forbidden_payload_key(str(k))
+        }
+    if isinstance(value, (list, tuple)):
+        return [_sanitize_payload_value(item) for item in value]
+    return sanitize_alert_text(str(value))
 
 
 def enqueue_operational_alert(
@@ -233,29 +279,27 @@ def enqueue_operational_alert(
     """Ghi sự kiện cảnh báo vận hành vào outbox CÙNG transaction với thao tác (CRY-274).
 
     Chỉ gọi khi thao tác thực sự đổi trạng thái; idempotency_key theo revision/event nên
-    update lặp (noop) không tạo thêm sự kiện. Payload không chứa secret; tin Telegram được
-    che bí mật thêm lần nữa lúc format.
+    update lặp (noop) không tạo thêm sự kiện. Envelope (`workspace_id`, `reason`,
+    `reason_code`) được bảo vệ khỏi ghi đè; `extra_payload` được sanitize đệ quy và
+    loại bỏ key nhạy cảm mà không log lại raw payload.
     """
     if event_type not in OPERATIONAL_ALERT_EVENT_TYPES:
         raise ValueError(f"Loại sự kiện vận hành không hỗ trợ: {event_type}")
-    payload: dict[str, Any] = {
-        "workspace_id": str(uow.workspace_id),
-        "reason": sanitize_alert_text(reason),
-    }
-    if reason_code is not None:
-        payload["reason_code"] = reason_code
+    payload: dict[str, Any] = {}
     if extra_payload is not None:
-        for key, value in extra_payload.items():
-            if not isinstance(key, str):
-                continue
+        for raw_key, raw_val in extra_payload.items():
+            key = str(raw_key)
             normalized_key = re.sub(r"[^a-z0-9]", "", key.casefold())
-            if (
-                normalized_key in _RESERVED_ALERT_PAYLOAD_KEYS
-                or normalized_key in SENSITIVE_PAYLOAD_KEYS
-                or normalized_key.endswith(_SENSITIVE_ALERT_PAYLOAD_SUFFIXES)
-            ):
+            protected_keys = {
+                re.sub(r"[^a-z0-9]", "", item.casefold()) for item in _PROTECTED_ENVELOPE_KEYS
+            }
+            if normalized_key in protected_keys or _is_forbidden_payload_key(key):
                 continue
-            payload[key] = _sanitize_alert_payload_value(value)
+            payload[key] = _sanitize_payload_value(raw_val)
+    payload["workspace_id"] = str(uow.workspace_id)
+    payload["reason"] = sanitize_alert_text(reason)
+    if reason_code is not None:
+        payload["reason_code"] = sanitize_alert_text(reason_code)
     uow.enqueue(
         EventEnvelope(
             event_type=event_type,
@@ -287,7 +331,7 @@ def enqueue_approval_notification(
     correlation_id: UUID,
     reason: str,
 ) -> None:
-    """Ghi chuyển trạng thái approval vào transaction hiện hành, không kèm diff/hash."""
+    """Ghi metadata chuyển trạng thái approval vào transaction hiện hành."""
     if event_type not in OPERATIONAL_ALERT_EVENT_TYPES or not event_type.startswith("approval."):
         raise ValueError(f"Loại sự kiện approval không hỗ trợ: {event_type}")
     transition_revision = f"{previous_status or 'NONE'}:{status}"
@@ -319,8 +363,9 @@ def enqueue_approval_notification(
             raise ValueError("Sự kiện approval phải thuộc workspace của UnitOfWork")
         enqueue(envelope)
         return
-    if isinstance(event_sink, AsyncSession) or callable(getattr(event_sink, "add", None)):
-        event_sink.add(
+    session = getattr(event_sink, "session", event_sink)
+    if isinstance(session, AsyncSession) or callable(getattr(session, "add", None)):
+        session.add(
             OutboxEvent(
                 id=envelope.event_id,
                 workspace_id=envelope.workspace_id,
@@ -338,54 +383,51 @@ def enqueue_approval_notification(
     raise TypeError("Approval notification cần UnitOfWork hoặc AsyncSession")
 
 
-def _validate_telegram_push_event_types(event_types: Sequence[str]) -> tuple[str, ...]:
-    """Chặn caller mở rộng danh sách gửi để không đẩy event chỉ dành cho history."""
-    requested = tuple(dict.fromkeys(event_types))
-    unsupported = set(requested) - set(TELEGRAM_PUSH_EVENT_TYPES)
-    if unsupported:
-        raise ValueError(
-            "Event không nằm trong allowlist Telegram push: " + ", ".join(sorted(unsupported))
-        )
-    return requested
-
-
 def sanitize_alert_text(value: str) -> str:
-    """Che secret và liên kết do người dùng cung cấp khỏi nội dung notification."""
+    """Che mọi chuỗi giống token/secret/mật khẩu và URL ngoài trước khi đưa vào cảnh báo."""
     cleaned = value.strip()
     for pattern in _SECRET_PATTERNS:
         cleaned = pattern.sub(_REDACTED, cleaned)
-    return _EXTERNAL_LINK_PATTERN.sub(_LINK_REDACTED, cleaned)
+    for url_pattern in _EXTERNAL_URL_PATTERNS:
+        cleaned = url_pattern.sub(_REDACTED_URL, cleaned)
+    return cleaned
 
 
-def _sanitize_alert_payload_value(value: Any) -> Any:
-    """Làm sạch giá trị JSON lồng nhau trước khi ghi outbox, không làm mất kiểu scalar."""
-    if isinstance(value, str):
-        return sanitize_alert_text(value)
-    if isinstance(value, Mapping):
-        sanitized: dict[str, Any] = {}
-        for key, nested in value.items():
-            if not isinstance(key, str):
-                continue
-            normalized_key = re.sub(r"[^a-z0-9]", "", key.casefold())
-            if (
-                normalized_key in _RESERVED_ALERT_PAYLOAD_KEYS
-                or normalized_key in SENSITIVE_PAYLOAD_KEYS
-                or normalized_key.endswith(_SENSITIVE_ALERT_PAYLOAD_SUFFIXES)
-            ):
-                continue
-            sanitized[key] = _sanitize_alert_payload_value(nested)
-        return sanitized
-    if isinstance(value, list | tuple):
-        return [_sanitize_alert_payload_value(nested) for nested in value]
-    if isinstance(value, UUID):
-        return str(value)
-    if value is None or isinstance(value, bool | int | float):
-        return value
-    return value
+def normalize_admin_public_base_url(admin_base_url: str, *, require_https: bool = True) -> str:
+    """Chuẩn hóa và xác thực `ADMIN_PUBLIC_BASE_URL` (HTTPS + host cấu hình, chống URL độc hại)."""
+    raw = admin_base_url.strip()
+    if not raw:
+        return ""
+    parts = urlsplit(raw)
+    scheme = parts.scheme.lower()
+    if require_https:
+        if scheme != "https":
+            raise ValueError("ADMIN_PUBLIC_BASE_URL bắt buộc dùng giao thức HTTPS.")
+    elif scheme not in {"https", "http"}:
+        raise ValueError("ADMIN_PUBLIC_BASE_URL phải dùng giao thức HTTP/HTTPS hợp lệ.")
+    if parts.username or parts.password or parts.query or parts.fragment or not parts.hostname:
+        raise ValueError("ADMIN_PUBLIC_BASE_URL không được chứa userinfo, query hoặc fragment.")
+    return f"{scheme}://{parts.netloc}{parts.path.rstrip('/')}"
 
 
-def _admin_link_for_event(event: _AlertEvent, *, admin_base_url: str) -> str:
-    base = admin_base_url.rstrip("/")
+def build_owner_notification_deep_link(
+    event_id: UUID,
+    *,
+    admin_base_url: str = "",
+    require_https: bool = True,
+) -> str:
+    """Dựng deep link tới chi tiết thông báo Owner từ `ADMIN_PUBLIC_BASE_URL`."""
+    base = normalize_admin_public_base_url(admin_base_url, require_https=require_https)
+    path = f"/admin/notifications/{event_id}"
+    return f"{base}{path}" if base else path
+
+
+def _admin_link_for_event(event: _OperationalAlertEvent, *, admin_base_url: str) -> str:
+    base = (
+        normalize_admin_public_base_url(admin_base_url, require_https=True)
+        if admin_base_url.strip()
+        else ""
+    )
     payload = event.payload if isinstance(event.payload, dict) else {}
     bot_id = payload.get("bot_id")
     if event.event_type.startswith("bot.") and isinstance(bot_id, str) and bot_id.strip():
@@ -421,7 +463,7 @@ def _extract_reason(payload: dict[str, Any]) -> str:
 
 
 def format_operational_alert_vi(
-    event: _AlertEvent,
+    event: _OperationalAlertEvent,
     *,
     mode: str = "PAPER",
     workspace_label: str,
@@ -472,7 +514,7 @@ async def list_operational_alerts(
     admin_base_url: str = "",
 ) -> tuple[OperationalAlertView, ...]:
     """Liệt kê cảnh báo vận hành từ outbox (ưu tiên PENDING/PROCESSING/DEAD) cho Admin Web."""
-    # Workspace label/mode vẫn đọc qua cột allowlist của Admin Web.
+    # Chỉ đọc cột được cấp cho signal-worker (GRANT SELECT (id, name, mode)).
     workspace_row = (
         await session.execute(
             select(Workspace.name, Workspace.mode).where(Workspace.id == workspace_id)
@@ -480,22 +522,39 @@ async def list_operational_alerts(
     ).one_or_none()
     mode = workspace_row.mode if workspace_row is not None else "PAPER"
     workspace_label = workspace_row.name if workspace_row is not None else str(workspace_id)
-    # Projection PostgreSQL trả đúng dữ liệu dashboard CRY-274, lọc 14 event cũ
-    # theo workspace transaction-local và không đưa raw payload ra khỏi DB.
+    projection = (
+        func.public.wp04f_legacy_operational_alerts(workspace_id, include_delivered, limit)
+        .table_valued(
+            "event_id",
+            "event_type",
+            "mode",
+            "bot_id",
+            "reason",
+            "status",
+            "attempts",
+            "last_error_code",
+            "created_at",
+            "available_at",
+            "completed_at",
+        )
+        .lateral("operational_alert")
+    )
     rows = (
         (
             await session.execute(
-                text(
-                    "SELECT event_id, event_type, mode, bot_id, reason, status, attempts, "
-                    "last_error_code, created_at, available_at, completed_at "
-                    "FROM public.wp04f_legacy_operational_alerts("
-                    ":workspace_id, :include_delivered, :max_rows)"
-                ),
-                {
-                    "workspace_id": workspace_id,
-                    "include_delivered": include_delivered,
-                    "max_rows": limit,
-                },
+                select(
+                    projection.c.event_id,
+                    projection.c.event_type,
+                    projection.c.mode,
+                    projection.c.bot_id,
+                    projection.c.reason,
+                    projection.c.status,
+                    projection.c.attempts,
+                    projection.c.last_error_code,
+                    projection.c.created_at,
+                    projection.c.available_at,
+                    projection.c.completed_at,
+                ).select_from(projection)
             )
         )
         .mappings()
@@ -503,18 +562,10 @@ async def list_operational_alerts(
     )
     views: list[OperationalAlertView] = []
     for row in rows:
-        projected_event = _LegacyAlertEvent(
+        projected_event = _OperationalAlertProjection(
             id=row["event_id"],
             event_type=row["event_type"],
-            payload={
-                key: value
-                for key, value in {
-                    "reason": row["reason"],
-                    "mode": row["mode"],
-                    "bot_id": row["bot_id"],
-                }.items()
-                if value is not None
-            },
+            payload={key: row[key] for key in ("mode", "bot_id", "reason") if row[key] is not None},
         )
         formatted = format_operational_alert_vi(
             projected_event,
@@ -539,6 +590,24 @@ async def list_operational_alerts(
             )
         )
     return tuple(views)
+
+
+def validate_telegram_push_event_types(event_types: Sequence[str]) -> tuple[str, ...]:
+    """Xác thực danh sách sự kiện push Telegram: chặn history-only và sự kiện ngoài allowlist."""
+    allowed = frozenset(TELEGRAM_PUSH_ALERT_EVENT_TYPES)
+    normalized = tuple(event_types)
+    disallowed_history = [item for item in normalized if item in HISTORY_ONLY_ALERT_EVENT_TYPES]
+    if disallowed_history:
+        raise ValueError(
+            "Không được bật sự kiện history-only cho Telegram worker: "
+            + ", ".join(disallowed_history)
+        )
+    unknown = [item for item in normalized if item not in allowed]
+    if unknown:
+        raise ValueError(
+            "Sự kiện nằm ngoài push allowlist của Telegram worker: " + ", ".join(unknown)
+        )
+    return normalized
 
 
 class OperationalAlertOutboxConsumer:
@@ -606,13 +675,12 @@ class OperationalAlertOutboxConsumer:
         *,
         workspace_id: UUID | None = None,
         limit: int = 20,
-        event_types: Sequence[str] = TELEGRAM_PUSH_EVENT_TYPES,
+        event_types: Sequence[str] = TELEGRAM_PUSH_ALERT_EVENT_TYPES,
     ) -> OwnerDeliverySummary:
         """Fan-out theo recipient snapshot và gửi at-least-once độc lập từng Owner (WP-04F)."""
-        target_ws = self._workspace_id if workspace_id is None else workspace_id
-        if target_ws != self._workspace_id:
-            raise ValueError("workspace phải trùng workspace đã cấu hình cho consumer")
-        push_event_types = _validate_telegram_push_event_types(event_types)
+        if workspace_id is not None and workspace_id != self._workspace_id:
+            raise ValueError("workspace_id không khớp với workspace đã cấu hình cho consumer.")
+        validated_types = validate_telegram_push_event_types(event_types)
         service = OwnerNotificationDeliveryService(
             self._sessions,
             sender=self._sender,
@@ -636,8 +704,8 @@ class OperationalAlertOutboxConsumer:
             now_provider=self._now,
         )
         return await service.process_workspace_once(
-            workspace_id=target_ws,
-            event_types=push_event_types,
+            workspace_id=self._workspace_id,
+            event_types=validated_types,
             limit=limit,
         )
 
@@ -646,33 +714,40 @@ class OperationalAlertOutboxConsumer:
         *,
         workspace_id: UUID | None = None,
         limit: int = 20,
-        event_types: Sequence[str] = TELEGRAM_PUSH_EVENT_TYPES,
+        event_types: Sequence[str] = TELEGRAM_PUSH_ALERT_EVENT_TYPES,
     ) -> OperationalAlertDispatchSummary:
-        """Giữ API tương thích nhưng chỉ gửi qua delivery riêng cho từng Owner."""
-        result = await self.process_owner_deliveries_once(
-            workspace_id=workspace_id,
+        """Compatibility wrapper: định tuyến qua per-Owner snapshot & delivery ledger (CRY-489)."""
+        if workspace_id is not None and workspace_id != self._workspace_id:
+            raise ValueError("workspace_id không khớp với workspace đã cấu hình cho consumer.")
+        summary = await self.process_owner_deliveries_once(
+            workspace_id=self._workspace_id,
             limit=limit,
             event_types=event_types,
         )
         return OperationalAlertDispatchSummary(
-            claimed=result.claimed,
-            delivered=result.sent,
+            claimed=summary.claimed,
+            delivered=summary.sent,
             skipped_duplicate=0,
-            retried=result.retried,
-            dead_lettered=result.dead_lettered,
+            retried=summary.retried,
+            dead_lettered=summary.dead_lettered,
         )
 
 
 __all__ = [
+    "HISTORY_ONLY_ALERT_EVENT_TYPES",
     "OPERATIONAL_ALERT_CONSUMER",
     "enqueue_operational_alert",
     "OPERATIONAL_ALERT_EVENT_TYPES",
+    "TELEGRAM_PUSH_ALERT_EVENT_TYPES",
     "OperationalAlertDispatchSummary",
     "OperationalAlertMessage",
     "OperationalAlertOutboxConsumer",
     "OperationalAlertView",
     "TelegramAlertSender",
+    "build_owner_notification_deep_link",
     "format_operational_alert_vi",
     "list_operational_alerts",
+    "normalize_admin_public_base_url",
     "sanitize_alert_text",
+    "validate_telegram_push_event_types",
 ]

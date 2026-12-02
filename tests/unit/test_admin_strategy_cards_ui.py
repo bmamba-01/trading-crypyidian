@@ -98,11 +98,11 @@ class TestAdminStrategyCardsUI:
         assert "Đã kiểm định (Orthogonal)" in html
 
         # 4. Tên chiến lược và mã định danh
-        has_donchian = (
-            "Donchian Trend &amp; Volatility Breakout" in html
-            or "Donchian Trend & Volatility Breakout" in html
+        has_wick_card = (
+            "Wick Rejection &amp; ATR Volatility" in html
+            or "Wick Rejection & ATR Volatility" in html
         )
-        assert has_donchian
+        assert has_wick_card
         assert "SC-BINANCE-USDM-VOL-BREAKOUT-001" in html
 
         has_reversion = (

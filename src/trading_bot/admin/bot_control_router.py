@@ -11,6 +11,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
+from trading_bot.admin.approval_service import ApprovalError
 from trading_bot.application.bot_lifecycle_guard import BotNotFlatError
 from trading_bot.application.bot_operations import BotOperationsService, PrincipalBotOperations
 from trading_bot.application.bot_runtime_control import BotRuntimeControlError
@@ -64,6 +65,11 @@ class ControlReasonRequest(BaseModel):
 
 class ControlResumeRequest(ControlReasonRequest):
     expected_revision: int = Field(ge=1)
+    approval_id: UUID | None = None
+
+
+class ControlEnableRequest(ControlReasonRequest):
+    approval_id: UUID | None = None
 
 
 class FlattenPreviewRequest(ControlReasonRequest):
@@ -74,6 +80,7 @@ class FlattenConfirmRequest(ControlReasonRequest):
     preview_id: UUID
     preview_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
     idempotency_key: str = Field(min_length=1, max_length=128)
+    approval_id: UUID | None = None
 
 
 def error_status(code: str) -> int:
@@ -263,9 +270,18 @@ async def resume_bot(
     response.headers["Cache-Control"] = "no-store"
     try:
         with http_step_up_scope(request):
-            return _bot_control(
-                await operations.resume_bot(bot_id, body.reason, body.expected_revision)
-            )
+            if body.approval_id is not None:
+                resumed = await operations.resume_bot(
+                    bot_id,
+                    body.reason,
+                    body.expected_revision,
+                    approval_id=body.approval_id,
+                )
+            else:
+                resumed = await operations.resume_bot(bot_id, body.reason, body.expected_revision)
+            return _bot_control(resumed)
+    except ApprovalError as error:
+        raise HTTPException(status_code=error.status_code, detail=error.as_detail()) from error
     except ActionChallengeError as error:
         raise HTTPException(status_code=error.status_code, detail=error.as_detail()) from error
     except BotRuntimeControlError as error:
@@ -297,7 +313,7 @@ async def disable_bot(
 )
 async def enable_bot(
     bot_id: UUID,
-    body: ControlReasonRequest,
+    body: ControlEnableRequest,
     request: Request,
     response: Response,
     identity: Annotated[AuthIdentity, Depends(require_csrf)],
@@ -306,7 +322,15 @@ async def enable_bot(
     response.headers["Cache-Control"] = "no-store"
     try:
         with http_step_up_scope(request):
-            return {"bot": (await operations.enable_bot(bot_id, body.reason)).as_dict()}
+            if body.approval_id is not None:
+                enabled = await operations.enable_bot(
+                    bot_id, body.reason, approval_id=body.approval_id
+                )
+            else:
+                enabled = await operations.enable_bot(bot_id, body.reason)
+            return {"bot": enabled.as_dict()}
+    except ApprovalError as error:
+        raise HTTPException(status_code=error.status_code, detail=error.as_detail()) from error
     except ActionChallengeError as error:
         raise HTTPException(status_code=error.status_code, detail=error.as_detail()) from error
     except BotRuntimeControlError as error:
@@ -357,9 +381,15 @@ async def release_workspace(
     response.headers["Cache-Control"] = "no-store"
     try:
         with http_step_up_scope(request):
-            return _workspace_control(
-                await operations.release_workspace(body.reason, body.expected_revision)
-            )
+            if body.approval_id is not None:
+                released = await operations.release_workspace(
+                    body.reason, body.expected_revision, approval_id=body.approval_id
+                )
+            else:
+                released = await operations.release_workspace(body.reason, body.expected_revision)
+            return _workspace_control(released)
+    except ApprovalError as error:
+        raise HTTPException(status_code=error.status_code, detail=error.as_detail()) from error
     except ActionChallengeError as error:
         raise HTTPException(status_code=error.status_code, detail=error.as_detail()) from error
     except BotRuntimeControlError as error:
@@ -411,16 +441,22 @@ async def flatten_confirm(
     response.headers["Cache-Control"] = "no-store"
     try:
         with http_step_up_scope(request):
-            result = (
-                await _flatten_service(request)
-                .for_principal(identity.principal)
-                .confirm(
+            principal_flatten = _flatten_service(request).for_principal(identity.principal)
+            if body.approval_id is not None:
+                result = await principal_flatten.confirm(
+                    preview_id=body.preview_id,
+                    preview_hash=body.preview_hash,
+                    idempotency_key=body.idempotency_key,
+                    reason=body.reason,
+                    approval_id=body.approval_id,
+                )
+            else:
+                result = await principal_flatten.confirm(
                     preview_id=body.preview_id,
                     preview_hash=body.preview_hash,
                     idempotency_key=body.idempotency_key,
                     reason=body.reason,
                 )
-            )
         return {
             "operation": {
                 "id": str(result.operation_id),
@@ -428,6 +464,8 @@ async def flatten_confirm(
                 "created": result.created,
             }
         }
+    except ApprovalError as error:
+        raise HTTPException(status_code=error.status_code, detail=error.as_detail()) from error
     except ActionChallengeError as error:
         raise HTTPException(status_code=error.status_code, detail=error.as_detail()) from error
     except FlattenAllError as error:

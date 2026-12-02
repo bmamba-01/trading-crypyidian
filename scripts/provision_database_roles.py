@@ -5,6 +5,7 @@ import psycopg
 from psycopg import sql
 
 PROCESS_ROLES = (
+    ("crypidian_migrator", "/run/secrets/database_migrator_password"),
     ("crypidian_admin_web", "/run/secrets/database_admin_web_password"),
     ("crypidian_trading_runtime", "/run/secrets/database_trading_runtime_password"),
     ("crypidian_execution_gateway", "/run/secrets/database_execution_gateway_password"),
@@ -29,12 +30,23 @@ PROCESS_ROLES = (
 )
 
 
+ROLE_SESSION_TIMEOUTS: dict[str, tuple[str, str, str]] = {
+    # (statement_timeout, lock_timeout, idle_in_transaction_session_timeout)
+    "crypidian_migrator": ("120s", "10s", "60s"),
+    "crypidian_admin_web": ("30s", "5s", "15s"),
+    "crypidian_trading_runtime": ("15s", "5s", "10s"),
+    "crypidian_execution_gateway": ("15s", "5s", "10s"),
+}
+DEFAULT_WORKER_TIMEOUTS: tuple[str, str, str] = ("60s", "5s", "30s")
+
+
 def main() -> None:
-    """Tạo hoặc xoay mật khẩu login riêng cho từng process local."""
+    """Tạo/xoay mật khẩu, áp timeout theo role (SEC-06) và tách migrator (SEC-04)."""
     admin_password_path = Path(os.environ["TRADING_BOT_DATABASE_PASSWORD_FILE"])
+    db_name = os.environ["TRADING_BOT_DATABASE_NAME"]
     connection = psycopg.connect(
         host=os.environ["TRADING_BOT_DATABASE_HOST"],
-        dbname=os.environ["TRADING_BOT_DATABASE_NAME"],
+        dbname=db_name,
         user=os.environ["TRADING_BOT_DATABASE_USER"],
         password=admin_password_path.read_text(encoding="utf-8").strip(),
         autocommit=True,
@@ -48,6 +60,11 @@ def main() -> None:
                 "SELECT 1 FROM pg_roles WHERE rolname = %s", (role_name,)
             ).fetchone()
             action = sql.SQL("ALTER ROLE" if role_exists else "CREATE ROLE")
+            role_privilege = (
+                sql.SQL(" CREATEROLE")
+                if role_name == "crypidian_migrator"
+                else sql.SQL(" NOCREATEROLE")
+            )
             inheritance = (
                 sql.SQL(" NOINHERIT")
                 if role_name
@@ -66,11 +83,79 @@ def main() -> None:
                 else sql.SQL("")
             )
             statement = sql.SQL(
-                "{} {} LOGIN PASSWORD {} NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS{}"
-            ).format(action, sql.Identifier(role_name), sql.Literal(password), inheritance)
+                "{} {} LOGIN PASSWORD {} NOSUPERUSER NOCREATEDB{} NOBYPASSRLS{}"
+            ).format(
+                action,
+                sql.Identifier(role_name),
+                sql.Literal(password),
+                role_privilege,
+                inheritance,
+            )
             connection.execute(statement)
+
+            stmt_timeout, lock_timeout, idle_timeout = ROLE_SESSION_TIMEOUTS.get(
+                role_name, DEFAULT_WORKER_TIMEOUTS
+            )
+            for setting_name, setting_value in (
+                ("statement_timeout", stmt_timeout),
+                ("lock_timeout", lock_timeout),
+                ("idle_in_transaction_session_timeout", idle_timeout),
+            ):
+                connection.execute(
+                    sql.SQL("ALTER ROLE {} SET {} = {}").format(
+                        sql.Identifier(role_name),
+                        sql.Identifier(setting_name),
+                        sql.Literal(setting_value),
+                    )
+                )
+            if role_name == "crypidian_migrator":
+                connection.execute(
+                    "ALTER ROLE crypidian_migrator SET createrole_self_grant = 'set, inherit'"
+                )
+
+        # SEC-04: cấp quyền sở hữu schema public & database cho crypidian_migrator.
+        connection.execute(
+            sql.SQL("GRANT ALL ON DATABASE {} TO crypidian_migrator").format(
+                sql.Identifier(db_name)
+            )
+        )
+        connection.execute("ALTER SCHEMA public OWNER TO crypidian_migrator")
+        connection.execute(
+            "GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO crypidian_migrator"
+        )
+        connection.execute(
+            "GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO crypidian_migrator"
+        )
+        connection.execute(
+            """
+            DO $$
+            DECLARE
+                obj record;
+            BEGIN
+                FOR obj IN
+                    SELECT tablename AS name, 'TABLE' AS kind
+                    FROM pg_tables
+                    WHERE schemaname = 'public' AND tableowner = current_user
+                    UNION ALL
+                    SELECT sequencename AS name, 'SEQUENCE' AS kind
+                    FROM pg_sequences
+                    WHERE schemaname = 'public' AND sequenceowner = current_user
+                LOOP
+                    IF obj.kind = 'TABLE' THEN
+                        EXECUTE format(
+                            'ALTER TABLE public.%I OWNER TO crypidian_migrator', obj.name
+                        );
+                    ELSE
+                        EXECUTE format(
+                            'ALTER SEQUENCE public.%I OWNER TO crypidian_migrator', obj.name
+                        );
+                    END IF;
+                END LOOP;
+            END $$;
+            """
+        )
     connection.close()
-    print("Đã đồng bộ login database riêng cho từng process local.")
+    print("Đã đồng bộ login database, timeout theo role và migrator không superuser.")
 
 
 if __name__ == "__main__":

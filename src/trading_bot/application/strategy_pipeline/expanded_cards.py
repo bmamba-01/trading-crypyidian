@@ -123,7 +123,7 @@ def _card_mean_revert_002() -> StrategyCard:
             CompositionLayer.L2_INDICATORS,
             NodeExecutionRole.STATEFUL_WINDOW,
             "exponential_moving_average",
-            parameters={"period": 20},
+            parameters={"period": 50},
             inputs=(PORT_SERIES,),
             outputs=(PORT_SCALAR,),
         ),
@@ -168,7 +168,7 @@ def _card_mean_revert_002() -> StrategyCard:
             CompositionLayer.L6_ZONES,
             NodeExecutionRole.TERMINAL_ZONE,
             "mean_reversion_zone_builder",
-            parameters={"sl_multiplier": 1.5, "rr_ratio": 2.0},
+            parameters={"sl_multiplier": 1.5, "rr_ratio": 2.0, "tp_target": "mean"},
             inputs=(PORT_FLAG,),
             outputs=(PORT_ORDER,),
         ),
@@ -186,17 +186,18 @@ def _card_mean_revert_002() -> StrategyCard:
         GraphEdge("l4_trend_gate", "flag", "l5_revert_trigger", "flag"),
         GraphEdge("l3_zscore", "val", "l5_revert_trigger", "val"),
         GraphEdge("l5_revert_trigger", "flag", "l6_revert_zones", "flag"),
+        GraphEdge("l2_ema", "val", "l6_revert_zones", "val"),
     ]
     return _make_card(
         card_id="SC-BINANCE-USDM-MEAN-REVERT-002",
         name="Adaptive Wick Rejection & Mean Reversion",
-        version="1.2.1",
+        version="1.3.0",
         created_at=datetime(2026, 11, 16, 9, 0, tzinfo=UTC),
         nodes=nodes,
         edges=edges,
         parameters=[
             ParameterBound(
-                "ema_period", min_value=10.0, max_value=100.0, step=5.0, default_value=20.0
+                "ema_period", min_value=20.0, max_value=100.0, step=10.0, default_value=50.0
             ),
             ParameterBound(
                 "z_threshold", min_value=1.0, max_value=3.5, step=0.25, default_value=1.5

@@ -93,7 +93,7 @@ def test_release_identity_is_derived_from_card_and_changes_with_content() -> Non
 
     assert strategy.strategy_id == card.card_id
     assert strategy.release_id == strategy_card_release_id(card)
-    assert strategy.release_id == "sc-binance-usdm-vol-breakout-001-v1.0.0"
+    assert strategy.release_id == "sc-binance-usdm-vol-breakout-001-v1.1.0"
     assert len(strategy.content_hash) == 64
     assert StrategyCardStrategy(card).content_hash == strategy.content_hash
 
@@ -129,7 +129,7 @@ def test_hammer_bar_yields_long_candidate_with_pipeline_zones() -> None:
     assert result.reason_code == "QUANTSMART_L6_ZONE_CONFIRMED"
     # Diễn giải mang đúng số liệu pipeline đã tính, không phải câu mẫu cố định.
     assert "L4 volatility_regime_gate ĐẠT (ATR 1,3)" in result.detail_vi
-    assert "L5 breakout_candle_trigger điểm 0,7692" in result.detail_vi
+    assert "L5 threshold_trigger điểm 0,7692" in result.detail_vi
     assert "L6 vào 100,2, stop 97,6, mục tiêu 105,4, R:R 2" in result.detail_vi
 
 

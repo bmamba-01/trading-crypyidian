@@ -1,7 +1,10 @@
-"""WP-04F Task 4 (CRY-482): Cấp quyền outbox cho các transition SEC-21.
+"""WP-04F Task 4 (CRY-482): Mở rộng push allowlist outbox_event cho approval SEC-21.
 
-Outbox lưu cả event lịch sử approval; worker chỉ gửi 5 event có trong push allowlist,
-trong khi `cancelled` và `expired` được giữ lại để Owner xem lịch sử.
+Bổ sung 5 push event vòng đời approval (``approval.requested``, ``approval.approved``,
+``approval.rejected``, ``approval.stale``, ``approval.consumed``) vào RLS policy
+``operational_alert_outbox_select`` và ``operational_alert_outbox_update`` của
+``crypidian_signal_worker``. Giữ ``approval.cancelled`` và ``approval.expired`` ở chế độ
+history-only (worker không thể đọc/claim/update ngay cả ở tầng DB).
 """
 
 from __future__ import annotations
@@ -18,7 +21,7 @@ depends_on: str | Sequence[str] | None = None
 WORKER = "crypidian_signal_worker"
 _WORKSPACE = "workspace_id = NULLIF(pg_catalog.current_setting('app.workspace_id', true), '')::uuid"
 
-_PREVIOUS_EVENT_TYPES = (
+_OLD_EVENT_TYPES = (
     "bot.paused",
     "bot.resumed",
     "bot.killed",
@@ -42,14 +45,13 @@ _PREVIOUS_EVENT_TYPES = (
     "watchlist.version_created",
 )
 
-_APPROVAL_EVENT_TYPES = (
+_NEW_EVENT_TYPES = (
+    *_OLD_EVENT_TYPES,
     "approval.requested",
     "approval.approved",
     "approval.rejected",
     "approval.stale",
     "approval.consumed",
-    "approval.cancelled",
-    "approval.expired",
 )
 
 
@@ -58,8 +60,8 @@ def _scope_sql(event_types: tuple[str, ...]) -> str:
     return f"{_WORKSPACE} AND event_type IN ({event_list})"
 
 
-def _replace_worker_policies(event_types: tuple[str, ...]) -> None:
-    scope = _scope_sql(event_types)
+def upgrade() -> None:
+    scope = _scope_sql(_NEW_EVENT_TYPES)
     op.execute("DROP POLICY operational_alert_outbox_select ON public.outbox_event")
     op.execute("DROP POLICY operational_alert_outbox_update ON public.outbox_event")
     op.execute(
@@ -72,9 +74,15 @@ def _replace_worker_policies(event_types: tuple[str, ...]) -> None:
     )
 
 
-def upgrade() -> None:
-    _replace_worker_policies((*_PREVIOUS_EVENT_TYPES, *_APPROVAL_EVENT_TYPES))
-
-
 def downgrade() -> None:
-    _replace_worker_policies(_PREVIOUS_EVENT_TYPES)
+    scope = _scope_sql(_OLD_EVENT_TYPES)
+    op.execute("DROP POLICY operational_alert_outbox_select ON public.outbox_event")
+    op.execute("DROP POLICY operational_alert_outbox_update ON public.outbox_event")
+    op.execute(
+        f"CREATE POLICY operational_alert_outbox_select ON public.outbox_event FOR SELECT "
+        f"TO {WORKER} USING ({scope})"
+    )
+    op.execute(
+        f"CREATE POLICY operational_alert_outbox_update ON public.outbox_event FOR UPDATE "
+        f"TO {WORKER} USING ({scope}) WITH CHECK ({scope})"
+    )

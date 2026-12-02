@@ -1,283 +1,205 @@
-"""Kiểm thử trang lịch sử/chi tiết notification và URL HTTPS workspace-scoped."""
+"""Unit test cho WP-04F Task 6 (CRY-484): HTML pages, deep link HTTPS và redaction."""
 
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from uuid import UUID
+from pathlib import Path
+from uuid import UUID, uuid4
 
 import pytest
+from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
 from fastapi.testclient import TestClient
 
-from trading_bot.admin import owner_notifications_router as notification_pages
-from trading_bot.admin.session_redirect import login_url
-from trading_bot.app import create_app
-from trading_bot.application.owner_notification_links import build_owner_notification_url
-from trading_bot.auth.policy import MfaMethod, Principal, Role
+from trading_bot.admin.owner_notifications_router import (
+    _OWNER_READ_POLICY,
+)
+from trading_bot.admin.owner_notifications_router import (
+    html_router as owner_notifications_html_router,
+)
+from trading_bot.admin.session_redirect import login_url, safe_next_path
+from trading_bot.application.operational_alert_outbox import (
+    build_owner_notification_deep_link,
+    normalize_admin_public_base_url,
+)
+from trading_bot.application.owner_notifications import OwnerNotificationItem, OwnerNotificationPage
+from trading_bot.auth.policy import Principal, Role
 from trading_bot.auth.router import current_identity
-from trading_bot.auth.service import AuthIdentity
-from trading_bot.config.settings import AppSettings
+from trading_bot.auth.service import AuthenticationFailure, AuthIdentity
 
-WORKSPACE = UUID("9b2299f1-a58e-45c7-b0ad-83feb0862510")
-MEMBERSHIP = UUID("a93c4b18-f76c-4cfb-9bad-9e0aee5ccadc")
-USER = UUID("d33fa90f-697d-43bd-8b8f-0a89f3e97f57")
-EVENT = UUID("4b17e9f1-2d77-44a7-a9cf-d372f547e573")
+ROOT = Path(__file__).resolve().parents[2]
+TEMPLATES_DIR = ROOT / "src/trading_bot/templates"
+STATIC_DIR = ROOT / "src/trading_bot/static"
 
 
-class _UnitOfWork:
-    def __init__(self, *_args: object, **_kwargs: object) -> None:
-        self.session = object()
-
-    async def __aenter__(self) -> _UnitOfWork:
-        return self
-
-    async def __aexit__(self, *_args: object) -> None:
-        return None
-
-
-def _identity(role: Role = Role.OWNER) -> AuthIdentity:
+def _identity(role: Role) -> AuthIdentity:
     return AuthIdentity(
         principal=Principal(
-            workspace_id=WORKSPACE,
-            membership_id=MEMBERSHIP,
-            user_id=USER,
+            user_id=uuid4(),
+            membership_id=uuid4(),
+            workspace_id=uuid4(),
             roles=frozenset({role}),
             mfa_verified_at=datetime.now(UTC),
-            mfa_method=MfaMethod.TOTP,
         ),
-        email="owner@example.test",
+        email="owner@crypidian.io",
     )
 
 
-def _client(monkeypatch: pytest.MonkeyPatch, role: Role = Role.OWNER) -> TestClient:
-    app = create_app(AppSettings(app_env="test", process_role="admin-web"))
-    app.dependency_overrides[current_identity] = lambda: _identity(role)
-    app.state.session_factory = object()
-    monkeypatch.setattr(notification_pages, "UnitOfWork", _UnitOfWork)
-    return TestClient(app)
+class _DummyUow:
+    def __init__(self, sessions: object, **kwargs: object) -> None:
+        del sessions, kwargs
+        self.session = object()
 
+    async def __aenter__(self) -> _DummyUow:
+        return self
 
-def _notification() -> dict[str, object]:
-    return {
-        "event_id": str(EVENT),
-        "event_type": "approval.approved",
-        "category": "approval",
-        "title_vi": "Đã phê duyệt thay đổi",
-        "aggregate_type": "approval_request",
-        "aggregate_id": str(EVENT),
-        "occurred_at": "2026-12-01T08:30:00+00:00",
-        "created_at": "2026-12-01T08:30:00+00:00",
-        "reason": "Đã ẩn bí mật trong nội dung",
-        "action": "publish",
-        "status": "APPROVED",
-        "environment": "PAPER",
-        "subject_type": "strategy_release",
-        "delivery_status": "SENT",
-        "delivery_attempts": 1,
-        "delivery_completed_at": "2026-12-01T08:30:02+00:00",
-    }
-
-
-def test_notification_url_requires_https_and_a_configured_host() -> None:
-    expected = f"https://admin.example.test/admin/notifications/{EVENT}"
-
-    assert (
-        build_owner_notification_url(
-            EVENT,
-            admin_base_url="https://admin.example.test/",
-            allowed_hosts=("admin.example.test",),
-        )
-        == expected
-    )
-    assert (
-        build_owner_notification_url(
-            EVENT,
-            admin_base_url="http://admin.example.test",
-            allowed_hosts=("admin.example.test",),
-        )
-        is None
-    )
-    assert (
-        build_owner_notification_url(
-            EVENT,
-            admin_base_url="https://evil.example.test",
-            allowed_hosts=("admin.example.test",),
-        )
-        is None
-    )
-    assert (
-        build_owner_notification_url(
-            EVENT,
-            admin_base_url="https://admin.example.test/prefix",
-            allowed_hosts=("admin.example.test",),
-        )
-        is None
-    )
-    assert (
-        build_owner_notification_url(
-            EVENT,
-            admin_base_url="https://admin.example.test:8443",
-            allowed_hosts=("admin.example.test",),
-        )
-        is None
-    )
-    assert (
-        build_owner_notification_url(
-            EVENT,
-            admin_base_url="https://admin.example.test",
-            allowed_hosts=(),
-        )
-        is None
-    )
-
-
-def test_login_next_keeps_the_exact_notification_detail_path() -> None:
-    target = f"/admin/notifications/{EVENT}?category=approval"
-
-    assert login_url(target) == (
-        f"/admin/login?next=%2Fadmin%2Fnotifications%2F{EVENT}%3Fcategory%3Dapproval"
-    )
-    assert login_url("https://evil.example.test/admin/notifications") == "/admin/login"
-
-
-def test_owner_history_page_uses_identity_scope_and_preserves_filter_cursor(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    calls: list[dict[str, object]] = []
-
-    async def list_stub(_session: object, **kwargs: object) -> dict[str, object]:
-        calls.append(kwargs)
-        return {"items": [_notification()], "next_cursor": "cursor-next"}
-
-    monkeypatch.setattr(notification_pages, "list_owner_notifications", list_stub)
-    client = _client(monkeypatch)
-
-    response = client.get(
-        "/admin/notifications?category=approval&delivery_status=SENT&workspace_id="
-        "22222222-2222-4222-8222-222222222222"
-    )
-
-    assert response.status_code == 200
-    assert response.headers["cache-control"] == "no-store"
-    assert calls == [
-        {
-            "workspace_id": WORKSPACE,
-            "membership_id": MEMBERSHIP,
-            "cursor": None,
-            "limit": 20,
-            "category": "approval",
-            "delivery_status": "SENT",
-        }
-    ]
-    assert "Đã phê duyệt thay đổi" in response.text
-    assert "Đã ẩn bí mật trong nội dung" in response.text
-    assert "cursor-next" in response.text
-    assert "delivery_status=SENT" in response.text
-    assert "telegram_chat_id" not in response.text
-    assert "raw_diff" not in response.text
-
-
-def test_notification_pages_are_owner_only_and_no_store(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(
-        notification_pages,
-        "list_owner_notifications",
-        lambda *_args, **_kwargs: pytest.fail("route phải chặn trước khi truy vấn"),
-    )
-    client = _client(monkeypatch, Role.OPERATOR)
-
-    response = client.get("/admin/notifications")
-
-    assert response.status_code == 403
-    assert response.headers["cache-control"] == "no-store"
-
-
-def test_notification_detail_returns_uniform_404_for_missing_or_cross_workspace_event(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    async def get_stub(_session: object, **kwargs: object) -> None:
-        assert kwargs["workspace_id"] == WORKSPACE
-        assert kwargs["membership_id"] == MEMBERSHIP
+    async def __aexit__(self, exc_type: object, exc: object, tb: object) -> None:
         return None
 
-    monkeypatch.setattr(notification_pages, "get_owner_notification", get_stub)
-    client = _client(monkeypatch)
 
-    response = client.get(f"/admin/notifications/{EVENT}")
+def _build_html_app(identity_obj: AuthIdentity | None) -> FastAPI:
+    app = FastAPI()
+    templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
+    templates.env.filters.update(
+        label_vi=lambda v: str(v),
+        local_time=lambda v: str(v),
+        number_vi=lambda v: str(v),
+        number2_vi=lambda v: str(v),
+        local_minute=lambda v: str(v),
+        pnl_tone=lambda v: "neutral",
+    )
+    app.state.templates = templates
+    app.state.session_factory = object()
+    app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+    app.include_router(owner_notifications_html_router)
 
-    assert response.status_code == 404
-    assert response.headers["cache-control"] == "no-store"
-    assert "workspace hiện tại" in response.text
+    def _auth_dep() -> AuthIdentity:
+        if identity_obj is None:
+            raise AuthenticationFailure(401, "Chưa đăng nhập.")
+        return identity_obj
 
-
-def test_notification_detail_renders_sanitized_event_and_current_owner_delivery(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    async def get_stub(_session: object, **kwargs: object) -> dict[str, object]:
-        assert kwargs["workspace_id"] == WORKSPACE
-        assert kwargs["membership_id"] == MEMBERSHIP
-        assert kwargs["event_id"] == EVENT
-        return _notification()
-
-    monkeypatch.setattr(notification_pages, "get_owner_notification", get_stub)
-    client = _client(monkeypatch)
-
-    response = client.get(f"/admin/notifications/{EVENT}")
-
-    assert response.status_code == 200
-    assert response.headers["cache-control"] == "no-store"
-    assert "Đã phê duyệt thay đổi" in response.text
-    assert "Đã ẩn bí mật trong nội dung" in response.text
-    assert "Gửi thành công" in response.text
-    assert "telegram_chat_id" not in response.text
-    assert "telegram_user_id" not in response.text
-    assert "raw_diff" not in response.text
+    app.dependency_overrides[current_identity] = _auth_dep
+    if _OWNER_READ_POLICY.dependency is not None:
+        app.dependency_overrides[_OWNER_READ_POLICY.dependency] = _auth_dep
+    return app
 
 
-def test_telegram_settings_page_explains_workspace_scope_and_links_history(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from trading_bot.admin import web_router
-
-    class _Bindings:
-        async def list_bindings(self, _principal: object) -> list[object]:
-            return []
-
-    class _Auth:
-        async def issue_csrf_token(self, _cookie: str | None) -> str:
-            return "csrf-test"
-
-    client = _client(monkeypatch)
-    client.app.state.telegram_binding_service = _Bindings()
-    client.app.state.auth_service = _Auth()
-    monkeypatch.setattr(
-        web_router,
-        "read_session_cookie",
-        lambda _request: "session-test",
+def test_deep_link_enforces_https_and_configured_host() -> None:
+    eid = UUID("11111111-1111-4111-8111-111111111111")
+    assert (
+        build_owner_notification_deep_link(eid, admin_base_url="") == f"/admin/notifications/{eid}"
+    )
+    assert (
+        build_owner_notification_deep_link(eid, admin_base_url="https://admin.crypidian.io/")
+        == f"https://admin.crypidian.io/admin/notifications/{eid}"
     )
 
-    response = client.get("/admin/telegram")
+    for bad_url in (
+        "http://admin.crypidian.io",
+        "javascript:alert(1)",
+        "//evil.com",
+        "https://user:pass@admin.crypidian.io",
+        "https://admin.crypidian.io?next=evil",
+        "https://admin.crypidian.io#frag",
+        "https:///missing-host",
+    ):
+        with pytest.raises(ValueError, match="ADMIN_PUBLIC_BASE_URL"):
+            normalize_admin_public_base_url(bad_url)
 
-    assert response.status_code == 200
-    assert response.headers["cache-control"] == "no-store"
-    assert 'href="/admin/notifications"' in response.text
-    assert "Mọi Owner có Telegram đã liên kết nhận sự kiện của workspace này" in response.text
+
+def test_safe_next_path_for_owner_notifications_and_blocks_open_redirect() -> None:
+    eid = uuid4()
+    assert safe_next_path("/admin/notifications") == "/admin/notifications"
+    assert safe_next_path(f"/admin/notifications/{eid}") == f"/admin/notifications/{eid}"
+    assert (
+        login_url(f"/admin/notifications/{eid}")
+        == f"/admin/login?next=%2Fadmin%2Fnotifications%2F{eid}"
+    )
+    for bad in ("//evil.com/admin/notifications", "https://evil.com", "/admin/login", "/api/v1/x"):
+        assert safe_next_path(bad) is None
 
 
-def test_history_page_shows_safe_recovery_message_when_store_is_unavailable(
+def test_html_pages_no_store_role_gate_login_redirect_and_redaction(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from sqlalchemy.exc import SQLAlchemyError
+    eid = uuid4()
+    item = OwnerNotificationItem(
+        event_id=eid,
+        event_type="bot.paused",
+        category="runtime",
+        title_vi="Tạm dừng bot",
+        mode="PAPER",
+        reason="Tạm dừng [ĐÃ ẨN BÍ MẬT]",
+        admin_link="/admin/bots/123",
+        aggregate_type="bot_instance",
+        aggregate_id=uuid4(),
+        occurred_at=datetime(2026, 12, 2, 2, 0, tzinfo=UTC),
+        created_at=datetime(2026, 12, 2, 2, 0, tzinfo=UTC),
+        delivery_mode="TELEGRAM_PUSH",
+        delivery_status="SENT",
+        delivery_attempts=1,
+        delivery_last_error_code=None,
+        delivery_completed_at=datetime(2026, 12, 2, 2, 1, tzinfo=UTC),
+        summary_fields={"entry_state": "PAUSED"},
+    )
+    monkeypatch.setattr("trading_bot.admin.owner_notifications_router.UnitOfWork", _DummyUow)
 
-    async def unavailable(_session: object, **_kwargs: object) -> dict[str, object]:
-        raise SQLAlchemyError("secret database connection string")
+    async def _fake_list(*args: object, **kwargs: object) -> OwnerNotificationPage:
+        del args, kwargs
+        return OwnerNotificationPage(items=(item,), next_cursor=None)
 
-    monkeypatch.setattr(notification_pages, "list_owner_notifications", unavailable)
-    client = _client(monkeypatch)
+    async def _fake_get(*args: object, **kwargs: object) -> OwnerNotificationItem | None:
+        del args, kwargs
+        return item
 
-    response = client.get("/admin/notifications")
+    monkeypatch.setattr(
+        "trading_bot.admin.owner_notifications_router.list_owner_notifications",
+        _fake_list,
+    )
+    monkeypatch.setattr(
+        "trading_bot.admin.owner_notifications_router.get_owner_notification",
+        _fake_get,
+    )
 
-    assert response.status_code == 503
-    assert response.headers["cache-control"] == "no-store"
-    assert "Tạm thời chưa thể tải lịch sử thông báo" in response.text
-    assert "secret database connection string" not in response.text
+    # 1. Unauthenticated browser navigation -> 303 redirect về /admin/login?next=...
+    anon_client = TestClient(_build_html_app(None), follow_redirects=False)
+    r_anon = anon_client.get(
+        f"/admin/notifications/{eid}",
+        headers={"Accept": "text/html", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document"},
+    )
+    assert r_anon.status_code == 303
+    assert r_anon.headers["location"] == f"/admin/login?next=%2Fadmin%2Fnotifications%2F{eid}"
+    assert r_anon.headers["cache-control"] == "no-store"
+
+    # 2. Non-Owner -> 403
+    op_client = TestClient(_build_html_app(_identity(Role.OPERATOR)))
+    assert op_client.get("/admin/notifications").status_code == 403
+    assert op_client.get(f"/admin/notifications/{eid}").status_code == 403
+
+    # 3. Owner -> 200, no-store, không rò rỉ chat_id/telegram_user_id/raw diff
+    owner_client = TestClient(_build_html_app(_identity(Role.OWNER)))
+    r_list = owner_client.get("/admin/notifications")
+    assert r_list.status_code == 200
+    assert r_list.headers["cache-control"] == "no-store"
+    assert "Lịch sử thông báo Owner" in r_list.text
+    assert str(eid) in r_list.text
+
+    r_detail = owner_client.get(f"/admin/notifications/{eid}")
+    assert r_detail.status_code == 200
+    assert r_detail.headers["cache-control"] == "no-store"
+    assert "Tạm dừng bot" in r_detail.text
+    assert "chat_id" not in r_detail.text
+    assert "telegram_user_id" not in r_detail.text
+
+    # 4. Missing event -> 404 no-store
+    async def _fake_none(*args: object, **kwargs: object) -> None:
+        return None
+
+    monkeypatch.setattr(
+        "trading_bot.admin.owner_notifications_router.get_owner_notification",
+        _fake_none,
+    )
+    r_missing = owner_client.get(f"/admin/notifications/{uuid4()}")
+    assert r_missing.status_code == 404
+    assert r_missing.headers["cache-control"] == "no-store"
