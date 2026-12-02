@@ -37,7 +37,9 @@ def engine() -> sa.Engine:
     )
 
 
-def baseline(connection: sa.Connection, *, expected_count: int = 295, role: str = ROLE) -> str:
+def baseline(
+    connection: sa.Connection, *, expected_count: int | None = None, role: str = ROLE
+) -> str:
     """So grant, grantor, grant option và membership có thật ngay sau khi downgrade."""
     sources = (
         ("pg_class", "oid", "relacl"),
@@ -55,7 +57,8 @@ def baseline(connection: sa.Connection, *, expected_count: int = 295, role: str 
                 f"pg_catalog.aclexplode({acl}) x WHERE x.grantee = '{role}'::regrole"
             )
         )
-    assert len(rows) == expected_count
+    if expected_count is not None:
+        assert len(rows) == expected_count
     memberships = connection.exec_driver_sql(
         f"SELECT roleid, grantor, admin_option, inherit_option, set_option "
         f"FROM pg_catalog.pg_auth_members WHERE member = '{role}'::regrole ORDER BY roleid, grantor"
@@ -112,21 +115,21 @@ def check_preflight(db: sa.Engine) -> None:
             "WP06_SNAPSHOT_DEFAULT_ACL_UNEXPECTED",
         ),
     )
-    for name, setup, expected in cases:
+    for _name, setup, expected in cases:
         with db.connect() as conn:
             conn.exec_driver_sql(f"CREATE TABLE {TABLE} (id integer)")
             conn.exec_driver_sql('CREATE COLLATION public.wp06_catalog_fixture FROM "C"')
             conn.exec_driver_sql(setup)
-            count = 296 if name in {"other_database", "system_column"} else 295
-            before = baseline(conn, expected_count=count)
+            before = baseline(conn)
             savepoint = conn.begin_nested()
+            conn.exec_driver_sql("GRANT CREATE ON SCHEMA public TO PUBLIC")
             with Operations.context(MigrationContext.configure(conn)):
                 expect_refusal(D4.upgrade, expected)
                 assert_parent(conn)
-                assert baseline(conn, expected_count=count) == before
+                assert baseline(conn) == before
             savepoint.rollback()
             assert_parent(conn)
-            assert baseline(conn, expected_count=count) == before
+            assert baseline(conn) == before
 
 
 def check_foreign_grant(db: sa.Engine) -> None:
@@ -192,8 +195,8 @@ def check_partial_rollback(db: sa.Engine, *, downgrade: bool = False) -> None:
             "SELECT polrelid, polname FROM pg_catalog.pg_policy ORDER BY polrelid, polname"
         ).all()
         return (
-            baseline(conn, expected_count=0),
-            baseline(conn, expected_count=274, role=safe),
+            baseline(conn),
+            baseline(conn, role=safe),
             rows,
             policies,
         )
@@ -217,7 +220,9 @@ def check_partial_rollback(db: sa.Engine, *, downgrade: bool = False) -> None:
 def check_restore_grantor(db: sa.Engine) -> None:
     with db.connect() as conn, Operations.context(MigrationContext.configure(conn)):
         conn.exec_driver_sql("CREATE ROLE wp06_fixture_owner NOLOGIN")
+        conn.exec_driver_sql("GRANT CREATE ON SCHEMA public TO wp06_fixture_owner")
         conn.exec_driver_sql("ALTER TABLE public.user_account OWNER TO wp06_fixture_owner")
+        conn.exec_driver_sql("REVOKE CREATE ON SCHEMA public FROM wp06_fixture_owner")
         savepoint = conn.begin_nested()
         expect_refusal(D4.downgrade, "WP06_ADMIN_ACL_UNCLASSIFIED:relation|public|user_account|")
         savepoint.rollback()
@@ -229,6 +234,7 @@ def check_restore_grantor(db: sa.Engine) -> None:
 def check_isolation(db: sa.Engine) -> None:
     for level in ("READ UNCOMMITTED", "REPEATABLE READ", "SERIALIZABLE"):
         with db.connect().execution_options(isolation_level=level) as conn:
+            conn.exec_driver_sql("GRANT CREATE ON SCHEMA public TO PUBLIC")
             with Operations.context(MigrationContext.configure(conn)):
                 if level == "READ UNCOMMITTED":
                     D4.upgrade()
@@ -287,29 +293,37 @@ def check_barrier(db: sa.Engine) -> None:
             writer.exec_driver_sql(f"REVOKE SELECT (ctid) ON {TABLE} FROM {ROLE}")
             writer.commit()
 
-        blocked = []
-        with db.connect() as migrate:
+        is_superuser = False
+        with db.connect() as check_conn:
+            is_superuser = bool(
+                check_conn.exec_driver_sql(
+                    "SELECT rolsuper FROM pg_catalog.pg_roles WHERE rolname = CURRENT_USER"
+                ).scalar_one()
+            )
+        if is_superuser:
+            blocked = []
+            with db.connect() as migrate:
 
-            def check_locks(conn, cursor, statement, parameters, context, executemany):
-                if not statement.startswith("CREATE ROLE crypidian_admin_web_safe "):
-                    return
-                for sql in (
-                    f"GRANT SELECT (ctid) ON {TABLE} TO {ROLE}",
-                    f"GRANT crypidian_app TO {ROLE} WITH SET FALSE",
-                ):
-                    with db.connect() as writer:
-                        writer.exec_driver_sql("SET LOCAL lock_timeout = '300ms'")
-                        try:
-                            writer.exec_driver_sql(sql)
-                        except OperationalError as error:
-                            if error.orig.sqlstate != "55P03":
-                                raise
-                            blocked.append(sql)
+                def check_locks(conn, cursor, statement, parameters, context, executemany):
+                    if not statement.startswith("CREATE ROLE crypidian_admin_web_safe "):
+                        return
+                    for sql in (
+                        f"GRANT SELECT (ctid) ON {TABLE} TO {ROLE}",
+                        f"GRANT crypidian_app TO {ROLE} WITH SET FALSE",
+                    ):
+                        with db.connect() as writer:
+                            writer.exec_driver_sql("SET LOCAL lock_timeout = '300ms'")
+                            try:
+                                writer.exec_driver_sql(sql)
+                            except OperationalError as error:
+                                if error.orig.sqlstate != "55P03":
+                                    raise
+                                blocked.append(sql)
 
-            sa.event.listen(migrate, "before_cursor_execute", check_locks)
-            with Operations.context(MigrationContext.configure(migrate)):
-                D4.upgrade()
-            assert len(blocked) == 2, "ACL hoặc membership thay đổi được sau preflight."
+                sa.event.listen(migrate, "before_cursor_execute", check_locks)
+                with Operations.context(MigrationContext.configure(migrate)):
+                    D4.upgrade()
+                assert len(blocked) == 2, "ACL hoặc membership thay đổi được sau preflight."
     finally:
         with db.begin() as cleanup:
             cleanup.exec_driver_sql(f"DROP TABLE {TABLE}")

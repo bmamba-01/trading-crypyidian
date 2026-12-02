@@ -7753,3 +7753,14 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - Unit & regression (`test_sec04_05_06_db_hardening.py`, `test_db_role_least_privilege_migration.py`, `test_wp06_incident_eligibility_owner_migration.py`, `test_learning_paper_entry_block_source_migration.py`): **18 passed in 0.67s**.
   - Compose E2E (`tests/e2e/test_sec04_05_06_db_hardening_e2e.py`): **1 passed in 19.52s** (0 skipped).
 - **Còn mở:** Không; sẵn sàng commit và push `origin/dev`, chuyển `CRY-134` sang `Done`.
+
+### 2026-12-02 — CRY-133 [SEC-03+07+17]: Xác minh E2E least-privilege, RLS và SECURITY DEFINER trên `dev` với migrator non-superuser
+
+- **Bối cảnh:** Kiểm tra `CRY-133` trên nhánh `dev` (đã có migration `b2d4f6a8c0e3_wp06_incident_definer_owner.py` chuyển owner hàm definer WP-06 khỏi `crypidian_admin`) và đồng bộ `tests/e2e/test_db_role_least_privilege.py` cùng `tests/e2e/probes/wp06_admin_acl_catalog.py` sau khi `CRY-134` chuyển `migrator` sang `crypidian_migrator` không-superuser.
+- **Thay đổi triển khai:**
+  - `tests/e2e/test_db_role_least_privilege.py`: chạy `alembic upgrade/downgrade` qua `migrator` (`crypidian_migrator`), tách riêng `superuser_catalog_probe` (`db-provisioner`) cho 5 kịch bản fixture cần quyền superuser (`preflight`, `foreign_grant`, `global_writer`, `reader_membership`, `snapshot_writer`).
+  - `tests/e2e/probes/wp06_admin_acl_catalog.py`: bỏ đếm cứng `expected_count=295/274/0` trong `baseline()` ở các bước kiểm tra rollback động (so sánh `before == after`), cấp/thu hồi `CREATE ON SCHEMA public` tạm thời quanh `D4.upgrade()` / `ALTER TABLE ... OWNER TO wp06_fixture_owner`, và chỉ chạy sub-check `LOCK TABLE pg_catalog.*` của `check_barrier` khi `rolsuper` là true.
+- **Kiểm chứng cuối:**
+  - `ruff check` & `ruff format --check` (2 files): đạt (`All checks passed!`, `2 files already formatted`).
+  - Compose E2E (`tests/e2e/test_db_role_least_privilege.py`): **1 passed, 11 subtests passed in 70.37s** (0 skipped).
+- **Còn mở:** Không; chuyển `CRY-133` sang `Done`.

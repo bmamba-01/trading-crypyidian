@@ -104,6 +104,17 @@ def test_admin_web_does_not_inherit_application_or_raw_trade_access(
                 "/e2e-tests/e2e/probes/wp06_admin_acl_rollback.py",
             )
             catalog_probe = (*probe_command[:-1], "/e2e-tests/e2e/probes/wp06_admin_acl_catalog.py")
+            superuser_catalog_probe = (
+                "run",
+                "--rm",
+                "--no-deps",
+                "-T",
+                "--volume",
+                f"{root / 'tests'}:/e2e-tests:ro",
+                "db-provisioner",
+                "python",
+                "/e2e-tests/e2e/probes/wp06_admin_acl_catalog.py",
+            )
             before = compose(*catalog_probe, "baseline").strip()
             for scenario in (
                 "preflight",
@@ -115,7 +126,13 @@ def test_admin_web_does_not_inherit_application_or_raw_trade_access(
                 "upgrade_fault",
             ):
                 with subtests.test(scenario=scenario):
-                    compose(*catalog_probe, scenario)
+                    probe = (
+                        superuser_catalog_probe
+                        if scenario
+                        in {"preflight", "foreign_grant", "global_writer", "reader_membership"}
+                        else catalog_probe
+                    )
+                    compose(*probe, scenario)
             compose(*probe_command, "seed")
             rejected = compose_result(
                 "run", "--rm", "--no-deps", "migrator", "alembic", "upgrade", "head"
@@ -228,7 +245,10 @@ def test_admin_web_does_not_inherit_application_or_raw_trade_access(
             compose("run", "--rm", "--no-deps", "migrator", "alembic", "downgrade", "f0a2c4e6b8d4")
             for scenario in ("snapshot", "snapshot_writer", "downgrade_fault", "restore_grantor"):
                 with subtests.test(scenario=scenario):
-                    compose(*catalog_probe, scenario)
+                    probe = (
+                        superuser_catalog_probe if scenario == "snapshot_writer" else catalog_probe
+                    )
+                    compose(*probe, scenario)
             compose(
                 "run",
                 "--rm",

@@ -466,3 +466,7 @@ Backlog → In Progress (comment **#5069**) rồi hoàn thiện → Done (commen
 ### CRY-134 [SEC-04+05+06] — Migrator không-superuser, TLS DB & timeout/DDL log theo role — 02/12/2026
 
 Hoàn thành triển khai và kiểm chứng `CRY-134`: tách `crypidian_migrator` (`NOSUPERUSER NOCREATEDB CREATEROLE NOBYPASSRLS`) chạy `alembic upgrade head` trong Compose, giữ `crypidian_admin` riêng cho `db-provisioner`; bổ sung cấu hình TLS DB (`database_sslmode`, `database_sslrootcert`, bắt buộc `verify-full` ở `production`) + mẫu `infra/postgres/pg_hba.prod.conf`; áp đặt `statement_timeout`, `lock_timeout`, `idle_in_transaction_session_timeout` qua `ALTER ROLE ... SET ...` cho 16 role trong `PROCESS_ROLES`, thêm `worker_session_timeouts()` và bật `log_statement=ddl`, `password_encryption=scram-sha-256`. Kiểm chứng cuối: `ruff check`/`format`, `mypy` (3 files), unit + regression **18 passed/0.67s**, Compose E2E `test_sec04_05_06_db_hardening_e2e.py` **1 passed/19.52s**.
+
+### CRY-133 [SEC-03+07+17] — E2E least-privilege, RLS và SECURITY DEFINER trên `dev` — 02/12/2026
+
+Đã xác minh `b2d4f6a8c0e3` trên `dev` và cập nhật `tests/e2e/test_db_role_least_privilege.py` + `tests/e2e/probes/wp06_admin_acl_catalog.py` tương thích với `crypidian_migrator` không-superuser (tách fixture superuser sang `db-provisioner`). Kiểm chứng: `ruff check`/`format` đạt, Compose E2E `test_db_role_least_privilege.py` **1 passed, 11 subtests passed/70.37s**.
