@@ -535,3 +535,13 @@
   margin: 0;
   flex: 0 0 auto;
 }
+@media (max-width: 899px), (pointer: coarse) {
+  .bot-page .bot-check input[type="checkbox"],
+  .bot-page .bot-ops-card .bot-policy-checks input[type="checkbox"] {
+    width: 1.25rem;
+    min-width: 1.25rem;
+    height: 44px;
+    min-height: 44px;
+    margin-block: -0.35rem;
+  }
+}

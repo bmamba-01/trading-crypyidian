@@ -7894,3 +7894,13 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - Unit + E2E (`test_readiness.py`, `test_sec44_45_46_supply_chain_and_containers.py`, `test_health_endpoint.py`): **28 passed in 4.16s**.
 - **Còn mở:** Build image mới trên `dev` và `up -d` lại stack `crypidian-review`.
 - **Bổ sung `NoDecode` cho `signal_notification_workspace_ids` (`src/trading_bot/config/settings.py`):** Khi khởi động `telegram-signal-worker` với env `TRADING_BOT_SIGNAL_NOTIFICATION_WORKSPACE_IDS=""`, `pydantic-settings` cố `json.loads("")` trước validator và ném `SettingsError`; đã gắn `Annotated[tuple[UUID, ...], NoDecode]` và kiểm chứng `AppSettings(_env_file=None)` cùng `test_cry490_multi_workspace_notifications.py` + `test_telegram_signal_worker.py` (**14 passed in 1.97s**).
+
+### 2026-12-02 — CRY-498 [WP-07B/GAP]: Touch-target 44px cho checkbox trên `bot-detail` ở mobile
+
+- **Bối cảnh:** `assert_responsive` trong `tests/e2e/test_admin_web_workflows.py` tại trang `bot-detail` chiều rộng `360px` báo lỗi `input` (`checkbox`) có chiều cao `18.39px < 44px`.
+- **Thay đổi triển khai:**
+  - `src/trading_bot/static/pages/bots.css`: trong `@media (max-width: 899px), (pointer: coarse)`, đặt `min-height: 44px; height: 44px; width: 1.25rem; min-width: 1.25rem; margin-block: -0.35rem;` cho `.bot-page .bot-check input[type="checkbox"]` và `.bot-page .bot-ops-card .bot-policy-checks input[type="checkbox"]`.
+- **Kiểm chứng cuối:**
+  - Playwright E2E (`tests/e2e/test_admin_telegram_signals_playwright.py`): **2 passed in 13.00s**.
+  - Playwright E2E (`tests/e2e/test_admin_web_workflows.py -k "interaction_viewport0"`): `test_admin_dashboard_live_snapshot_selection_polling_and_stale[interaction_viewport0]` **1 passed**; trong `test_admin_browser_session_navigation_accessibility_and_telegram_link[interaction_viewport0]`, toàn bộ vòng lặp `assert_responsive` trên cả 7 trang (gồm `bot-detail` 360px) đã đạt, chỉ còn lỗi tiền tồn tại `403` tại `POST /admin/bots/{bot_id}/pause` (dòng 438, không có `audit_event` từ chối ở `pause_bot`, cần ticket riêng điều tra).
+- **Còn mở:** Không cho `CRY-498`; chuyển `CRY-498` sang `Done`.

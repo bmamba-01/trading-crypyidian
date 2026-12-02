@@ -498,3 +498,7 @@ Mở rộng `src/trading_bot/observability/redaction.py` (che `api.telegram.org/
 ### Readiness `admin-web` & tăng RAM service Compose — 02/12/2026
 
 Sửa `ready_health()` trong `src/trading_bot/app.py` để `admin-web` kiểm tra `database_probe()` thực tế khi gắn DB (khắc phục `/health/ready` trả `503`), và nâng `mem_limit` trong `compose.yaml` (`backtest-worker` `1g → 2g`, `admin-web`/`trading-runtime`/`ingestion-worker`/`market-signal-worker` `512m → 1g`). Kiểm chứng: `ruff` & `mypy` đạt, `test_readiness.py` + `test_sec44_45_46_supply_chain_and_containers.py` + `test_health_endpoint.py` **28 passed/4.16s**.
+
+### CRY-498 [WP-07B/GAP] — Touch-target 44px cho checkbox trên `bot-detail` ở mobile — 02/12/2026
+
+Cập nhật `src/trading_bot/static/pages/bots.css` bổ sung rule `@media (max-width: 899px), (pointer: coarse)` nâng `min-height: 44px` cho checkbox trong `.bot-page .bot-check` và `.bot-policy-checks`. Kiểm chứng: `test_admin_telegram_signals_playwright.py` **2 passed/13.00s**; `assert_responsive` trên 7 trang ở `test_admin_web_workflows.py` (bao gồm `bot-detail` 360px) đạt 100%, `test_admin_dashboard_live_snapshot_selection_polling_and_stale[interaction_viewport0]` **1 passed**.
