@@ -60,3 +60,58 @@ def test_redact_log_record_preserves_correlation_and_blocks_canary() -> None:
     assert canary not in record["payload"]["error"]
     assert "abc123def" not in record["payload"]["error"]
     assert not contains_secret_canary(record, [canary])
+
+
+def test_redact_value_and_global_log_filter_mask_telegram_url_listen_key_and_cookies() -> None:
+    """SEC-35: global log redaction che Telegram URL, listenKey, CSRF, Cookie và Binance sig."""
+    import io
+    import logging
+
+    from trading_bot.app import create_app
+    from trading_bot.config.settings import AppSettings
+    from trading_bot.observability.redaction import (
+        SecretRedactingLogFilter,
+        install_global_log_redaction,
+    )
+
+    telegram_token = "123456789:AAH_CANARY_TELEGRAM_TOKEN"
+    listen_key = "CANARY_LISTEN_KEY_999"
+    csrf_secret = "CANARY_CSRF_SECRET_777"
+    binance_sig = "CANARY_BINANCE_SIG_555"
+    cookie_val = "CANARY_SESSION_COOKIE_333"
+
+    redacted_url = redact_value(f"POST https://api.telegram.org/bot{telegram_token}/sendMessage")
+    assert telegram_token not in redacted_url
+    assert redacted_url == "POST https://api.telegram.org/bot[REDACTED]/sendMessage"
+
+    stream = io.StringIO()
+    handler = logging.StreamHandler(stream)
+    root = logging.getLogger()
+    root.addHandler(handler)
+    old_level = root.level
+    root.setLevel(logging.INFO)
+    try:
+        create_app(AppSettings(app_env="local"))
+        assert any(isinstance(f, SecretRedactingLogFilter) for f in handler.filters)
+
+        install_global_log_redaction()
+        for logger_name in ("httpx2", "uvicorn.access", "trading_bot.test.canary"):
+            child = logging.getLogger(logger_name)
+            child.info(
+                "url=https://api.telegram.org/bot%s/sendMessage "
+                "listenKey=%s csrf_token=%s signature=%s",
+                telegram_token,
+                listen_key,
+                csrf_secret,
+                binance_sig,
+            )
+            child.info("Cookie: crypidian_session=%s", cookie_val)
+
+        output = stream.getvalue()
+        assert not contains_secret_canary(
+            output, [telegram_token, listen_key, csrf_secret, binance_sig, cookie_val]
+        ), output
+        assert "[REDACTED]" in output
+    finally:
+        root.removeHandler(handler)
+        root.setLevel(old_level)

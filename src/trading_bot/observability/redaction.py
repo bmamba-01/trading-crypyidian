@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
@@ -29,16 +30,26 @@ _SENSITIVE_KEY_TOKENS: tuple[str, ...] = (
     "passphrase",
     "signature",
     "binance_secret",
+    "listenkey",
+    "listen_key",
+    "x-mbx-apikey",
+    "x-csrf-token",
+    "x-telegram-bot-api-secret-token",
 )
 
 # Che mật khẩu trong URL dạng scheme://user:password@host
 _URL_CREDENTIAL_RE = re.compile(r"(https?://[^:/\s]+:)([^@/\s]+)(@)")
-# Che query/kv nhạy cảm dạng apiKey=..., signature=..., token=...
+# Che token bot Telegram trong URL dạng https://api.telegram.org/bot<token>/...
+_TELEGRAM_BOT_URL_RE = re.compile(r"(?i)(https?://api\.telegram\.org/bot)([^/\s\"']+)")
+# Che query/kv nhạy cảm dạng apiKey=..., signature=..., token=..., listenKey=..., csrf_token=...
 _KV_SECRET_RE = re.compile(
-    r"(?i)\b(api_?key|api_?secret|signature|token|secret|password|passwd)=([^\s&;,\"']+)"
+    r"(?i)\b(api_?key|api_?secret|signature|token|secret|password|passwd"
+    r"|listen_?key|csrf_?token|session_?token|x-mbx-apikey)=([^\s&;,\"']+)"
 )
 # Che Bearer / Basic token nếu xuất hiện trong chuỗi tự do
 _AUTH_SCHEME_RE = re.compile(r"(?i)\b(Bearer|Basic)\s+([A-Za-z0-9._\-+/=]+)")
+# Che header Cookie / Set-Cookie nếu xuất hiện trong log HTTP
+_COOKIE_HEADER_RE = re.compile(r"(?i)\b(Cookie|Set-Cookie):\s*([^\r\n]+)")
 
 
 def _is_sensitive_key(key_hint: str | None) -> bool:
@@ -60,8 +71,10 @@ def _redact_string(text: str, *, key_hint: str | None = None) -> str:
         return REDACTED_TOKEN
 
     masked = _URL_CREDENTIAL_RE.sub(rf"\1{REDACTED_TOKEN}\3", text)
+    masked = _TELEGRAM_BOT_URL_RE.sub(rf"\1{REDACTED_TOKEN}", masked)
     masked = _KV_SECRET_RE.sub(rf"\1={REDACTED_TOKEN}", masked)
     masked = _AUTH_SCHEME_RE.sub(rf"\1 {REDACTED_TOKEN}", masked)
+    masked = _COOKIE_HEADER_RE.sub(rf"\1: {REDACTED_TOKEN}", masked)
     return masked
 
 
@@ -110,3 +123,52 @@ def contains_secret_canary(data: Any, canaries: Iterable[str]) -> bool:
         return False
 
     return _walk(data)
+
+
+class SecretRedactingLogFilter(logging.Filter):
+    """Bộ lọc logging toàn cục che secret, cookie, CSRF, Telegram bot URL và chữ ký Binance."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if record.args:
+            try:
+                formatted = record.getMessage()
+            except Exception:
+                formatted = str(record.msg)
+            record.msg = _redact_string(formatted)
+            record.args = None
+        elif isinstance(record.msg, str):
+            record.msg = _redact_string(record.msg)
+        elif record.msg is not None:
+            record.msg = redact_value(record.msg)
+        if isinstance(record.exc_text, str):
+            record.exc_text = _redact_string(record.exc_text)
+        return True
+
+
+def _attach_filter_to_logger(logger: logging.Logger) -> None:
+    if not any(isinstance(item, SecretRedactingLogFilter) for item in logger.filters):
+        logger.addFilter(SecretRedactingLogFilter())
+    for handler in logger.handlers:
+        if not any(isinstance(item, SecretRedactingLogFilter) for item in handler.filters):
+            handler.addFilter(SecretRedactingLogFilter())
+
+
+def install_global_log_redaction() -> None:
+    """Gắn bộ lọc che bí mật vào root logger, mọi handler và các logger HTTP/DB/ASGI."""
+    root = logging.getLogger()
+    _attach_filter_to_logger(root)
+    for name in (
+        "trading_bot",
+        "uvicorn",
+        "uvicorn.error",
+        "uvicorn.access",
+        "httpx",
+        "httpx2",
+        "httpcore",
+        "sqlalchemy",
+        "sqlalchemy.engine",
+    ):
+        _attach_filter_to_logger(logging.getLogger(name))
+    for entry in logging.Logger.manager.loggerDict.values():
+        if isinstance(entry, logging.Logger):
+            _attach_filter_to_logger(entry)

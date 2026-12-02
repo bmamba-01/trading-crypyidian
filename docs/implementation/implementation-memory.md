@@ -7871,3 +7871,17 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - Compose E2E + Playwright (`tests/e2e/test_admin_web_workflows.py -k "test_admin_dashboard_live_snapshot_selection_polling_and_stale and interaction_viewport0"`): **1 passed, 6 deselected in 95.34s**.
 - **Ghi nhận ngoài phạm vi:** Khi chạy `test_admin_browser_session_navigation_accessibility_and_telegram_link[interaction_viewport0]`, toàn bộ luồng DB/auth/seed đã thông suốt nhưng chạm 1 lỗi UI touch-target tiền tồn tại ở trang `bot-detail` width `360px` (`input` height `18.39px < 44px`).
 - **Còn mở:** Không cho `CRY-496`; chuyển `CRY-496` sang `Done`.
+
+### 2026-12-02 — CRY-145 [SEC-35]: Gắn log redaction toàn cục & che URL Telegram Bot API
+
+- **Bối cảnh:** Hoàn thiện phần còn lại của `CRY-145` (`SEC-35`): bảo đảm redaction được gắn vào mọi logger/handler của các process và che token trong URL Telegram Bot API (`https://api.telegram.org/bot<token>/...`), `listenKey`, `csrf_token`, `Cookie`/`Set-Cookie`, chữ ký Binance.
+- **Thay đổi triển khai:**
+  - `src/trading_bot/observability/redaction.py`: mở rộng `_SENSITIVE_KEY_TOKENS` & `_KV_SECRET_RE` cho `listenKey`, `csrf_token`, `session_token`, `x-mbx-apikey`, `x-csrf-token`, `x-telegram-bot-api-secret-token`; thêm `_TELEGRAM_BOT_URL_RE` và `_COOKIE_HEADER_RE`; thêm `SecretRedactingLogFilter` (format `record.getMessage()` trước khi che rồi xóa `record.args` để tránh `TypeError` khi `%s` bị che) và `install_global_log_redaction()` gắn vào root logger, mọi handler, cùng `uvicorn`/`httpx`/`httpx2`/`httpcore`/`sqlalchemy`/`trading_bot`.
+  - `src/trading_bot/app.py`: gọi `install_global_log_redaction()` ngay khi khởi tạo `create_app()`.
+  - Tests: bổ sung test canary toàn diện vào `tests/unit/test_observability_redaction.py`.
+- **Kiểm chứng cuối:**
+  - `ruff check` & `ruff format --check` (3 files): đạt (`All checks passed!`, `3 files already formatted`).
+  - `mypy` (`redaction.py`, `app.py`): `Success: no issues found in 2 source files`.
+  - Unit (`test_observability_redaction.py`, `test_telegram_signal_worker.py`): **15 passed in 2.11s**.
+  - E2E (`tests/e2e/test_health_endpoint.py`): **1 passed in 1.90s**.
+- **Còn mở:** Không; chuyển `CRY-145` sang `Done`.
