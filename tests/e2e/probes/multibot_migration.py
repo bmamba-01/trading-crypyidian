@@ -721,7 +721,11 @@ def actual_process_role(connection, *, runtime):
                 lambda: connection.execute("SELECT public.provision_account_bot()"),
                 "42501",
             )
-            connection.execute("SET LOCAL ROLE crypidian_app")
+            rejected(
+                connection,
+                lambda: connection.execute("SET LOCAL ROLE crypidian_app"),
+                "42501",
+            )
             assert connection.execute("SELECT count(*) FROM trade_plan").fetchone()[0] == 0
     with connection.transaction():
         # Transaction kế tiếp không được thừa hưởng membership/bot/workspace GUC trước đó.

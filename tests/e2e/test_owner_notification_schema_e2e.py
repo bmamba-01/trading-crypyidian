@@ -434,7 +434,7 @@ asyncio.run(main())
             text=True,
             check=True,
         )
-        assert "n7b8c9d0e1f2 (head)" in heads.stdout, heads.stdout
+        assert "o8c9d0e1f2a3 (head)" in heads.stdout, heads.stdout
         subprocess.run(
             [
                 *base_cmd,

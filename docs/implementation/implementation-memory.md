@@ -13,6 +13,20 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
 
 ## Nhật ký các vòng
 
+### 2026-12-02 — CRY-128 [SEC-01b] Done: Grant trực tiếp cho bảng vận hành thay vì kế thừa crypidian_app
+
+- **Thay đổi:**
+  - `migrations/versions/o8c9d0e1f2a3_sec01b_direct_operational_grants.py` (sole head nối `n7b8c9d0e1f2`): cấp trực tiếp `GRANT USAGE ON SCHEMA public`, `GRANT SELECT, INSERT, UPDATE ON TABLE public.outbox_event`, `GRANT SELECT, INSERT ON TABLE public.consumer_receipt` cho `crypidian_trading_runtime`; chuyển `ALTER POLICY app_workspace_access` (`outbox_event`, `consumer_receipt`) và `ALTER POLICY workspace_isolation` của 25 bảng vận hành (`feature_snapshot`, `risk_*`, `order_intent`, `exchange_order`, `fill`, `position_event`, `trade*`, `paper_account_seed` -> `crypidian_trading_runtime`; `backtest_*` -> `crypidian_trainer_worker`; `market_*`/`ingestion_*` -> `crypidian_trading_runtime, crypidian_trainer_worker, crypidian_ingestion_worker`); thu hồi toàn bộ quyền trên 25 bảng vận hành khỏi `crypidian_app` và `REVOKE crypidian_app FROM crypidian_trading_runtime`; có `downgrade()` hoàn tác đầy đủ.
+  - Đồng bộ sole head `o8c9d0e1f2a3 (head)` trong `test_sec21_approval_lifecycle_e2e.py`, `test_sec21_settings_approval_e2e.py`, `test_owner_notification_schema_e2e.py`; cập nhật `tests/e2e/probes/multibot_migration.py` (xác nhận `SET LOCAL ROLE crypidian_app` bị chặn `42501` dưới runtime).
+  - Tests: `tests/unit/test_sec01b_direct_operational_grants_migration.py` và `tests/e2e/test_sec01b_operational_grants_e2e.py`.
+- **Lỗi gặp phải & cách xử lý:**
+  1. `outbox_event` và `consumer_receipt` đã được `d2f4a6c8e0b1` đổi tên policy từ `workspace_isolation` sang `app_workspace_access TO crypidian_app` -> dùng `ALTER POLICY app_workspace_access ... TO crypidian_trading_runtime`.
+  2. `risk_reservation` chỉ có `UPDATE` cấp cột `status` cho `crypidian_trading_runtime` (không có `UPDATE` toàn bảng), và `backtest_*` thuộc `crypidian_trainer_worker` (không thuộc `crypidian_trading_runtime`) -> kiểm chứng chính xác theo đúng least-privilege.
+- **Kiểm chứng:**
+  - `uv run alembic heads` -> `o8c9d0e1f2a3 (head)`; `ruff check` & `ruff format --check`: 0 issues.
+  - `uv run pytest tests/unit/test_sec01b_direct_operational_grants_migration.py tests/unit/test_db_role_least_privilege_migration.py -q`: **8 passed in 0.25s**, 0 skipped.
+  - `uv run pytest tests/e2e/test_sec01b_operational_grants_e2e.py -q`: **1 passed in 27.59s**, 0 skipped (xác minh `crypidian_trading_runtime` tách khỏi `crypidian_app`, `crypidian_app` 0 DML trên 25 bảng vận hành, `upgrade` -> `downgrade n7b8c9d0e1f2` -> `upgrade head` sạch).
+
 ### 2026-12-02 — CRY-484 [WP-04F/Task6] Done: Admin history, event detail và Telegram deep link
 
 - **Thay đổi:**
