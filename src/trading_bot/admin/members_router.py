@@ -22,9 +22,17 @@ from trading_bot.adapters.database.models import (
     UserInvitation,
     UserMembership,
 )
+from trading_bot.admin.approval_service import ApprovalError, ApprovalService, ApprovalTarget
 from trading_bot.application.outbox import UnitOfWork
 from trading_bot.auth.cookies import clear_session_cookie, set_session_cookie
-from trading_bot.auth.policy import RECENT_MFA_LIFETIME, Permission, Principal, Role, authorize
+from trading_bot.auth.policy import (
+    RECENT_MFA_LIFETIME,
+    Permission,
+    Principal,
+    Role,
+    authorize,
+    permissions_for_roles,
+)
 from trading_bot.auth.route_policy import CsrfMode, permission_route
 from trading_bot.auth.router import current_identity, require_csrf
 from trading_bot.auth.schemas import MemberSessionsRevokeAllRequest
@@ -33,6 +41,7 @@ from trading_bot.auth.session_lifecycle import (
     issue_rotated_session,
     revoke_membership_sessions,
 )
+from trading_bot.domain.approvals import ACTION_MEMBER_ROLE_WRITE
 from trading_bot.domain.events import EventEnvelope, state_hash
 
 router = APIRouter(prefix="/api/v1/members", tags=["quản lý thành viên"])
@@ -43,6 +52,10 @@ class UpdateMemberRoleRequest(BaseModel):
 
     role: Role = Field(description="Vai trò mới trong workspace.")
     reason: str = Field(min_length=3, max_length=500, description="Lý do thay đổi vai trò.")
+    approval_id: UUID | None = Field(
+        default=None,
+        description="Mã phê duyệt độc lập (bắt buộc khi làm tăng quyền hiệu lực).",
+    )
 
 
 class CreateInvitationRequest(BaseModel):
@@ -208,6 +221,48 @@ async def update_member_role(
             )
         ).all()
         old_roles = sorted(item.role for item in existing_bindings)
+        old_perms = permissions_for_roles(old_roles)
+        new_perms = permissions_for_roles([body.role])
+        if not new_perms.issubset(old_perms):
+            if body.approval_id is None:
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "code": "APPROVAL_REQUIRED",
+                        "message": (
+                            "Thay đổi vai trò làm tăng quyền hiệu lực cần phê duyệt độc lập "
+                            "(maker-checker)."
+                        ),
+                        "action": ACTION_MEMBER_ROLE_WRITE,
+                    },
+                )
+            approval_service = cast(
+                ApprovalService | None,
+                getattr(request.app.state, "approval_service", None),
+            )
+            if approval_service is None:
+                raise HTTPException(
+                    status_code=503, detail="Dịch vụ phê duyệt độc lập chưa sẵn sàng"
+                )
+            try:
+                await approval_service.consume_request(
+                    unit.session,
+                    identity.principal,
+                    body.approval_id,
+                    expected_action=ACTION_MEMBER_ROLE_WRITE,
+                    expected_target=ApprovalTarget(
+                        action=ACTION_MEMBER_ROLE_WRITE,
+                        subject_type="user_membership",
+                        subject_id=membership_id,
+                        payload={"membership_id": str(membership_id), "role": body.role.value},
+                    ),
+                    expected_revision=None,
+                )
+            except ApprovalError as error:
+                raise HTTPException(
+                    status_code=error.status_code,
+                    detail={"code": error.code, "message": error.message},
+                ) from error
         if Role.OWNER.value in old_roles and body.role is not Role.OWNER:
             owner_count = len(
                 (

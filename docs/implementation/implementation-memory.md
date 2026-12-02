@@ -13,6 +13,22 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
 
 ## Nhật ký các vòng
 
+### 2026-12-02 — CRY-475 [SEC-21/Task6] Done: Approval hai người cho role escalation & BotGrant cấp mới/mở rộng
+
+- **Thay đổi:**
+  - `src/trading_bot/auth/policy.py`: thêm `permissions_for_roles(roles: Iterable[Role | str]) -> frozenset[Permission]` để so sánh tập quyền hiệu lực giữa role cũ và role mới.
+  - `src/trading_bot/domain/approvals.py`: export `ACTION_MEMBER_ROLE_WRITE`, `ACTION_BOT_GRANT_WRITE`, `ACTION_BOT_GRANT_REVOKE` trong `__all__` (policy `SEC-21` quy định maker/checker Owner-only qua `Permission.MEMBER_WRITE`).
+  - `src/trading_bot/admin/members_router.py`: bổ sung `approval_id: UUID | None = None` vào `UpdateMemberRoleRequest`; mọi thay đổi làm tăng tập quyền hiệu lực bắt buộc có `approval_id` hợp lệ (`409 APPROVAL_REQUIRED` nếu thiếu) và gọi `approval_service.consume_request(..., expected_action=ACTION_MEMBER_ROLE_WRITE, expected_target=ApprovalTarget(action=ACTION_MEMBER_ROLE_WRITE, subject_type="user_membership", subject_id=membership_id, payload={"membership_id": str(membership_id), "role": body.role.value}))`; hạ cấp hoặc giữ nguyên quyền áp dụng ngay không cần approval.
+  - `src/trading_bot/admin/bot_grant_service.py`, `src/trading_bot/admin/bot_grants_router.py`, `src/trading_bot/app.py`: thêm `approval_id` vào `GrantBotPermissionRequest` & `BotGrantAdminService.grant()`, truyền `approval_service=application.state.approval_service` trong `app.py`; khi cấp mới hoặc mở rộng thời hạn (kiểm tra `_unrevoked` + `is_grant_active` cùng canonical payload `bot_id`, `membership_id`, `permission`, `permanent`, `expires_at`), bắt buộc tiêu thụ `approval_id` qua `consume_request(..., expected_action=ACTION_BOT_GRANT_WRITE)` trước khi ghi DB; `revoke()` áp dụng ngay.
+  - Tests: `tests/unit/test_sec21_approval_grants.py` và `tests/e2e/test_sec21_access_grant_approval_e2e.py`.
+- **Lỗi gặp phải & cách xử lý:**
+  1. Trong Compose E2E, `other_ws_owner` dùng `m2` (thuộc `ws` chứ không thuộc `ws_other`) bị `_require_active_actor` chặn `403` trước bước truy vấn `approval_request` (`404`); đã seed thêm `m_other` (role `owner`) trong `ws_other` để kiểm chứng đúng cross-workspace isolation (`404`).
+  2. Trong Compose E2E, `admin-web` dùng role `crypidian_admin_web` (không có quyền `DELETE` trên `role_binding`, trả `InsufficientPrivilege`); đã tách bước hạ role `owner2 -> analyst_reviewer` cho `migrator` chạy trước phần `consume_request` của `admin-web` để giữ nguyên least-privilege trên Postgres thật.
+- **Kiểm chứng:**
+  - `uv run ruff check` & `uv run ruff format --check` (8 file) & `uv run mypy` (6 source files): 0 issues.
+  - `uv run pytest tests/unit/test_sec21_approval_grants.py tests/unit/test_db_role_least_privilege_migration.py -q`: **9 passed in 1.05s**, 0 skipped.
+  - `uv run pytest tests/e2e/test_sec21_access_grant_approval_e2e.py -q`: **1 passed in 25.02s**, 0 skipped (Postgres thật với `crypidian_admin_web`).
+
 ### 2026-12-02 — CRY-483 [WP-04F/Task5] Done: Owner-only notification API theo workspace & least-privilege DB read scope
 
 - **Thay đổi:**

@@ -6,28 +6,33 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from trading_bot.adapters.database.models import BotGrant
+from trading_bot.adapters.database.models import BotGrant, BotInstance
 from trading_bot.adapters.database.repositories.bot_grants import (
     DEFAULT_GRANT_TTL,
     BotGrantAccessReview,
     BotGrantRepository,
     BotGrantReviewItem,
+    is_grant_active,
     normalize_grant_reason,
     normalize_utc,
 )
+from trading_bot.admin.approval_service import ApprovalError, ApprovalService, ApprovalTarget
 from trading_bot.application.outbox import UnitOfWork
 from trading_bot.auth.bot_policy import BotPermission
 from trading_bot.auth.policy import RECENT_MFA_LIFETIME, Permission, Principal, Role, authorize
+from trading_bot.domain.approvals import ACTION_BOT_GRANT_WRITE
 
 
 class BotGrantAdminError(Exception):
     """Lỗi nghiệp vụ quản trị grant với mã HTTP ổn định."""
 
-    def __init__(self, status_code: int, message: str) -> None:
+    def __init__(self, status_code: int, message: str, *, code: str | None = None) -> None:
         self.status_code = status_code
         self.message = message
+        self.code = code
         super().__init__(message)
 
 
@@ -91,8 +96,14 @@ def _serialize_review(
 class BotGrantAdminService:
     """Quản lý vòng đời BotGrant qua UnitOfWork và ghi AuditEvent đầy đủ."""
 
-    def __init__(self, sessions: async_sessionmaker[AsyncSession]) -> None:
+    def __init__(
+        self,
+        sessions: async_sessionmaker[AsyncSession],
+        *,
+        approval_service: ApprovalService | None = None,
+    ) -> None:
         self._sessions = sessions
+        self._approval_service = approval_service
 
     async def grant(
         self,
@@ -104,6 +115,7 @@ class BotGrantAdminService:
         reason: str,
         expires_at: datetime | None = None,
         permanent: bool = False,
+        approval_id: UUID | None = None,
         request_id: UUID | None = None,
         now: datetime | None = None,
     ) -> dict[str, Any]:
@@ -134,6 +146,75 @@ class BotGrantAdminService:
             request_id=request_id,
         ) as unit:
             repository = BotGrantRepository(unit.session)
+            parsed_perm = BotPermission(permission)
+            existing = await repository._unrevoked(
+                workspace_id=principal.workspace_id,
+                bot_id=bot_id,
+                membership_id=membership_id,
+                permission=parsed_perm,
+                lock=False,
+            )
+            requires_approval = True
+            if existing is not None and is_grant_active(existing, now=current_time):
+                existing_expiry = (
+                    normalize_utc(existing.expires_at) if existing.expires_at is not None else None
+                )
+                # Không làm tăng quyền nếu đã có permanent hoặc thời hạn mới không vượt thời hạn cũ.
+                if existing_expiry is None or (
+                    effective_expiry is not None and effective_expiry <= existing_expiry
+                ):
+                    requires_approval = False
+
+            if requires_approval:
+                if approval_id is None:
+                    raise BotGrantAdminError(
+                        409,
+                        "Cấp hoặc mở rộng quyền BotGrant cần phê duyệt độc lập (maker-checker).",
+                        code="APPROVAL_REQUIRED",
+                    )
+                if self._approval_service is None:
+                    raise BotGrantAdminError(503, "Dịch vụ phê duyệt độc lập chưa sẵn sàng.")
+                bot_account_id = await unit.session.scalar(
+                    select(BotInstance.trading_account_id).where(
+                        BotInstance.workspace_id == principal.workspace_id,
+                        BotInstance.id == bot_id,
+                    )
+                )
+                if bot_account_id is None:
+                    raise BotGrantAdminError(
+                        404, "Bot hoặc thành viên không thuộc workspace đang hoạt động."
+                    )
+                try:
+                    await self._approval_service.consume_request(
+                        unit.session,
+                        principal,
+                        approval_id,
+                        expected_action=ACTION_BOT_GRANT_WRITE,
+                        expected_target=ApprovalTarget(
+                            action=ACTION_BOT_GRANT_WRITE,
+                            subject_type="bot_grant",
+                            subject_id=bot_id,
+                            bot_id=bot_id,
+                            trading_account_id=bot_account_id,
+                            payload={
+                                "bot_id": str(bot_id),
+                                "membership_id": str(membership_id),
+                                "permission": parsed_perm.value,
+                                "permanent": permanent,
+                                "expires_at": (
+                                    effective_expiry.isoformat()
+                                    if effective_expiry is not None
+                                    else None
+                                ),
+                            },
+                        ),
+                        expected_revision=None,
+                    )
+                except ApprovalError as error:
+                    raise BotGrantAdminError(
+                        error.status_code, error.message, code=error.code
+                    ) from error
+
             try:
                 row = await repository.grant(
                     principal,
