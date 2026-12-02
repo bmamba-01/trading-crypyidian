@@ -13,6 +13,21 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
 
 ## Nhật ký các vòng
 
+### 2026-12-02 — CRY-491 [WP-04F/Review4] Done: Đồng bộ cảnh báo legacy CRY-274 với delivery ledger Owner
+
+- **Thay đổi:**
+  - `migrations/versions/p9d0e1f2a3b4_wp04f_legacy_alert_delivery_projection.py` (sole head nối `o8c9d0e1f2a3`): tạo `public.wp04f_project_legacy_alert_delivery(uuid, uuid[])` (`SECURITY DEFINER`, khóa cứng `app.workspace_id`, `wp04f_is_active_owner`, 28 allowlist event types) trả `total_attempts` (`SUM(d.attempts)`) và `last_error_code` an toàn (`'MULTIPLE_DELIVERY_ERRORS'` khi có >1 mã lỗi khác nhau) cho event đã có manifest, giữ `outbox_event.attempts`/`last_error_code` cho event legacy chưa có manifest; chỉ cấp `EXECUTE` cho `crypidian_admin_web`, thêm scoped `SELECT` policy cho owner của function dưới `FORCE ROW LEVEL SECURITY`, và `downgrade()` hoàn tác đầy đủ.
+  - `src/trading_bot/application/operational_alert_outbox.py`: `list_operational_alerts` gọi `wp04f_project_legacy_alert_delivery` khi chạy trên PostgreSQL (`_is_postgres_session` kiểm tra `session.sync_session.get_bind()`).
+  - Đồng bộ sole head `p9d0e1f2a3b4 (head)` trong 5 file E2E (`test_owner_notification_workspace_scoped_e2e.py`, `test_owner_notification_schema_e2e.py`, `test_sec21_approval_lifecycle_e2e.py`, `test_sec21_settings_approval_e2e.py`, `test_sec01b_operational_grants_e2e.py`).
+  - `tests/unit/test_cry491_legacy_alert_projection.py` và `tests/e2e/test_cry491_legacy_alert_projection_e2e.py`.
+- **Lỗi gặp phải & cách xử lý:**
+  1. `wp04f_project_legacy_alert_delivery` (`SECURITY DEFINER` do `crypidian_migrator` sở hữu) ban đầu bị `FORCE ROW LEVEL SECURITY` trên `owner_notification_recipient_manifest` và `owner_notification_delivery` chặn đọc (trả 0 dòng). Đã bổ sung policy `FOR SELECT TO current_user USING (workspace_id = ...)` trong `p9d0e1f2a3b4` và gỡ trong `downgrade()`.
+  2. `_is_postgres_session` trên `AsyncSession` cần đọc `session.sync_session.get_bind()` thay vì `session.bind`.
+- **Kiểm chứng (trên worktree độc lập `feat/cry491-review4`):**
+  - `ruff format --check`, `ruff check`, `mypy`: 0 issues; `alembic heads` → `p9d0e1f2a3b4 (head)`; `git diff --check`: sạch.
+  - Unit suite (11 files): **48 passed in 2.90s** (0 skipped).
+  - Compose PostgreSQL E2E (`test_cry491_legacy_alert_projection_e2e.py`): **1 passed in 28.69s** (kiểm tra single error, `MULTIPLE_DELIVERY_ERRORS`, legacy fallback, chặn `SELECT` manifest trực tiếp, cross-workspace 0 dòng, `alembic check` và `downgrade o8c9d0e1f2a3` → `upgrade head`), cùng `test_cry274_operational_alert_outbox.py` đạt.
+
 ### 2026-12-02 — CRY-490 [WP-04F/Review3] Done: Cấu hình delivery cho mọi workspace có Owner Telegram
 
 - **Thay đổi:**
