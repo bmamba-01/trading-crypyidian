@@ -99,6 +99,8 @@ def test_operational_alert_outbox_survives_telegram_outage_and_is_idempotent() -
             f"{root / 'src/trading_bot'}:/app/src/trading_bot:ro",
             "-v",
             f"{root / 'migrations'}:/app/migrations:ro",
+            "-v",
+            f"{root / '.secrets'}:/run/secrets:ro",
             PHASE_SERVICES[phase],
             "python",
             "-c",
@@ -134,7 +136,7 @@ def test_operational_alert_outbox_survives_telegram_outage_and_is_idempotent() -
         assert verified["dead_visible"] is True
         assert verified["still_paused"] is True
         inspected = run_phase("inspect")
-        assert inspected["receipts"] == 1
+        assert inspected["receipts"] == 3
     finally:
         subprocess.run(
             [*base, "down", "--volumes", "--remove-orphans"],

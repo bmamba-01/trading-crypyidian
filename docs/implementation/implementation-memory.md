@@ -13,6 +13,19 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
 
 ## Nhật ký các vòng
 
+### 2026-12-02 — CRY-489 [WP-04F/Review2] Done: Đóng legacy sender bypass khỏi Owner delivery
+
+- **Thay đổi:**
+  - `src/trading_bot/application/operational_alert_outbox.py`:
+    - `OperationalAlertOutboxConsumer.tick()` và `process_once()` đều đi qua `process_owner_deliveries_once()` (snapshot manifest + per-Owner delivery ledger + recheck `ACTIVE`/`OWNER`/binding trước khi gửi), gỡ bỏ hoàn toàn đường broadcast CRY-274 cũ và event-level ACK sớm.
+    - `process_once()` và `process_owner_deliveries_once()` đều từ chối `workspace_id != self._workspace_id` bằng `ValueError` (không cho caller vượt phạm vi workspace cấu hình).
+  - `src/trading_bot/application/owner_telegram_delivery.py`: bổ sung lọc `OutboxEvent.available_at <= now` khi snapshot sự kiện mới trong `process_workspace_once()` để tôn trọng lịch trì hoãn `available_at`.
+  - `tests/unit/test_cry489_no_legacy_bypass.py`, `tests/unit/test_cry274_operational_alert_outbox.py`, `tests/e2e/test_cry274_operational_alert_outbox.py`, `tests/e2e/probes/cry274_operational_alert_outbox.py`, `tests/e2e/test_owner_notification_workspace_scoped_e2e.py`.
+- **Kiểm chứng (trên worktree độc lập `feat/cry489-review2`):**
+  - `ruff format --check`, `ruff check`, `mypy`: 0 issues; `git diff --check`: sạch.
+  - Unit suite (10 files): **46 passed in 2.09s** (0 skipped).
+  - Compose PostgreSQL E2E (`test_cry274_operational_alert_outbox.py` + `test_owner_notification_workspace_scoped_e2e.py`): **2 passed in 59.08s** (0 skipped).
+
 ### 2026-12-02 — CRY-488 [WP-04F/Review1] Done: Chặn URL phishing và ghi đè payload notification
 
 - **Thay đổi:**

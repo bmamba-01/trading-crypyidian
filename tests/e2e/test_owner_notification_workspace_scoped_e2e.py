@@ -445,7 +445,7 @@ async def run_drill() -> None:
             },
         )
     sender.sent.clear()
-    clock[0] = now1 + timedelta(minutes=12)
+    clock[0] = datetime.now(UTC) + timedelta(seconds=5)
     await consumer.process_owner_deliveries_once(limit=20)
     assert sorted(c for c, _ in sender.sent) == [chat_a1, chat_a2]
     for _cid, body in sender.sent:
