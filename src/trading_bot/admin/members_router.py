@@ -41,7 +41,11 @@ from trading_bot.auth.session_lifecycle import (
     issue_rotated_session,
     revoke_membership_sessions,
 )
-from trading_bot.domain.approvals import ACTION_MEMBER_ROLE_WRITE
+from trading_bot.domain.approvals import (
+    ACTION_MEMBER_INVITATION_CREATE,
+    ACTION_MEMBER_MFA_RESET,
+    ACTION_MEMBER_ROLE_WRITE,
+)
 from trading_bot.domain.events import EventEnvelope, state_hash
 
 router = APIRouter(prefix="/api/v1/members", tags=["quản lý thành viên"])
@@ -65,6 +69,10 @@ class CreateInvitationRequest(BaseModel):
     role: Role = Field(description="Vai trò gán khi người được mời chấp nhận.")
     expires_hours: int = Field(default=72, ge=1, le=720, description="Thời hạn lời mời (giờ).")
     reason: str = Field(min_length=3, max_length=500, description="Lý do mời thành viên.")
+    approval_id: UUID | None = Field(
+        default=None,
+        description="Mã phê duyệt độc lập (SEC-21/OPS07F).",
+    )
 
 
 class RevokeInvitationRequest(BaseModel):
@@ -78,6 +86,10 @@ class MfaRecoveryRequest(BaseModel):
 
     membership_id: UUID = Field(description="Mã thành viên cần đặt lại MFA.")
     reason: str = Field(min_length=5, max_length=500, description="Lý do khôi phục MFA.")
+    approval_id: UUID | None = Field(
+        default=None,
+        description="Mã phê duyệt độc lập khi đặt lại MFA quản trị (SEC-21/OPS07F).",
+    )
 
 
 def _get_sessions(request: Request) -> async_sessionmaker[AsyncSession]:
@@ -428,15 +440,27 @@ async def create_invitation(
     _require_permission(identity, Permission.MEMBER_WRITE)
     _require_recent_mfa(identity.principal)
     response.headers["Cache-Control"] = "no-store"
+    approval_service = cast(
+        ApprovalService | None, getattr(request.app.state, "approval_service", None)
+    )
+    if approval_service is not None and body.approval_id is None:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "APPROVAL_REQUIRED",
+                "message": "Tạo lời mời thành viên cần phê duyệt độc lập (SEC-21/OPS07F).",
+            },
+        )
     sessions = _get_sessions(request)
     req_id = _request_id(request)
     raw_token = secrets.token_urlsafe(32)
     token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
     now = datetime.now(UTC)
     expires_at = now + timedelta(hours=body.expires_hours)
+    normalized_email = body.email.strip().lower()
     invitation = UserInvitation(
         workspace_id=identity.principal.workspace_id,
-        email=body.email.strip().lower(),
+        email=normalized_email,
         role=body.role.value,
         token_hash=token_hash,
         invited_by=identity.principal.membership_id,
@@ -446,6 +470,24 @@ async def create_invitation(
     async with UnitOfWork(
         sessions, workspace_id=identity.principal.workspace_id, request_id=req_id
     ) as unit:
+        if approval_service is not None:
+            assert body.approval_id is not None
+            try:
+                await approval_service.consume_request(
+                    unit.session,
+                    identity.principal,
+                    body.approval_id,
+                    expected_action=ACTION_MEMBER_INVITATION_CREATE,
+                    expected_target=ApprovalTarget(
+                        action=ACTION_MEMBER_INVITATION_CREATE,
+                        subject_type="workspace",
+                        subject_id=identity.principal.workspace_id,
+                        payload={"email": normalized_email, "role": body.role.value},
+                    ),
+                    expected_revision=None,
+                )
+            except ApprovalError as exc:
+                raise HTTPException(status_code=exc.status_code, detail=exc.as_detail()) from exc
         unit.session.add(invitation)
         await unit.session.flush()
         unit.session.add(
@@ -608,6 +650,17 @@ async def reset_member_mfa(
     now = _current_now(request)
     _require_recent_mfa(identity.principal, now=now)
     response.headers["Cache-Control"] = "no-store"
+    approval_service = cast(
+        ApprovalService | None, getattr(request.app.state, "approval_service", None)
+    )
+    if approval_service is not None and body.approval_id is None:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "APPROVAL_REQUIRED",
+                "message": "Đặt lại MFA thành viên cần phê duyệt độc lập (SEC-21/OPS07F).",
+            },
+        )
     sessions = _get_sessions(request)
     req_id = _request_id(request)
     async with UnitOfWork(
@@ -624,6 +677,24 @@ async def reset_member_mfa(
         )
         if target is None:
             raise HTTPException(status_code=404, detail="Không tìm thấy thành viên trong workspace")
+        if approval_service is not None:
+            assert body.approval_id is not None
+            try:
+                await approval_service.consume_request(
+                    unit.session,
+                    identity.principal,
+                    body.approval_id,
+                    expected_action=ACTION_MEMBER_MFA_RESET,
+                    expected_target=ApprovalTarget(
+                        action=ACTION_MEMBER_MFA_RESET,
+                        subject_type="user_membership",
+                        subject_id=body.membership_id,
+                        payload={"membership_id": str(body.membership_id)},
+                    ),
+                    expected_revision=None,
+                )
+            except ApprovalError as exc:
+                raise HTTPException(status_code=exc.status_code, detail=exc.as_detail()) from exc
         factors = (
             await unit.session.scalars(
                 select(MfaFactor).where(

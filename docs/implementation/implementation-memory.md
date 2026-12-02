@@ -13,6 +13,20 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
 
 ## Nhật ký các vòng
 
+### 2026-12-02 — CRY-460 [OPS07F/Task2] Done: Bao phủ maker-checker cho mọi hành động ảnh hưởng Live
+
+- **Thay đổi:**
+  - `src/trading_bot/domain/approvals.py`: bổ sung `ACTION_ACCOUNT_CREDENTIAL_BIND` (`Permission.SECRET_WRITE`, Owner-only, TTL 5 phút), `ACTION_MEMBER_INVITATION_CREATE` (`Permission.MEMBER_WRITE`, Owner-only, TTL 24h), và `ACTION_MEMBER_MFA_RESET` (`Permission.MEMBER_WRITE`, Owner-only, TTL 5 phút) vào `ApprovalPolicy` và `__all__`.
+  - `src/trading_bot/admin/members_router.py`: bổ sung `approval_id` vào `CreateInvitationRequest` (`POST /api/v1/members/invitations`) và `MfaRecoveryRequest` (`POST /api/v1/members/recovery/mfa-reset`); khi `approval_service` hiện diện trên `app.state`, thiếu `approval_id` trả `409 APPROVAL_REQUIRED` và consume một lần trong cùng `UnitOfWork` trước khi tạo invitation hoặc vô hiệu hóa `mfa_factor` & thu hồi phiên.
+  - `docs/implementation/paper-to-live-readiness-matrix.md`: lập ma trận server-side đầy đủ `route/service -> permission -> checker roles -> scope -> SEC-20 step-up -> SEC-21 approval action -> audit event` cho mọi Live-affecting actions cùng danh sách fast-path (`pause_bot`, `kill_workspace`, `BotGrant.revoke`, siết giới hạn rủi ro).
+  - Tests: `tests/unit/test_live_action_approval.py` và `tests/e2e/test_live_action_maker_checker_e2e.py`.
+- **Lỗi gặp phải & cách xử lý:**
+  1. Trong Compose E2E đầu (`task-16081`/`task-16088`), bước test `APPROVAL_EXPIRED` đẩy `clock_now` tiến 2 ngày làm các bước `create_challenge` / `release_workspace` chạy phía sau bị `STEP_UP_SESSION_INVALID` hoặc `RECENT_MFA_REQUIRED`. Đã nâng `expires_at` phiên seed lên 5 ngày và dời bước đẩy clock `APPROVAL_EXPIRED` xuống cuối `e2e_part1`.
+- **Kiểm chứng:**
+  - `uv run ruff check` & `uv run ruff format --check` & `uv run mypy` (`approvals.py`, `members_router.py`): 0 issues.
+  - `uv run pytest -q tests/unit/test_live_action_approval.py`: **2 passed in 0.81s**, 0 skipped.
+  - `uv run pytest -q tests/e2e/test_live_action_maker_checker_e2e.py`: **1 passed in 28.53s**, 0 skipped (self-approval `403`, 2 membership độc lập, payload tamper `STALE`, concurrent consume `OK` + `APPROVAL_ALREADY_CONSUMED`, expired `409`, checker revoked `403`, cross-workspace `404`, pause/kill fast-path, audit trail trên Postgres thật dưới `crypidian_admin_web`, 0 network Binance).
+
 ### 2026-12-02 — CRY-477 [SEC-21/Task8] & Epic CRY-140 [SEC-21] Done: Khóa bypass và nghiệm thu ma trận approval liên module
 
 - **Thay đổi:**
