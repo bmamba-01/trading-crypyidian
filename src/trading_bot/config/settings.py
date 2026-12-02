@@ -2,11 +2,16 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Annotated, Literal
 from uuid import UUID
 
 from pydantic import Field, field_validator, model_validator
-from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict
+from pydantic_settings import (
+    BaseSettings,
+    NoDecode,
+    PydanticBaseSettingsSource,
+    SettingsConfigDict,
+)
 
 if TYPE_CHECKING:
     from trading_bot.application.learning_scorer_evaluation import (
@@ -120,7 +125,7 @@ class AppSettings(BaseSettings):
     runtime_workspace_id: UUID | None = None
     ingestion_workspace_id: UUID | None = None
     signal_workspace_id: UUID | None = None
-    signal_notification_workspace_ids: tuple[UUID, ...] = ()
+    signal_notification_workspace_ids: Annotated[tuple[UUID, ...], NoDecode] = ()
     market_signal_workspace_id: UUID | None = None
     learning_training_workspace_id: UUID | None = None
     learning_training_worker_poll_seconds: float = Field(default=5.0, gt=0, le=300)

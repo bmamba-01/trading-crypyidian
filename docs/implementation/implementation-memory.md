@@ -7882,3 +7882,4 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - `mypy` (`src/trading_bot/app.py`): `Success: no issues found in 1 source file`.
   - Unit + E2E (`test_readiness.py`, `test_sec44_45_46_supply_chain_and_containers.py`, `test_health_endpoint.py`): **28 passed in 4.16s**.
 - **Còn mở:** Build image mới trên `dev` và `up -d` lại stack `crypidian-review`.
+- **Bổ sung `NoDecode` cho `signal_notification_workspace_ids` (`src/trading_bot/config/settings.py`):** Khi khởi động `telegram-signal-worker` với env `TRADING_BOT_SIGNAL_NOTIFICATION_WORKSPACE_IDS=""`, `pydantic-settings` cố `json.loads("")` trước validator và ném `SettingsError`; đã gắn `Annotated[tuple[UUID, ...], NoDecode]` và kiểm chứng `AppSettings(_env_file=None)` cùng `test_cry490_multi_workspace_notifications.py` + `test_telegram_signal_worker.py` (**14 passed in 1.97s**).
