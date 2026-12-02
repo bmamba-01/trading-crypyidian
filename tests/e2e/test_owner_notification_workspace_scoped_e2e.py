@@ -88,7 +88,11 @@ from trading_bot.admin.owner_notifications_router import (
 from trading_bot.admin.owner_notifications_router import (
     router as api_router,
 )
-from trading_bot.application.operational_alert_outbox import OperationalAlertOutboxConsumer
+from trading_bot.application.operational_alert_outbox import (
+    OperationalAlertOutboxConsumer,
+    enqueue_operational_alert,
+)
+from trading_bot.application.outbox import UnitOfWork
 from trading_bot.application.owner_telegram_delivery import (
     RECIPIENT_REVOKED_OR_INELIGIBLE,
     TELEGRAM_OUTCOME_UNKNOWN,
@@ -419,6 +423,47 @@ async def run_drill() -> None:
     res_b_html_404 = client_b.get(f"/admin/notifications/{evt_ids_a['bot.paused']}")
     assert res_b_html_404.status_code == 404
     assert res_b_html_404.headers["cache-control"] == "no-store"
+
+    # 5. CRY-488: Producer enqueue_operational_alert chặn URL phishing & ghi đè envelope/secret
+    phish_corr = uuid4()
+    async with UnitOfWork(seed_sessions, workspace_id=ws_a, actor_membership_id=m_a1) as unit:
+        enqueue_operational_alert(
+            unit,
+            event_type="settings.published",
+            aggregate_type="workspace_settings",
+            aggregate_id=uuid4(),
+            occurred_at=now1 + timedelta(minutes=11),
+            correlation_id=phish_corr,
+            idempotency_key="488-e2e-phish",
+            reason="Cập nhật https://evil.example/steal và www.evil.example/x",
+            reason_code="SETTINGS_PUBLISH",
+            extra_payload={
+                "workspace_id": str(ws_b),
+                "reason": "Ghi đè giả mạo",
+                "bot_token": "123456:ABCDEFGHIJKLMNOPQRSTUVWX",
+                "version": 9,
+            },
+        )
+    sender.sent.clear()
+    clock[0] = now1 + timedelta(minutes=12)
+    await consumer.process_owner_deliveries_once(limit=20)
+    assert sorted(c for c, _ in sender.sent) == [chat_a1, chat_a2]
+    for _cid, body in sender.sent:
+        assert "evil.example" not in body
+        assert "123456:ABCDEFGHIJKLMNOPQRSTUVWX" not in body
+        assert "[ĐÃ ẨN URL]" in body
+        assert "https://admin.crypidian.vn/admin/settings" in body
+    async with seed_sessions() as s:
+        await s.execute(text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": str(ws_a)})
+        phish_ev = (
+            await s.execute(select(OutboxEvent).where(OutboxEvent.idempotency_key == "488-e2e-phish"))
+        ).scalar_one()
+        assert phish_ev.workspace_id == ws_a
+        assert phish_ev.payload["workspace_id"] == str(ws_a)
+        assert phish_ev.payload["version"] == 9
+        assert "bot_token" not in phish_ev.payload
+        assert "evil.example" not in phish_ev.payload["reason"]
+        assert "Ghi đè giả mạo" not in phish_ev.payload["reason"]
 
     await seed_eng.dispose()
     await worker_eng.dispose()
