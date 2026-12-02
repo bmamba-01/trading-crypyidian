@@ -13,6 +13,22 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
 
 ## Nhật ký các vòng
 
+### 2026-12-02 — CRY-485 [WP-04F/Task7] Done: Nghiệm thu workspace scope, migration và hồi quy WP-04F
+
+- **Thay đổi:**
+  - `tests/unit/test_owner_notification_regression.py`: ma trận hồi quy unit hợp nhất kiểm tra đủ 28 event type qua 6 nhóm (`runtime`, `settings`, `risk`, `strategy`, `approval`, `incident`), phân tách 26 push vs 2 history-only (`approval.cancelled`, `approval.expired`), chuẩn hóa HTTPS deep link + `/admin/login?next=...`, RBAC 403 non-Owner, 404 `no-store` cross-workspace, không lộ `chat_id`/`telegram_user_id`/token/`raw_diff`.
+  - `tests/e2e/test_owner_notification_workspace_scoped_e2e.py`: Compose PostgreSQL E2E với fake Telegram sender (`crypidian_signal_worker` + `crypidian_admin_web`) chứng minh `alembic upgrade head`/`heads`/`check` (`o8c9d0e1f2a3`), event workspace A chỉ gửi tới Owner A1/A2 (không gửi Operator A hay Owner B), `approval.cancelled` không tạo delivery, partial retry `TimeoutError` (`TELEGRAM_OUTCOME_UNKNOWN`) chỉ gửi lại A2, late link A3 không nhận sự kiện cũ, revoke-before-send -> `CANCELLED` (`RECIPIENT_REVOKED_OR_INELIGIBLE`), và cross-workspace/non-Owner API+HTML isolation (`404`/`403` + `no-store`).
+  - `src/trading_bot/application/operational_alert_outbox.py`: cập nhật `list_operational_alerts` dùng `load_only(...)` đúng 9 cột least-privilege được cấp cho `crypidian_admin_web` từ `n7b8c9d0e1f2` và đọc `sa_inspect(row).unloaded` an toàn (không kích hoạt `InsufficientPrivilege` hay `MissingGreenlet`).
+  - `tests/e2e/test_owner_notifications_playwright.py`, `tests/e2e/test_cry274_operational_alert_outbox.py`, `tests/e2e/probes/cry274_operational_alert_outbox.py`: ổn định `expect_navigation()` khi lọc; đồng bộ probe CRY-274 theo `actor_membership_id` Owner RLS và 9 cột least-privilege trên `crypidian_admin_web` cùng `-v` mount `src/trading_bot` + `migrations`.
+  - `docs/implementation/04-admin-telegram.md`, `docs/implementation/project-status.md`.
+- **Lỗi gặp phải & cách xử lý:**
+  1. `test_cry274_operational_alert_outbox.py` bị lỗi `ProgrammingError` tại `admin_pause` do `select(OutboxEvent)` đọc các cột ngoài 9 cột allowlist của `crypidian_admin_web` sau migration `n7b8c9d0e1f2` và thiếu `actor_membership_id`; đồng thời container chưa mount `src/trading_bot` + `migrations` mới. Đã cập nhật `list_operational_alerts` dùng `load_only(...)` + `sa_inspect(row).unloaded`, cập nhật probe và mount `-v` trong runner E2E.
+  2. `test_owner_notifications_playwright.py` gặp race điều hướng khi click nút `Lọc`; đã bọc `anon_page.expect_navigation()` cho thao tác chuyển trang và lọc.
+- **Kiểm chứng:**
+  - `uv run ruff format --check` & `uv run ruff check` (6 files) & `uv run mypy` (5 source files): 0 issues; `uv run alembic heads` → `o8c9d0e1f2a3 (head)`; `git diff --check`: sạch.
+  - Unit command (8 files): `uv run pytest tests/unit/test_owner_notification_migration.py tests/unit/test_owner_notification_delivery.py tests/unit/test_owner_notification_producers.py tests/unit/test_owner_approval_notification_events.py tests/unit/test_owner_notification_api.py tests/unit/test_owner_notification_pages.py tests/unit/test_owner_notification_regression.py tests/unit/test_cry274_operational_alert_outbox.py -q --tb=short` → **41 passed in 1.99s** (0 skipped).
+  - E2E command (8 files): `uv run pytest tests/e2e/test_owner_notification_schema_e2e.py tests/e2e/test_owner_notification_delivery_e2e.py tests/e2e/test_owner_notification_producers_e2e.py tests/e2e/test_owner_approval_notification_e2e.py tests/e2e/test_owner_notification_scope_e2e.py tests/e2e/test_owner_notifications_playwright.py tests/e2e/test_owner_notification_workspace_scoped_e2e.py tests/e2e/test_cry274_operational_alert_outbox.py -q --tb=short` → **8 passed in 190.07s (0:03:10)** (0 skipped).
+
 ### 2026-12-02 — CRY-128 [SEC-01b] Done: Grant trực tiếp cho bảng vận hành thay vì kế thừa crypidian_app
 
 - **Thay đổi:**

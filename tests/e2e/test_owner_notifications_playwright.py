@@ -275,11 +275,13 @@ def test_owner_notifications_playwright_desktop_mobile_and_deep_link(
         # 2. Owner xem list mặc định 20 + pagination + filter
         anon_page.goto(f"{base_url}/admin/notifications")
         assert anon_page.locator(".notif-list > li").count() == 20
-        anon_page.click("text=Trang tiếp theo")
+        with anon_page.expect_navigation():
+            anon_page.click("text=Trang tiếp theo")
         assert anon_page.locator(".notif-list > li").count() == 5
 
         anon_page.select_option("#notif-category", "approval")
-        anon_page.click("button:has-text('Lọc')")
+        with anon_page.expect_navigation():
+            anon_page.click("button:has-text('Lọc')")
         assert anon_page.locator(".notif-list > li").count() == 1
         assert "Yêu cầu phê duyệt mới" in anon_page.content()
 

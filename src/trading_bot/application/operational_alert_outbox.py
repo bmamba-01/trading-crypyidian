@@ -12,8 +12,10 @@ from typing import Any
 from urllib.parse import urlsplit
 from uuid import UUID
 
+from sqlalchemy import inspect as sa_inspect
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import load_only
 
 from trading_bot.adapters.database.models import (
     ConsumerReceipt,
@@ -348,6 +350,19 @@ async def list_operational_alerts(
     rows = (
         await session.scalars(
             select(OutboxEvent)
+            .options(
+                load_only(
+                    OutboxEvent.id,
+                    OutboxEvent.workspace_id,
+                    OutboxEvent.event_type,
+                    OutboxEvent.aggregate_type,
+                    OutboxEvent.aggregate_id,
+                    OutboxEvent.occurred_at,
+                    OutboxEvent.created_at,
+                    OutboxEvent.payload,
+                    OutboxEvent.status,
+                )
+            )
             .where(
                 OutboxEvent.workspace_id == workspace_id,
                 OutboxEvent.event_type.in_(OPERATIONAL_ALERT_EVENT_TYPES),
@@ -365,20 +380,23 @@ async def list_operational_alerts(
             workspace_label=workspace_label,
             admin_base_url=admin_base_url,
         )
+        unloaded: set[str] = (
+            set(sa_inspect(row).unloaded) if hasattr(row, "_sa_instance_state") else set()
+        )
         views.append(
             OperationalAlertView(
                 event_id=row.id,
                 event_type=row.event_type,
                 title_vi=_EVENT_TITLES_VI.get(row.event_type, row.event_type),
                 status=row.status,
-                attempts=row.attempts,
-                last_error_code=row.last_error_code,
+                attempts=0 if "attempts" in unloaded else row.attempts,
+                last_error_code=None if "last_error_code" in unloaded else row.last_error_code,
                 mode=formatted.mode,
                 reason=formatted.reason,
                 admin_link=formatted.admin_link,
                 created_at=row.created_at,
-                available_at=row.available_at,
-                completed_at=row.completed_at,
+                available_at=(row.created_at if "available_at" in unloaded else row.available_at),
+                completed_at=None if "completed_at" in unloaded else row.completed_at,
             )
         )
     return tuple(views)

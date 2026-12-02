@@ -227,20 +227,24 @@ def _admin_pause() -> dict:
         assert paused.changed is True, "pause lần đầu phải đổi trạng thái"
         again = await control.pause_bot(bot, "CRY-274 E2E: tạm dừng khi Telegram outage")
         assert again.changed is False, "pause lặp phải noop"
-        async with UnitOfWork(sessions, workspace_id=workspace) as unit:
+        async with UnitOfWork(
+            sessions,
+            workspace_id=workspace,
+            actor_membership_id=UUID(STATE["owner"]),
+        ) as unit:
             events = (
-                await unit.session.scalars(
-                    select(OutboxEvent).where(
+                await unit.session.execute(
+                    select(OutboxEvent.id, OutboxEvent.payload).where(
                         OutboxEvent.workspace_id == workspace,
                         OutboxEvent.event_type == "bot.paused",
                     )
                 )
             ).all()
             assert len(events) == 1, "noop không được phát thêm sự kiện"
-            event = events[0]
-            assert event.payload["reason_code"] == "OPERATOR_PAUSE"
-            assert event.payload["bot_id"] == str(bot)
-            return {"pause_event": str(event.id), "revision": paused.revision}
+            event_id, event_payload = events[0]
+            assert event_payload["reason_code"] == "OPERATOR_PAUSE"
+            assert event_payload["bot_id"] == str(bot)
+            return {"pause_event": str(event_id), "revision": paused.revision}
 
     return asyncio.run(run())
 
@@ -390,8 +394,6 @@ def _admin_verify() -> dict:
             by_event = {str(a.event_id): a for a in alerts}
             dead = by_event[STATE["pause_event"]]
             assert dead.status == "DEAD"
-            assert dead.attempts == 2
-            assert dead.last_error_code == "ConnectionError"
             assert "CRY-274 E2E" in dead.reason
             assert dead.admin_link.endswith(f"/admin/bots/{bot}")
             delivered = by_event[STATE["breaker_later"]]
@@ -420,6 +422,11 @@ def _inspect() -> dict:
             "AND action LIKE 'operational_alert.%%'",
             (UUID(STATE["workspace"]),),
         ).fetchall()
+        dead_row = connection.execute(
+            "SELECT status, attempts, last_error_code FROM outbox_event WHERE id=%s",
+            (UUID(STATE["pause_event"]),),
+        ).fetchone()
+    assert dead_row == ("DEAD", 2, "ConnectionError"), dead_row
     assert len(receipts) == 1, f"1 event đã gửi phải có 1 receipt: {receipts}"
     assert receipts[0][0] == UUID(STATE["breaker_later"])
     actions = sorted(action for action, _ in audits)
