@@ -29,8 +29,9 @@
 3. Chọn profile `local`/`paper`; mọi cấu hình khởi đầu là PAPER. Demo/live endpoint và account không dùng chung config.
 4. Thêm health/readiness để phân biệt process chạy với DB/feed/exchange readiness; secret không xuất ra health endpoint.
 5. Viết hướng dẫn tiếng Việt tại `README.md`: cài runtime, chạy migration, khởi động paper, dừng, xem log và backup local.
+6. Follow-up `[WP-01B/LocalBootstrap]`: cung cấp `scripts/setup_local.py` để tạo `.env` từ `.env.example` nếu thiếu, giữ nguyên cấu hình/secret đã có, kiểm tra Compose, chạy profile PAPER và xác nhận các one-shot provisioning/migration cùng healthcheck hoàn tất; không seed Owner/workspace/bot.
 
-**Nghiệm thu:** `docker compose config` hợp lệ; Compose khởi động dependency local và healthcheck đạt; dừng/khởi động lại không mất named volume; trainer/web không có biến hoặc mount secret trading; chỉ gateway có network egress dành cho Binance. Không chuyển thành LIVE từ cấu hình local.
+**Nghiệm thu:** `docker compose config` hợp lệ; follow-up LocalBootstrap chạy lại không ghi đè `.env`/secret và không xóa volume; Compose khởi động dependency local và healthcheck đạt; dừng/khởi động lại không mất named volume; trainer/web không có biến hoặc mount secret trading; chỉ gateway có network egress dành cho Binance. Không chuyển thành LIVE từ cấu hình local.
 
 E2E dùng tag image theo hash các đầu vào thực sự được Dockerfile sao chép. Test chỉ build khi chưa có tag tương ứng; project name ngẫu nhiên vẫn cô lập tài nguyên runtime mà không sinh tag mới ở mỗi lần chạy.
 
@@ -50,7 +51,7 @@ E2E dùng tag image theo hash các đầu vào thực sự được Dockerfile s
 
 **Nghiệm thu:** schema mới có thể tạo từ DB rỗng và nâng cấp từ bản trước; truy vấn mọi bảng tenant có workspace scope; tiền không dùng float; migration được review và có rollback strategy.
 
-**Kiểm tra khi triển khai:** Alembic upgrade/downgrade trong DB dùng riêng; unit/integration kiểm tra tenant scope, role không có `BYPASSRLS`, dữ liệu không vượt workspace và precision `Decimal`.
+**Kiểm tra khi triển khai:** Alembic upgrade/downgrade trong DB dùng riêng; unit/integration kiểm tra tenant scope, role không có `BYPASSRLS`, dữ liệu không vượt workspace và precision `Decimal`. Follow-up setup local: unit + Compose E2E kiểm tra cấu hình mặc định, migration idempotent và không tự seed tenant/bot.
 
 ## WP-01D — Authentication, RBAC, MFA và secret boundary
 

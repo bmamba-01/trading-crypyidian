@@ -15,18 +15,22 @@ Bot Binance USDⓈ-M Futures độc lập, được phát triển bằng Python.
 
 ## Chạy môi trường local PAPER
 
-Docker Compose V2 dùng profile `paper`; mọi process hiện đều cấu hình `PAPER`. Tạo secret hạ tầng ngẫu nhiên và các tệp Binance để trống trước khi khởi động:
+Docker Compose V2 dùng profile `paper`; mọi process hiện đều cấu hình `PAPER`. Từ thư mục repo, chạy một lệnh setup:
 
-```powershell
-uv run python scripts/prepare_local_secrets.py
-docker compose --profile paper up -d --build
+```sh
+uv run python scripts/setup_local.py
+```
+
+Script tạo `.env` từ `.env.example` nếu chưa có, chuẩn bị các secret hạ tầng còn thiếu, kiểm tra cấu hình Compose, dựng stack PAPER, rồi chờ healthcheck và các bước provision role/migration hoàn tất. Nếu `.env` đã có, script giữ nguyên byte và mode; secret hiện có không bị xoay, nhưng helper chuẩn hóa quyền thư mục/tệp và dựng lại `garage.env`. Khi lỗi, script trả mã khác 0 và để nguyên tài nguyên để xem log. Script không tạo Owner, workspace hay bot.
+
+```sh
 docker compose --profile paper ps
 docker compose --profile paper logs -f admin-web
 ```
 
 Các process Python dùng chung image `crypidian-app:local`; Compose chỉ build image tại `admin-web`, các role khác dùng lại cùng image. E2E tính tag từ nội dung đầu vào Dockerfile và chỉ gọi `docker build` khi tag đó chưa có trên máy; tên project E2E vẫn ngẫu nhiên để cô lập container, network và volume. Vì vậy chạy lại E2E trên cùng mã nguồn không tạo thêm image.
 
-`prepare_local_secrets.py` không tạo hoặc gọi Binance API key. Tệp `.secrets/` bị loại khỏi Git và build context; chỉ `execution-gateway` được mount hai tệp Binance. Script tạo env-file riêng cho Garage local từ access key ngẫu nhiên, chỉ gắn vào `object-store`. Cấu hình Garage local cho phép đọc secret file có mode rộng do Docker Desktop trên Windows trình bày file mount là `0777`; ACL của file nguồn vẫn được quản lý trên host. Môi trường triển khai khác phải dùng secret provider và quyền file chặt, không tái sử dụng cấu hình local này. Chỉ điền credential Demo sau khi adapter Demo được triển khai; chưa có lệnh giao dịch trong các process bootstrap hiện tại.
+`prepare_local_secrets.py` được gọi bởi script setup, không tạo hoặc gọi Binance API key. Tệp `.secrets/` bị loại khỏi Git và build context; chỉ `execution-gateway` được mount hai tệp Binance. Script tạo env-file riêng cho Garage local từ access key ngẫu nhiên, chỉ gắn vào `object-store`. Cấu hình Garage local cho phép đọc secret file có mode rộng do Docker Desktop trên Windows trình bày file mount là `0777`; ACL của file nguồn vẫn được quản lý trên host. Môi trường triển khai khác phải dùng secret provider và quyền file chặt, không tái sử dụng cấu hình local này. Chỉ điền credential Demo sau khi adapter Demo được triển khai; chưa có lệnh giao dịch trong các process bootstrap hiện tại.
 
 ### Khởi tạo tài khoản Owner local
 
