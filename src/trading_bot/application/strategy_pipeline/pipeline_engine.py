@@ -387,6 +387,17 @@ class StrategyPipelineEngine:
         ):
             indicator_sources["l6_atr"] = ATR_SOURCE_SINGLE_BAR
         direction_str = "LONG" if trigger_result.signal == TriggerSignal.LONG_ENTRY else "SHORT"
+        target_mean_price: Decimal | None = None
+        if l6_nodes and l6_nodes[0].parameters.get("tp_target") == "mean":
+            l6_id = l6_nodes[0].node_id
+            for edge in card.edges:
+                if edge.to_node == l6_id and "ema" in edge.from_node.lower():
+                    candidate_mean = node_values.get(edge.from_node)
+                    if candidate_mean is not None:
+                        target_mean_price = candidate_mean
+                        break
+            if target_mean_price is None:
+                target_mean_price = node_values.get("l2_ema")
 
         zones = self.zone_builder.build_zones(
             direction=direction_str,
@@ -394,6 +405,7 @@ class StrategyPipelineEngine:
             atr=current_atr,
             sl_multiplier=sl_multiplier,
             rr_ratio=rr_ratio,
+            target_mean_price=target_mean_price,
         )
 
         content_hash = compute_canonical_hash(card)

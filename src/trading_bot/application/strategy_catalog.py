@@ -42,11 +42,12 @@ STRATEGY_CARD_RECIPE_VERSION = "strategy-card-bridge-v1"
 
 _CARD_FORMULAS_VI: dict[str, str] = {
     "SC-BINANCE-USDM-VOL-BREAKOUT-001": (
-        "Đồ thị L0–L6: râu dưới của nến tín hiệu vượt ngưỡng ngòi nổ khi ATR đã quản "
-        "trị qua cổng biến động; stop và mục tiêu theo bội số ATR của vùng giá L6."
+        "Đồ thị L0–L6 (v1.1.0 — Wick Rejection & ATR Volatility): râu dưới của nến tín hiệu "
+        "vượt ngưỡng ≥ 0,5 khi ATR14 qua cổng biến động; stop 2 ATR và mục tiêu R:R 2,0."
     ),
     "SC-BINANCE-USDM-MEAN-REVERT-002": (
-        "Đồ thị L0–L6: Z-Score 20 vượt cực trị ±1,5 kèm nến rút chân & thân hẹp, lọc bởi ATR/EMA."
+        "Đồ thị L0–L6 (v1.3.0): Z-Score vượt cực trị ±1,5 quanh EMA50 kèm nến rút chân có bản "
+        "gương Long/Short & thân hẹp, lọc bởi ATR14, chốt lời về giá trung bình EMA50."
     ),
     "SC-BINANCE-USDM-TSMOM-003": (
         "Đồ thị L0–L6: Động lượng chuỗi thời gian đa chân trời 4h kết hợp hàng rào biến động RV20."

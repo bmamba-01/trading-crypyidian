@@ -254,9 +254,9 @@ def test_strategy_cards_desktop_view(strategy_cards_server_url: str) -> None:
         # Không tràn ngang trên Desktop 1280px
         assert page.evaluate("document.documentElement.scrollWidth - innerWidth") <= 0
 
-        # 6. Kiểm tra card đầu tiên: Donchian Trend & Volatility Breakout
+        # 6. Kiểm tra card đầu tiên: Wick Rejection & ATR Volatility
         first_card = card_items.first
-        assert "Donchian Trend & Volatility Breakout" in first_card.text_content() or ""
+        assert "Wick Rejection & ATR Volatility" in first_card.text_content() or ""
         assert "SC-BINANCE-USDM-VOL-BREAKOUT-001" in first_card.text_content() or ""
 
         # 7. Kiểm tra mã băm SHA-256 rút gọn và tooltip

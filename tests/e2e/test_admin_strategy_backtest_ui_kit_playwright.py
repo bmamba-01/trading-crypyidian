@@ -128,7 +128,7 @@ def test_strategy_cards_dialogs_and_tabs(microscope_url: str) -> None:
         microscope_url, "/admin/strategy-cards", MICROSCOPE_COOKIE, width=1280, scheme="light"
     )
     try:
-        page.get_by_role("button", name="Chi tiết thẻ Donchian Trend & Volatility Breakout").click()
+        page.get_by_role("button", name="Chi tiết thẻ Wick Rejection & ATR Volatility").click()
         dialog = page.locator("#card-dialog-1")
         expect(dialog).to_be_visible()
         expect(dialog).to_contain_text("Kiểm định gồm những gì")

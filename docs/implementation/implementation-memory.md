@@ -13,6 +13,19 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
 
 ## Nhật ký các vòng
 
+### 2026-12-02 — CRY-33 [SC-2] Done: Thẻ mẫu trung thực VOL-BREAKOUT-001 v1.1.0 & MEAN-REVERT-002 v1.3.0
+- **Quyết định owner & thay đổi:**
+  - Owner chốt Phương án A cho `VOL-BREAKOUT-001`: không trùng với `H03` (Donchian breakout); nâng lên `version="1.1.0"` trong `src/trading_bot/application/strategy_pipeline/demo_cards.py` với tên `"Wick Rejection & ATR Volatility"`, node `l5_trigger` dùng `threshold_trigger` tường minh (`threshold=0.5`, `direction="LONG"`), bổ sung `ParameterBound("min_wick_ratio", 0.35, 0.75, 0.05, 0.50)`.
+  - `MEAN-REVERT-002` nâng lên `version="1.3.0"` trong `src/trading_bot/application/strategy_pipeline/expanded_cards.py`: dùng `EMA50` (`l2_ema` `period=50`, `ParameterBound("ema_period", ..., default_value=50.0)`), giữ ngòi nổ đảo chiều râu nến có bản gương Long/Short (`wick_reversal_trigger`), và nối `l2_ema` sang `l6_revert_zones` với `tp_target="mean"`.
+  - `src/trading_bot/application/strategy_pipeline/zone_builder.py` & `pipeline_engine.py`: hỗ trợ `target_mean_price` trong `ZoneBuilder.build_zones()` khi `tp_target == "mean"` (đặt TP = EMA50 nếu nằm đúng phía có lợi nhuận, ngược lại fallback về R:R mặc định để không tạo TP ngược chiều).
+  - `src/trading_bot/application/strategy_catalog.py` & `strategy_market_requirements.py`: đồng bộ `_CARD_FORMULAS_VI` và đăng ký `sc-binance-usdm-vol-breakout-001-v1.1.0`, `sc-binance-usdm-mean-revert-002-v1.3.0` (giữ các version cũ cho backward-compatibility).
+  - Cập nhật các test tham chiếu tên cũ `"Donchian Trend & Volatility Breakout"` sang `"Wick Rejection & ATR Volatility"` trong `test_strategy_card_strategy.py`, `test_admin_strategy_cards_ui.py`, `test_microscope_replay.py`, `test_admin_strategy_cards_playwright.py`, `test_admin_microscope_playwright.py`, `test_admin_strategy_backtest_ui_kit_playwright.py`.
+- **Kiểm tra & lưu ý:**
+  - `uv run mypy` (6 source files): 0 issues; `uv run ruff format --check` & `uv run ruff check`: pass.
+  - Unit tests (`test_sc2_honest_cards.py`, `test_strategy_card_schema.py`, `test_strategy_card_strategy.py`, `test_expanded_strategy_cards_pipeline.py`, `test_expanded_cards_sig6_consensus.py`, `test_admin_strategy_cards_ui.py`, `test_microscope_replay.py`): `57 passed in 8.86s`.
+  - Playwright E2E (`test_admin_strategy_cards_playwright.py`, `test_admin_microscope_playwright.py`): `8 passed in 24.66s`.
+  - Ghi nhận: trong `test_admin_strategy_backtest_ui_kit_playwright.py`, kịch bản tương tác `"Wick Rejection & ATR Volatility"` đạt, nhưng 4 case `test_strategy_and_backtest_pages_fit_every_viewport` ở `1280` (cả light/dark trên `/admin/backtests` và microscope) đang fail sẵn do `<select>` height `< 44px` (pre-existing UI-kit, không liên quan `SC-2`).
+
 ### 2026-12-02 — CRY-482 [WP-04F/Task4] Done: Notification cho vòng đời approval SEC-21
 
 - **Thay đổi:**

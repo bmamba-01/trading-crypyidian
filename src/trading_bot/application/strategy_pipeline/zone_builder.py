@@ -64,23 +64,35 @@ class ZoneBuilder:
         atr: Decimal,
         sl_multiplier: Decimal = Decimal("2.0"),
         rr_ratio: Decimal = Decimal("2.0"),
+        target_mean_price: Decimal | None = None,
     ) -> ExecutionZones:
-        """Tính toán tọa độ Entry, Stop Loss, Take Profit theo tỷ lệ ATR và R:R."""
+        """Tính toán tọa độ Entry, Stop Loss, Take Profit theo ATR và R:R hoặc mean."""
         if atr <= Decimal("0"):
             # Phòng thủ nếu ATR bằng 0: đặt khoảng biến động tối thiểu 0.5% giá hiện tại
             atr = current_price * Decimal("0.005")
 
         sl_distance = atr * sl_multiplier
         tp_distance = sl_distance * rr_ratio
+        effective_rr = rr_ratio
 
         dir_upper = direction.upper()
         if dir_upper in {"LONG", "BUY"}:
             stop_loss = current_price - sl_distance
-            take_profit = current_price + tp_distance
+            if target_mean_price is not None and target_mean_price > current_price:
+                take_profit = target_mean_price
+                if sl_distance > Decimal("0"):
+                    effective_rr = (target_mean_price - current_price) / sl_distance
+            else:
+                take_profit = current_price + tp_distance
             actual_dir = "LONG"
         elif dir_upper in {"SHORT", "SELL"}:
             stop_loss = current_price + sl_distance
-            take_profit = current_price - tp_distance
+            if target_mean_price is not None and target_mean_price < current_price:
+                take_profit = target_mean_price
+                if sl_distance > Decimal("0"):
+                    effective_rr = (current_price - target_mean_price) / sl_distance
+            else:
+                take_profit = current_price - tp_distance
             actual_dir = "SHORT"
         else:
             raise ValueError(f"direction không hợp lệ: {direction}. Chỉ chấp nhận LONG hoặc SHORT.")
@@ -89,6 +101,6 @@ class ZoneBuilder:
             entry_price=current_price,
             stop_loss_price=stop_loss,
             take_profit_price=take_profit,
-            risk_reward_ratio=rr_ratio,
+            risk_reward_ratio=effective_rr,
             direction=actual_dir,
         )

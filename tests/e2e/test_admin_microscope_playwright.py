@@ -319,9 +319,9 @@ def test_microscope_desktop_view(microscope_server_url: str) -> None:
 
         # 2. Xác nhận tiêu đề và nội dung chính
         assert "Kính hiển vi Soi vết Lịch sử (Microscope Replay)" in page.content()
-        assert "Donchian Trend" in page.content()
+        assert "Wick Rejection" in page.content()
         card_name = page.locator("#selected-card-name").inner_text()
-        assert card_name == "Donchian Trend & Volatility Breakout"
+        assert card_name == "Wick Rejection & ATR Volatility"
 
         # 3. Mặc định khởi tạo nạp Mẫu 1 (Hammer) -> PIPELINE PASSED
         page.wait_for_selector("#status-banner")
@@ -492,7 +492,7 @@ def test_navigation_from_cards_to_microscope(microscope_server_url: str) -> None
         page.wait_for_url("**/microscope")
         assert "/admin/strategy-cards/SC-BINANCE-USDM-VOL-BREAKOUT-001/microscope" in page.url
         assert "Kính hiển vi Soi vết Lịch sử (Microscope Replay)" in page.content()
-        assert "Donchian Trend" in page.content()
+        assert "Wick Rejection" in page.content()
 
         browser.close()
 

@@ -119,9 +119,13 @@ FEATURES_BY_RELEASE: Mapping[str, Mapping[str, tuple[str, ...]]] = MappingProxyT
             }
         ),
         "h22-v1": MappingProxyType({"15m": ("atr_14", "adx_14"), "1h": ("ema_80", "atr_14")}),
-        # 7 Strategy Cards L0–L6 kích hoạt mới/nâng cấp (cards 002..008)
+        # 7 Strategy Cards L0–L6 kích hoạt mới/nâng cấp (cards 002..008) & SC-2 v1.1.0/v1.3.0
+        "sc-binance-usdm-vol-breakout-001-v1.1.0": MappingProxyType({"1h": ("atr_14",)}),
         "sc-binance-usdm-mean-revert-002-v1.2.1": MappingProxyType(
             {"15m": ("atr_14", "ema_20", "zscore_20")}
+        ),
+        "sc-binance-usdm-mean-revert-002-v1.3.0": MappingProxyType(
+            {"15m": ("atr_14", "zscore_20")}
         ),
         "sc-binance-usdm-tsmom-003-v1.0.0": MappingProxyType(
             {"4h": ("atr_14", "realized_volatility_20")}
@@ -188,7 +192,9 @@ ENTRY_TIMEFRAME_BY_RELEASE = MappingProxyType(
         "h07-v1": "5m",
         "h21-v1": "1h",
         "h22-v1": "15m",
+        "sc-binance-usdm-vol-breakout-001-v1.1.0": "1h",
         "sc-binance-usdm-mean-revert-002-v1.2.1": "15m",
+        "sc-binance-usdm-mean-revert-002-v1.3.0": "15m",
         "sc-binance-usdm-tsmom-003-v1.0.0": "4h",
         "sc-binance-usdm-bbkc-squeeze-004-v1.0.0": "15m",
         "sc-binance-usdm-trend-pullback-005-v1.0.0": "1h",
