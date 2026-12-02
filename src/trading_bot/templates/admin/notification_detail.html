@@ -1,0 +1,92 @@
+{% extends "admin/base.html" %}
+{% block title %}Chi tiết thông báo · Crypidian{% endblock %}
+{% block head_extra %}<link rel="stylesheet" href="/static/pages/notifications.css">{% endblock %}
+{% block heading %}{{ item.title_vi }}{% endblock %}
+{% block content %}
+{% set st = item.delivery_status or ("HISTORY_ONLY" if item.delivery_mode == "HISTORY_ONLY" else "PENDING") %}
+<div class="notif-page">
+  <div class="notif-actions">
+    <a href="/admin/notifications" class="btn btn-secondary">Quay lại danh sách</a>
+    {% if item.admin_link %}
+    <a href="{{ item.admin_link }}" class="btn btn-primary">Mở mục liên quan</a>
+    {% endif %}
+  </div>
+
+  <section class="glass-card notif-card" aria-labelledby="notif-event-heading">
+    <div class="notif-card__head">
+      <h2 id="notif-event-heading">Thông tin sự kiện</h2>
+      <div class="notif-card__badges">
+        <span class="badge badge-neutral">{{ item.mode }}</span>
+        <span class="badge badge-paper-subtle">{{ category_labels.get(item.category, item.category) }}</span>
+      </div>
+    </div>
+    <dl class="notif-detail-grid">
+      <div>
+        <dt>Mã sự kiện</dt>
+        <dd><code>{{ item.event_id }}</code></dd>
+      </div>
+      <div>
+        <dt>Loại sự kiện</dt>
+        <dd><code>{{ item.event_type }}</code></dd>
+      </div>
+      <div>
+        <dt>Tài nguyên nguồn</dt>
+        <dd><code>{{ item.aggregate_type }}</code> · <code>{{ item.aggregate_id }}</code></dd>
+      </div>
+      <div>
+        <dt>Thời điểm phát sinh</dt>
+        <dd><time datetime="{{ item.occurred_at }}">{{ item.occurred_at }}</time></dd>
+      </div>
+      <div>
+        <dt>Ghi nhận vào outbox</dt>
+        <dd><time datetime="{{ item.created_at }}">{{ item.created_at }}</time></dd>
+      </div>
+      <div>
+        <dt>Lý do (đã làm sạch bí mật)</dt>
+        <dd>{{ item.reason }}</dd>
+      </div>
+    </dl>
+  </section>
+
+  <section class="glass-card notif-card" aria-labelledby="notif-delivery-heading">
+    <div class="notif-card__head">
+      <h2 id="notif-delivery-heading">Trạng thái gửi Telegram của bạn</h2>
+      <span class="badge {% if st == 'SENT' %}badge-success{% elif st == 'DEAD' %}badge-danger{% else %}badge-neutral{% endif %}">
+        {{ status_labels.get(st, st) }}
+      </span>
+    </div>
+    <dl class="notif-detail-grid">
+      <div>
+        <dt>Chế độ</dt>
+        <dd>{{ "Chỉ lưu lịch sử (không gửi Telegram)" if item.delivery_mode == "HISTORY_ONLY" else "Gửi Telegram Owner (at-least-once)" }}</dd>
+      </div>
+      <div>
+        <dt>Số lần thử</dt>
+        <dd>{{ item.delivery_attempts if item.delivery_attempts is not none else "—" }}</dd>
+      </div>
+      <div>
+        <dt>Mã lỗi gần nhất</dt>
+        <dd><code>{{ item.delivery_last_error_code or "Không có" }}</code></dd>
+      </div>
+      <div>
+        <dt>Thời điểm hoàn tất</dt>
+        <dd>{% if item.delivery_completed_at %}<time datetime="{{ item.delivery_completed_at }}">{{ item.delivery_completed_at }}</time>{% else %}—{% endif %}</dd>
+      </div>
+    </dl>
+  </section>
+
+  {% if item.summary_fields %}
+  <section class="glass-card notif-card" aria-labelledby="notif-summary-heading">
+    <h2 id="notif-summary-heading">Thuộc tính tóm tắt</h2>
+    <dl class="notif-detail-grid">
+      {% for key, value in item.summary_fields.items() %}
+      <div>
+        <dt>{{ key }}</dt>
+        <dd><code>{{ value }}</code></dd>
+      </div>
+      {% endfor %}
+    </dl>
+  </section>
+  {% endif %}
+</div>
+{% endblock %}

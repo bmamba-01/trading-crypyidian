@@ -13,6 +13,19 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
 
 ## Nhật ký các vòng
 
+### 2026-12-02 — CRY-484 [WP-04F/Task6] Done: Admin history, event detail và Telegram deep link
+
+- **Thay đổi:**
+  - `src/trading_bot/application/operational_alert_outbox.py`: thêm `normalize_admin_public_base_url` (bắt buộc HTTPS + host cấu hình, chặn userinfo/query/fragment) và `build_owner_notification_deep_link` dựng link `/admin/notifications/{event_id}` (fallback relative path an toàn cho `safe_next_path`).
+  - `src/trading_bot/admin/owner_notifications_router.py` & `src/trading_bot/app.py`: thêm `html_router` với `GET /admin/notifications` (mặc định 20 dòng, pagination `next_cursor`, lọc `category` & `delivery_status`) và `GET /admin/notifications/{event_id}` dùng `AdminHTMLRoute` (Owner-only `403`, `404` cho missing/cross-workspace, `Cache-Control: no-store`, redirect `303 /admin/login?next=...` khi chưa đăng nhập).
+  - `src/trading_bot/templates/admin/base.html`, `telegram_bindings.html`, `notifications.html`, `notification_detail.html`, `src/trading_bot/static/pages/notifications.css`: thêm điều hướng `Thông báo`, card liên kết từ `/admin/telegram`, giao diện responsive desktop/mobile không lộ `chat_id`, `telegram_user_id`, token, raw diff hay danh tính Owner khác.
+  - `docs/operations/admin-guide.md`: cập nhật mục 3.4 hướng dẫn `/admin/notifications` và cơ chế deep link Telegram.
+  - `tests/unit/test_owner_notification_pages.py` & `tests/e2e/test_owner_notifications_playwright.py`.
+- **Kiểm chứng:**
+  - `uv run ruff format --check` & `uv run ruff check` & `uv run mypy` (`operational_alert_outbox.py`, `owner_notifications_router.py`): 0 issues; `uv run alembic heads` → sole head `o8c9d0e1f2a3 (head)` (không đổi migration graph); `git diff --check`: sạch.
+  - `uv run pytest tests/unit/test_owner_notification_pages.py tests/unit/test_owner_notification_api.py tests/unit/test_owner_notification_delivery.py tests/unit/test_owner_notification_producers.py tests/unit/test_owner_approval_notification_events.py tests/unit/test_telegram_binding_api.py tests/unit/test_cry274_operational_alert_outbox.py -q`: **41 passed in 2.71s** (0 skipped).
+  - `uv run pytest tests/e2e/test_owner_notifications_playwright.py -q --tb=short`: **1 passed in 3.18s** (desktop 1440×900 & mobile 390×844, CSP clean, deep-link login redirect, pagination 20+filter, cross-workspace 404, non-Owner 403).
+
 ### 2026-12-02 — CRY-460 [OPS07F/Task2] Done: Bao phủ maker-checker cho mọi hành động ảnh hưởng Live
 
 - **Thay đổi:**

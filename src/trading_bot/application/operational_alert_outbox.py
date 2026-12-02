@@ -9,6 +9,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from urllib.parse import urlsplit
 from uuid import UUID
 
 from sqlalchemy import select
@@ -221,8 +222,41 @@ def sanitize_alert_text(value: str) -> str:
     return cleaned
 
 
+def normalize_admin_public_base_url(admin_base_url: str, *, require_https: bool = True) -> str:
+    """Chuẩn hóa và xác thực `ADMIN_PUBLIC_BASE_URL` (HTTPS + host cấu hình, chống URL độc hại)."""
+    raw = admin_base_url.strip()
+    if not raw:
+        return ""
+    parts = urlsplit(raw)
+    scheme = parts.scheme.lower()
+    if require_https:
+        if scheme != "https":
+            raise ValueError("ADMIN_PUBLIC_BASE_URL bắt buộc dùng giao thức HTTPS.")
+    elif scheme not in {"https", "http"}:
+        raise ValueError("ADMIN_PUBLIC_BASE_URL phải dùng giao thức HTTP/HTTPS hợp lệ.")
+    if parts.username or parts.password or parts.query or parts.fragment or not parts.hostname:
+        raise ValueError("ADMIN_PUBLIC_BASE_URL không được chứa userinfo, query hoặc fragment.")
+    return f"{scheme}://{parts.netloc}{parts.path.rstrip('/')}"
+
+
+def build_owner_notification_deep_link(
+    event_id: UUID,
+    *,
+    admin_base_url: str = "",
+    require_https: bool = True,
+) -> str:
+    """Dựng deep link tới chi tiết thông báo Owner từ `ADMIN_PUBLIC_BASE_URL`."""
+    base = normalize_admin_public_base_url(admin_base_url, require_https=require_https)
+    path = f"/admin/notifications/{event_id}"
+    return f"{base}{path}" if base else path
+
+
 def _admin_link_for_event(event: OutboxEvent, *, admin_base_url: str) -> str:
-    base = admin_base_url.rstrip("/")
+    base = (
+        normalize_admin_public_base_url(admin_base_url, require_https=True)
+        if admin_base_url.strip()
+        else ""
+    )
     payload = event.payload if isinstance(event.payload, dict) else {}
     bot_id = payload.get("bot_id")
     if event.event_type.startswith("bot.") and isinstance(bot_id, str) and bot_id.strip():
@@ -645,8 +679,10 @@ __all__ = [
     "OperationalAlertOutboxConsumer",
     "OperationalAlertView",
     "TelegramAlertSender",
+    "build_owner_notification_deep_link",
     "format_operational_alert_vi",
     "list_operational_alerts",
+    "normalize_admin_public_base_url",
     "sanitize_alert_text",
     "validate_telegram_push_event_types",
 ]

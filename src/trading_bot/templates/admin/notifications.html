@@ -1,0 +1,87 @@
+{% extends "admin/base.html" %}
+{% block title %}Lịch sử thông báo Owner · Crypidian{% endblock %}
+{% block head_extra %}<link rel="stylesheet" href="/static/pages/notifications.css">{% endblock %}
+{% block heading %}Lịch sử thông báo Owner{% endblock %}
+{% block content %}
+<div class="notif-page">
+  <p class="ops-lead">Theo dõi các cảnh báo vận hành, thay đổi cấu hình, rủi ro, chiến lược và vòng đời phê duyệt trong workspace hiện tại cùng trạng thái gửi Telegram của riêng bạn.</p>
+
+  <section class="glass-card notif-card" aria-labelledby="notif-filter-heading">
+    <h2 id="notif-filter-heading" class="visually-hidden">Bộ lọc thông báo</h2>
+    <form method="get" action="/admin/notifications" class="notif-toolbar">
+      <div class="notif-field">
+        <label for="notif-category">Nhóm sự kiện</label>
+        <select id="notif-category" name="category">
+          <option value="">Tất cả nhóm</option>
+          {% for cat in categories %}
+          <option value="{{ cat }}" {% if selected_category == cat %}selected{% endif %}>{{ category_labels.get(cat, cat) }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="notif-field">
+        <label for="notif-status">Trạng thái gửi</label>
+        <select id="notif-status" name="delivery_status">
+          <option value="">Tất cả trạng thái</option>
+          {% for st in delivery_statuses %}
+          <option value="{{ st }}" {% if selected_status == st %}selected{% endif %}>{{ status_labels.get(st, st) }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="notif-field">
+        <label for="notif-limit">Số dòng / trang</label>
+        <select id="notif-limit" name="limit">
+          {% for size in (10, 20, 50, 100) %}
+          <option value="{{ size }}" {% if limit == size %}selected{% endif %}>{{ size }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="notif-actions">
+        <button type="submit" class="btn btn-primary">Lọc</button>
+        <a href="/admin/notifications" class="btn btn-secondary">Đặt lại</a>
+      </div>
+    </form>
+  </section>
+
+  {% if items %}
+  <ul class="notif-list" aria-label="Danh sách thông báo Owner">
+    {% for item in items %}
+    {% set st = item.delivery_status or ("HISTORY_ONLY" if item.delivery_mode == "HISTORY_ONLY" else "PENDING") %}
+    <li class="glass-card notif-card">
+      <div class="notif-card__head">
+        <div class="notif-card__badges">
+          <span class="badge badge-neutral">{{ item.mode }}</span>
+          <span class="badge badge-paper-subtle">{{ category_labels.get(item.category, item.category) }}</span>
+          <span class="badge {% if st == 'SENT' %}badge-success{% elif st == 'DEAD' %}badge-danger{% else %}badge-neutral{% endif %}">
+            {{ status_labels.get(st, st) }}
+          </span>
+        </div>
+        <time datetime="{{ item.created_at }}">{{ item.created_at }}</time>
+      </div>
+      <h3 class="notif-card__title">
+        <a href="/admin/notifications/{{ item.event_id }}">{{ item.title_vi }}</a>
+      </h3>
+      <p class="notif-card__reason">{{ item.reason }}</p>
+      <div class="notif-card__meta">
+        <span>Mã sự kiện: <code>{{ item.event_id }}</code> · <code>{{ item.event_type }}</code></span>
+        <a href="/admin/notifications/{{ item.event_id }}" class="btn btn-secondary btn-sm">Xem chi tiết</a>
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
+
+  <div class="notif-pagination">
+    <span>Đang hiển thị {{ items | length }} thông báo</span>
+    {% if next_cursor %}
+    <a
+      class="btn btn-primary"
+      href="/admin/notifications?cursor={{ next_cursor | urlencode }}&limit={{ limit }}{% if selected_category %}&category={{ selected_category | urlencode }}{% endif %}{% if selected_status %}&delivery_status={{ selected_status | urlencode }}{% endif %}"
+    >Trang tiếp theo</a>
+    {% endif %}
+  </div>
+  {% else %}
+  <section class="glass-card notif-card">
+    <p class="ops-empty">Chưa có thông báo nào phù hợp bộ lọc trong workspace này.</p>
+  </section>
+  {% endif %}
+</div>
+{% endblock %}

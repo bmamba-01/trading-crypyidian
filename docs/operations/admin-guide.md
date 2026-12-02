@@ -44,10 +44,12 @@
   1. Bấm **Xem trước (Preview)** để kiểm tra số bot, vị thế mở và lệnh đang chờ sẽ bị đóng/hủy.
   2. Xác nhận **Confirm Flatten**; theo dõi tiến độ qua status live region trên trang chi tiết thao tác (`/admin/flatten/operations/{operation_id}`).
 
-### 3.4. Liên kết Telegram (`/admin/telegram`)
+### 3.4. Liên kết Telegram (`/admin/telegram`) và Lịch sử thông báo Owner (`/admin/notifications`)
 - Tạo liên kết một lần (có thời điểm hết hạn rõ ràng) để ghép tài khoản Telegram với tư cách thành viên trong workspace.
 - Cho phép **Thu hồi (Revoke)** liên kết và cấu hình **Topic** nhận cảnh báo.
-- Giao diện tuyệt đối không hiển thị Telegram user ID thô.
+- Giao diện tuyệt đối không hiển thị Telegram user ID thô hoặc `chat_id`.
+- **Lịch sử thông báo Owner (`/admin/notifications` và `/admin/notifications/{event_id}`):** chỉ **Owner** của workspace hiện tại mới được truy cập (thành viên khác nhận `403`, sự kiện workspace khác trả `404`). Hỗ trợ phân trang cursor (mặc định 20 dòng/trang), lọc theo nhóm và trạng thái gửi Telegram của riêng Owner đang đăng nhập.
+- **Deep link từ Telegram:** tin nhắn Telegram gắn mã sự kiện ổn định và liên kết HTTPS dựng từ `ADMIN_PUBLIC_BASE_URL`; khi chưa đăng nhập sẽ tự động chuyển qua `/admin/login?next=...` (`safe_next_path`) rồi quay đúng trang chi tiết sự kiện sau khi xác thực.
 
 ### 3.5. Báo cáo, Biểu đồ & Nghiên cứu
 - **Báo cáo & Xuất CSV (`/admin/reports`, `/admin/reports/export.csv`):** lọc theo bot, thời gian, loại giao dịch; gắn nhãn mẫu âm tính cho AI learning.
