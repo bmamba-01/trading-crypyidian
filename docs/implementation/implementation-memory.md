@@ -13,6 +13,18 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
 
 ## Nhật ký các vòng
 
+### 2026-12-02 — CRY-488 [WP-04F/Review1] Done: Chặn URL phishing và ghi đè payload notification
+
+- **Thay đổi:**
+  - `src/trading_bot/application/operational_alert_outbox.py`:
+    - `sanitize_alert_text`: sắp xếp lại `_SECRET_PATTERNS` (che `key=value` trước token thuần để tránh che dở dang `bot_token=...`) và bổ sung `_EXTERNAL_URL_PATTERNS` che mọi URL ngoài (`http://`, `https://`, `ftp://`, `tg://`, `javascript:`, `www.*`) thành `[ĐÃ ẨN URL]`, vẫn giữ nguyên deep link nội bộ do server dựng.
+    - `enqueue_operational_alert`: bảo vệ `_PROTECTED_ENVELOPE_KEYS` (`workspace_id`, `reason`, `reason_code`) khỏi ghi đè bởi `extra_payload`; loại bỏ đệ quy `_FORBIDDEN_PAYLOAD_KEYS` (`chat_id`, `telegram_user_id`, `telegram_binding_id`, `bot_token`, `password`, `raw_diff`, ...); sanitize đệ quy mọi chuỗi lồng nhau và giữ nguyên các kiểu cấu trúc hợp lệ (`UUID`, `int`, `float`, `bool`, `None`) mà không log lại raw payload.
+  - `tests/unit/test_cry488_alert_sanitization.py` và `tests/e2e/test_owner_notification_workspace_scoped_e2e.py` (kịch bản 5: kiểm tra `enqueue_operational_alert` với URL phishing + override `workspace_id`/`reason` + `bot_token` trên PostgreSQL Compose thật với fake sender).
+- **Kiểm chứng (trên worktree độc lập `feat/cry488-review1`):**
+  - `ruff format --check`, `ruff check`, `mypy`: 0 issues; `git diff --check`: sạch.
+  - Unit suite (9 files: `test_cry488_alert_sanitization.py` + 8 file WP-04F): **44 passed in 2.62s** (0 skipped).
+  - Compose PostgreSQL E2E (`tests/e2e/test_owner_notification_workspace_scoped_e2e.py`): **1 passed in 27.11s** (0 skipped).
+
 ### 2026-12-02 — CRY-485 [WP-04F/Task7] Done: Nghiệm thu workspace scope, migration và hồi quy WP-04F
 
 - **Thay đổi:**

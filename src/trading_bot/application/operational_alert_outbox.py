@@ -115,14 +115,52 @@ _EVENT_TITLES_VI: dict[str, str] = {
 }
 
 _SECRET_PATTERNS: tuple[re.Pattern[str], ...] = (
-    re.compile(r"\b\d{6,}:[A-Za-z0-9_-]{20,}\b"),
-    re.compile(r"\bBearer\s+[A-Za-z0-9._\-+/=]{8,}\b", re.IGNORECASE),
     re.compile(
         r"(?i)\b(api[_-]?key|api[_-]?secret|secret[_-]?key|password|passwd|bot[_-]?token|"
         r"access[_-]?token|refresh[_-]?token|private[_-]?key)\s*[:=]\s*\S+"
     ),
+    re.compile(r"\bBearer\s+[A-Za-z0-9._\-+/=]{8,}\b", re.IGNORECASE),
+    re.compile(r"\b\d{6,}:[A-Za-z0-9_-]{20,}\b"),
 )
 _REDACTED = "[ĐÃ ẨN BÍ MẬT]"
+_EXTERNAL_URL_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"(?i)\b(?:https?|ftp|tg)://[^\s<>\"')\]}]+"),
+    re.compile(r"(?i)\bjavascript:[^\s<>\"')\]}]+"),
+    re.compile(r"(?i)\bwww\.[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+(?:/[^\s<>\"')\]}]*)?"),
+)
+_REDACTED_URL = "[ĐÃ ẨN URL]"
+_PROTECTED_ENVELOPE_KEYS: frozenset[str] = frozenset({"workspace_id", "reason", "reason_code"})
+_FORBIDDEN_PAYLOAD_KEYS: frozenset[str] = frozenset(
+    {
+        "chat_id",
+        "telegram_user_id",
+        "telegram_binding_id",
+        "api_key",
+        "api_secret",
+        "secret",
+        "secret_key",
+        "password",
+        "passwd",
+        "bot_token",
+        "access_token",
+        "refresh_token",
+        "private_key",
+        "token",
+        "raw_diff",
+        "authorization",
+    }
+)
+_FORBIDDEN_KEY_MARKERS: tuple[str, ...] = (
+    "secret",
+    "password",
+    "passwd",
+    "private_key",
+    "bot_token",
+    "access_token",
+    "refresh_token",
+    "api_key",
+    "api_secret",
+)
 
 
 # Sender dùng chung cổng TelegramMessageSender (TelegramBotApiSender/ThrottledTelegramSender);
@@ -172,6 +210,31 @@ class OperationalAlertDispatchSummary:
     dead_lettered: int
 
 
+def _is_forbidden_payload_key(key: str) -> bool:
+    normalized = key.strip().lower()
+    if normalized in _FORBIDDEN_PAYLOAD_KEYS:
+        return True
+    return any(marker in normalized for marker in _FORBIDDEN_KEY_MARKERS)
+
+
+def _sanitize_payload_value(value: Any) -> Any:
+    if isinstance(value, str):
+        return sanitize_alert_text(value)
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    if isinstance(value, UUID):
+        return str(value)
+    if isinstance(value, Mapping):
+        return {
+            str(k): _sanitize_payload_value(v)
+            for k, v in value.items()
+            if not _is_forbidden_payload_key(str(k))
+        }
+    if isinstance(value, (list, tuple)):
+        return [_sanitize_payload_value(item) for item in value]
+    return sanitize_alert_text(str(value))
+
+
 def enqueue_operational_alert(
     uow: UnitOfWork,
     *,
@@ -188,19 +251,23 @@ def enqueue_operational_alert(
     """Ghi sự kiện cảnh báo vận hành vào outbox CÙNG transaction với thao tác (CRY-274).
 
     Chỉ gọi khi thao tác thực sự đổi trạng thái; idempotency_key theo revision/event nên
-    update lặp (noop) không tạo thêm sự kiện. Payload không chứa secret; tin Telegram được
-    che bí mật thêm lần nữa lúc format.
+    update lặp (noop) không tạo thêm sự kiện. Envelope (`workspace_id`, `reason`,
+    `reason_code`) được bảo vệ khỏi ghi đè; `extra_payload` được sanitize đệ quy và
+    loại bỏ key nhạy cảm mà không log lại raw payload.
     """
     if event_type not in OPERATIONAL_ALERT_EVENT_TYPES:
         raise ValueError(f"Loại sự kiện vận hành không hỗ trợ: {event_type}")
-    payload: dict[str, Any] = {
-        "workspace_id": str(uow.workspace_id),
-        "reason": sanitize_alert_text(reason),
-    }
-    if reason_code is not None:
-        payload["reason_code"] = reason_code
+    payload: dict[str, Any] = {}
     if extra_payload is not None:
-        payload.update(extra_payload)
+        for raw_key, raw_val in extra_payload.items():
+            key = str(raw_key)
+            if key in _PROTECTED_ENVELOPE_KEYS or _is_forbidden_payload_key(key):
+                continue
+            payload[key] = _sanitize_payload_value(raw_val)
+    payload["workspace_id"] = str(uow.workspace_id)
+    payload["reason"] = sanitize_alert_text(reason)
+    if reason_code is not None:
+        payload["reason_code"] = sanitize_alert_text(reason_code)
     uow.enqueue(
         EventEnvelope(
             event_type=event_type,
@@ -217,10 +284,12 @@ def enqueue_operational_alert(
 
 
 def sanitize_alert_text(value: str) -> str:
-    """Che mọi chuỗi giống token/secret/mật khẩu trước khi đưa vào tin nhắn cảnh báo."""
+    """Che mọi chuỗi giống token/secret/mật khẩu và URL ngoài trước khi đưa vào cảnh báo."""
     cleaned = value.strip()
     for pattern in _SECRET_PATTERNS:
         cleaned = pattern.sub(_REDACTED, cleaned)
+    for url_pattern in _EXTERNAL_URL_PATTERNS:
+        cleaned = url_pattern.sub(_REDACTED_URL, cleaned)
     return cleaned
 
 
