@@ -50,6 +50,7 @@
 - Giao diện tuyệt đối không hiển thị Telegram user ID thô hoặc `chat_id`.
 - **Lịch sử thông báo Owner (`/admin/notifications` và `/admin/notifications/{event_id}`):** chỉ **Owner** của workspace hiện tại mới được truy cập (thành viên khác nhận `403`, sự kiện workspace khác trả `404`). Hỗ trợ phân trang cursor (mặc định 20 dòng/trang), lọc theo nhóm và trạng thái gửi Telegram của riêng Owner đang đăng nhập.
 - **Deep link từ Telegram:** tin nhắn Telegram gắn mã sự kiện ổn định và liên kết HTTPS dựng từ `ADMIN_PUBLIC_BASE_URL`; khi chưa đăng nhập sẽ tự động chuyển qua `/admin/login?next=...` (`safe_next_path`) rồi quay đúng trang chi tiết sự kiện sau khi xác thực.
+- **Cấu hình nhiều workspace cho `signal-worker` (`TRADING_BOT_SIGNAL_NOTIFICATION_WORKSPACE_IDS`):** khi triển khai có nhiều workspace có Owner liên kết Telegram, khai báo danh sách UUID cách nhau bằng dấu phẩy trong `TRADING_BOT_SIGNAL_NOTIFICATION_WORKSPACE_IDS` (từ chối phần tử rỗng, UUID `0` hoặc trùng lặp; nếu để trống sẽ dùng `TRADING_BOT_SIGNAL_WORKSPACE_ID` đơn). Mỗi workspace được chạy một `OperationalAlertOutboxConsumer` riêng, kiểm tra sức khỏe độc lập qua `/health/ready` (`operational_alert_worker:<workspace_id>`). Khi thêm/bớt workspace, cập nhật biến môi trường và recreate `telegram-signal-worker`.
 
 ### 3.5. Báo cáo, Biểu đồ & Nghiên cứu
 - **Báo cáo & Xuất CSV (`/admin/reports`, `/admin/reports/export.csv`):** lọc theo bot, thời gian, loại giao dịch; gắn nhãn mẫu âm tính cho AI learning.

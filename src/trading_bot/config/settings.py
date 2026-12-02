@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 from uuid import UUID
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict
 
 if TYPE_CHECKING:
@@ -120,6 +120,7 @@ class AppSettings(BaseSettings):
     runtime_workspace_id: UUID | None = None
     ingestion_workspace_id: UUID | None = None
     signal_workspace_id: UUID | None = None
+    signal_notification_workspace_ids: tuple[UUID, ...] = ()
     market_signal_workspace_id: UUID | None = None
     learning_training_workspace_id: UUID | None = None
     learning_training_worker_poll_seconds: float = Field(default=5.0, gt=0, le=300)
@@ -550,6 +551,10 @@ class AppSettings(BaseSettings):
                 )
         elif self.signal_workspace_id is not None:
             raise ValueError("signal_workspace_id chỉ dành cho process_role signal-worker.")
+        if self.process_role != "signal-worker" and self.signal_notification_workspace_ids:
+            raise ValueError(
+                "signal_notification_workspace_ids chỉ dành cho process_role signal-worker."
+            )
         if 0 < self.telegram_report_interval_minutes < 15:
             raise ValueError("telegram_report_interval_minutes phải là 0 (tắt) hoặc ≥ 15 phút.")
         if (
@@ -561,6 +566,50 @@ class AppSettings(BaseSettings):
                 "signal_worker_chat_max_messages_per_hour cho mỗi chat."
             )
         return self
+
+    @field_validator("signal_notification_workspace_ids", mode="before")
+    @classmethod
+    def _parse_signal_notification_workspace_ids(cls, raw: object) -> tuple[UUID, ...]:
+        if raw is None or raw == "" or raw == () or raw == []:
+            return ()
+        if isinstance(raw, str):
+            stripped = raw.strip()
+            if not stripped:
+                return ()
+            items: list[object] = [part.strip() for part in stripped.split(",")]
+        elif isinstance(raw, (list, tuple, set)):
+            items = list(raw)
+        else:
+            raise ValueError("signal_notification_workspace_ids phải là danh sách UUID.")
+
+        parsed: list[UUID] = []
+        seen: set[UUID] = set()
+        for item in items:
+            if item is None or (isinstance(item, str) and not item.strip()):
+                raise ValueError("signal_notification_workspace_ids không được chứa phần tử rỗng.")
+            try:
+                ws_id = item if isinstance(item, UUID) else UUID(str(item).strip())
+            except ValueError as exc:
+                raise ValueError(
+                    "signal_notification_workspace_ids chứa UUID không hợp lệ."
+                ) from exc
+            if ws_id.int == 0:
+                raise ValueError("signal_notification_workspace_ids không được chứa UUID 0.")
+            if ws_id in seen:
+                raise ValueError(
+                    "signal_notification_workspace_ids không được chứa workspace trùng lặp."
+                )
+            seen.add(ws_id)
+            parsed.append(ws_id)
+        return tuple(parsed)
+
+    def effective_signal_notification_workspace_ids(self) -> tuple[UUID, ...]:
+        """Danh sách workspace allowlist tường minh cho notification consumer (CRY-490)."""
+        if self.signal_notification_workspace_ids:
+            return self.signal_notification_workspace_ids
+        if self.signal_workspace_id is not None:
+            return (self.signal_workspace_id,)
+        return ()
 
     @model_validator(mode="after")
     def validate_market_signal_worker_identity(self) -> AppSettings:

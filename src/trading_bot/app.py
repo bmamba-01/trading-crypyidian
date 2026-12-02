@@ -733,6 +733,7 @@ def create_app(
             signal_worker_task: asyncio.Task[None] | None = None
             trade_result_worker_task: asyncio.Task[None] | None = None
             operational_alert_worker_task: asyncio.Task[None] | None = None
+            operational_alert_worker_tasks: dict[UUID, asyncio.Task[None]] = {}
             market_signal_worker_task: asyncio.Task[None] | None = None
             signal_outcome_task: asyncio.Task[None] | None = None
             training_supervisor_task: asyncio.Task[None] | None = None
@@ -976,20 +977,36 @@ def create_app(
                     )
                     application.state.telegram_trade_result_worker_task = trade_result_worker_task
                 if app_settings.operational_alerts_enabled:
-                    # CRY-274: consumer outbox cảnh báo vận hành — cùng sender/pacer nhịp với
-                    # tin tín hiệu; idempotent qua ConsumerReceipt, dead-letter vẫn thấy trên Admin.
-                    alert_consumer = OperationalAlertOutboxConsumer(
-                        active_session_factory,
-                        sender=telegram_sender,
-                        workspace_id=workspace_id,
-                        worker_id=f"telegram-operational-alert-{uuid4().hex}",
-                        admin_base_url=app_settings.admin_public_base_url,
-                        max_attempts=app_settings.operational_alert_max_attempts,
-                        tick_seconds=app_settings.signal_worker_tick_seconds,
+                    # CRY-274 + CRY-490: mỗi workspace trong allowlist có một consumer độc lập
+                    # dùng chung sender/pacer nhưng khóa chặt UoW và trạng thái từng workspace.
+                    alert_workspace_ids = app_settings.effective_signal_notification_workspace_ids()
+                    alert_workers: dict[UUID, OperationalAlertOutboxConsumer] = {}
+                    for alert_ws_id in alert_workspace_ids:
+                        alert_consumer = OperationalAlertOutboxConsumer(
+                            active_session_factory,
+                            sender=telegram_sender,
+                            workspace_id=alert_ws_id,
+                            worker_id=f"telegram-operational-alert-{alert_ws_id.hex[:8]}-{uuid4().hex[:8]}",
+                            admin_base_url=app_settings.admin_public_base_url,
+                            max_attempts=app_settings.operational_alert_max_attempts,
+                            tick_seconds=app_settings.signal_worker_tick_seconds,
+                        )
+                        alert_task = asyncio.create_task(
+                            alert_consumer.run(stopping),
+                            name=f"telegram-operational-alert-worker-{alert_ws_id.hex[:8]}",
+                        )
+                        alert_workers[alert_ws_id] = alert_consumer
+                        operational_alert_worker_tasks[alert_ws_id] = alert_task
+                    application.state.operational_alert_workers = alert_workers
+                    application.state.operational_alert_worker_tasks = (
+                        operational_alert_worker_tasks
                     )
-                    application.state.operational_alert_worker = alert_consumer
-                    operational_alert_worker_task = asyncio.create_task(
-                        alert_consumer.run(stopping), name="telegram-operational-alert-worker"
+                    first_ws = alert_workspace_ids[0] if alert_workspace_ids else None
+                    application.state.operational_alert_worker = (
+                        alert_workers[first_ws] if first_ws is not None else None
+                    )
+                    operational_alert_worker_task = (
+                        operational_alert_worker_tasks[first_ws] if first_ws is not None else None
                     )
                     application.state.operational_alert_worker_task = operational_alert_worker_task
             elif app_settings.process_role == "market-signal-worker":
@@ -1124,9 +1141,9 @@ def create_app(
             if trade_result_worker_task is not None:
                 with contextlib.suppress(asyncio.CancelledError, TimeoutError):
                     await asyncio.wait_for(trade_result_worker_task, timeout=10)
-            if operational_alert_worker_task is not None:
+            for alert_task in operational_alert_worker_tasks.values():
                 with contextlib.suppress(asyncio.CancelledError, TimeoutError):
-                    await asyncio.wait_for(operational_alert_worker_task, timeout=10)
+                    await asyncio.wait_for(alert_task, timeout=10)
             if market_signal_worker_task is not None:
                 with contextlib.suppress(asyncio.CancelledError, TimeoutError):
                     await asyncio.wait_for(market_signal_worker_task, timeout=10)
@@ -1411,6 +1428,23 @@ def create_app(
                     trade_report.state is WorkerReadinessState.DEGRADED and trade_report.reason_code
                 ):
                     degraded_reasons["telegram_trade_result_worker"] = trade_report.reason_code
+            alert_workers = getattr(app.state, "operational_alert_workers", None) or {}
+            alert_tasks = getattr(app.state, "operational_alert_worker_tasks", None) or {}
+            for alert_ws_id, alert_worker in alert_workers.items():
+                component_name = f"operational_alert_worker:{alert_ws_id}"
+                alert_report = _worker_readiness_report(
+                    component=component_name,
+                    worker=alert_worker,
+                    task=alert_tasks.get(alert_ws_id),
+                    missing_secret_reason=missing_token_reason,
+                )
+                if alert_report.state is WorkerReadinessState.NOT_READY:
+                    pending.append(component_name)
+                    reasons[component_name] = alert_report.reason_code or "NO_SUCCESSFUL_TICK"
+                elif (
+                    alert_report.state is WorkerReadinessState.DEGRADED and alert_report.reason_code
+                ):
+                    degraded_reasons[component_name] = alert_report.reason_code
             if pending:
                 return JSONResponse(
                     status_code=503,
