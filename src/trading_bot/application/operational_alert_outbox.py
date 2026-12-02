@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 from uuid import UUID
 
 from sqlalchemy import inspect as sa_inspect
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import load_only
 
@@ -391,6 +391,18 @@ def format_operational_alert_vi(
     )
 
 
+def _is_postgres_session(session: AsyncSession) -> bool:
+    target = getattr(session, "sync_session", session)
+    bind = getattr(target, "bind", None)
+    if bind is None and callable(getattr(target, "get_bind", None)):
+        try:
+            bind = target.get_bind()
+        except Exception:  # noqa: BLE001
+            bind = None
+    dialect = getattr(bind, "dialect", None)
+    return getattr(dialect, "name", None) == "postgresql"
+
+
 async def list_operational_alerts(
     session: AsyncSession,
     *,
@@ -438,6 +450,18 @@ async def list_operational_alerts(
             .limit(limit)
         )
     ).all()
+    proj_by_id: dict[UUID, Any] = {}
+    if rows and _is_postgres_session(session):
+        proj_rows = (
+            await session.execute(
+                text(
+                    "SELECT outbox_event_id, has_manifest, total_attempts, last_error_code "
+                    "FROM public.wp04f_project_legacy_alert_delivery(:ws, :ids)"
+                ),
+                {"ws": workspace_id, "ids": [row.id for row in rows]},
+            )
+        ).all()
+        proj_by_id = {proj.outbox_event_id: proj for proj in proj_rows}
     views: list[OperationalAlertView] = []
     for row in rows:
         formatted = format_operational_alert_vi(
@@ -449,14 +473,21 @@ async def list_operational_alerts(
         unloaded: set[str] = (
             set(sa_inspect(row).unloaded) if hasattr(row, "_sa_instance_state") else set()
         )
+        proj = proj_by_id.get(row.id)
+        if proj is not None:
+            attempts = int(proj.total_attempts or 0)
+            last_error_code = proj.last_error_code
+        else:
+            attempts = 0 if "attempts" in unloaded else row.attempts
+            last_error_code = None if "last_error_code" in unloaded else row.last_error_code
         views.append(
             OperationalAlertView(
                 event_id=row.id,
                 event_type=row.event_type,
                 title_vi=_EVENT_TITLES_VI.get(row.event_type, row.event_type),
                 status=row.status,
-                attempts=0 if "attempts" in unloaded else row.attempts,
-                last_error_code=None if "last_error_code" in unloaded else row.last_error_code,
+                attempts=attempts,
+                last_error_code=last_error_code,
                 mode=formatted.mode,
                 reason=formatted.reason,
                 admin_link=formatted.admin_link,
