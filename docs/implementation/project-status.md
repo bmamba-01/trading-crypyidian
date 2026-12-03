@@ -502,3 +502,7 @@ Sửa `ready_health()` trong `src/trading_bot/app.py` để `admin-web` kiểm t
 ### CRY-498 [WP-07B/GAP] — Touch-target 44px cho checkbox trên `bot-detail` ở mobile — 02/12/2026
 
 Cập nhật `src/trading_bot/static/pages/bots.css` bổ sung rule `@media (max-width: 899px), (pointer: coarse)` nâng `min-height: 44px` cho checkbox trong `.bot-page .bot-check` và `.bot-policy-checks`. Kiểm chứng: `test_admin_telegram_signals_playwright.py` **2 passed/13.00s**; `assert_responsive` trên 7 trang ở `test_admin_web_workflows.py` (bao gồm `bot-detail` 360px) đạt 100%, `test_admin_dashboard_live_snapshot_selection_polling_and_stale[interaction_viewport0]` **1 passed**.
+
+### CRY-499 [WP-04/GAP] — Xử lý `Origin: null` cho form HTML kèm `Referrer-Policy: no-referrer` — 03/12/2026
+
+Cập nhật `verify_request_origin(..., allow_null_origin=False)` trong `src/trading_bot/auth/dependencies.py` và bật `allow_null_origin=True` riêng cho `_verify_form_csrf` trong `src/trading_bot/admin/web_router.py` (giữ nguyên từ chối `Origin: null` ở API JSON `require_csrf`, vẫn bắt buộc `csrf_token` 256-bit + `SameSite=Strict` + `Sec-Fetch-Site` ở form HTML). Kiểm chứng: `ruff` & `mypy` đạt, `test_sec28_origin_and_csrf.py` **3 passed/1.45s**, `POST /admin/bots/{bot_id}/pause` trong `test_admin_web_workflows.py` đã trả `303`.

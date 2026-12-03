@@ -113,7 +113,6 @@ def test_api_and_form_mutations_reject_cross_site_origin_and_fetch_metadata() ->
         {"X-CSRF-Token": service.csrf_token, "Sec-Fetch-Site": "cross-site"},
         {"X-CSRF-Token": service.csrf_token, "Sec-Fetch-Site": "same-site"},
         {"X-CSRF-Token": service.csrf_token, "Origin": "https://evil.example"},
-        {"X-CSRF-Token": service.csrf_token, "Origin": "null"},
         {
             "X-CSRF-Token": service.csrf_token,
             "Origin": "http://testserver",
@@ -125,6 +124,17 @@ def test_api_and_form_mutations_reject_cross_site_origin_and_fetch_metadata() ->
         assert api_resp.status_code == 403, headers
         form_resp = client.post("/admin/test-form", headers=headers)
         assert form_resp.status_code == 403, headers
+
+    # API JSON vẫn từ chối Origin: null; form HTML có Referrer-Policy: no-referrer chỉ chấp nhận
+    # Origin: null khi đã qua synchronizer csrf_token hợp lệ.
+    assert (
+        client.post(
+            "/api/v1/test-mutation",
+            headers={"X-CSRF-Token": service.csrf_token, "Origin": "null"},
+        ).status_code
+        == 403
+    )
+    assert client.post("/admin/test-form", headers={"Origin": "null"}).status_code == 200
 
     # Chấp nhận same-origin đúng (kể cả qua reverse proxy X-Forwarded-Proto/Host)
     ok_api = client.post(

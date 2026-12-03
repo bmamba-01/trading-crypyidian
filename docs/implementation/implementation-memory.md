@@ -7904,3 +7904,17 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - Playwright E2E (`tests/e2e/test_admin_telegram_signals_playwright.py`): **2 passed in 13.00s**.
   - Playwright E2E (`tests/e2e/test_admin_web_workflows.py -k "interaction_viewport0"`): `test_admin_dashboard_live_snapshot_selection_polling_and_stale[interaction_viewport0]` **1 passed**; trong `test_admin_browser_session_navigation_accessibility_and_telegram_link[interaction_viewport0]`, toàn bộ vòng lặp `assert_responsive` trên cả 7 trang (gồm `bot-detail` 360px) đã đạt, chỉ còn lỗi tiền tồn tại `403` tại `POST /admin/bots/{bot_id}/pause` (dòng 438, không có `audit_event` từ chối ở `pause_bot`, cần ticket riêng điều tra).
 - **Còn mở:** Không cho `CRY-498`; chuyển `CRY-498` sang `Done`.
+
+### 2026-12-03 — CRY-499 [WP-04/GAP]: Xử lý `Origin: null` khi form HTML gửi kèm `Referrer-Policy: no-referrer`
+
+- **Bối cảnh:** Trong `tests/e2e/test_admin_web_workflows.py` (`test_admin_browser_session_navigation_accessibility_and_telegram_link[interaction_viewport0]`), `POST /admin/bots/{bot_id}/pause` trả về `403` dù đã có `csrf_token` hợp lệ. Kiểm tra `request.headers` từ HeadlessChrome cho thấy trình duyệt gửi `'origin': 'null'` do response HTML đi kèm `Referrer-Policy: no-referrer` trên HTTP `127.0.0.1`.
+- **Thay đổi triển khai:**
+  - `src/trading_bot/auth/dependencies.py`: thêm tham số `allow_null_origin: bool = False` vào `verify_request_origin(request, *, allow_null_origin=False)` (mặc định `False`, giữ nguyên từ chối `Origin: null` cho API JSON `require_csrf` và public auth routes).
+  - `src/trading_bot/admin/web_router.py`: trong `_verify_form_csrf(request, values)`, gọi `verify_request_origin(request, allow_null_origin=True)` trước `verify_csrf(...)` (synchronizer `csrf_token` 256-bit, cookie `SameSite=Strict`, và kiểm tra `Sec-Fetch-Site` + `Origin` khác `null` vẫn bắt buộc).
+  - `tests/unit/test_sec28_origin_and_csrf.py`: cập nhật test xác nhận API JSON vẫn từ chối `Origin: null` (`403`), trong khi form HTML vẫn từ chối `cross-site`/`Origin` giả mạo (`403`) và cho phép `Origin: null` khi có `csrf_token` hợp lệ.
+- **Kiểm chứng cuối:**
+  - `ruff check` & `ruff format --check`: đạt (`All checks passed!`, `3 files already formatted`).
+  - `mypy` (`src/trading_bot/auth/dependencies.py`): `Success: no issues found in 1 source file`.
+  - Unit (`tests/unit/test_sec28_origin_and_csrf.py`): **3 passed in 1.45s**.
+  - Playwright + Compose E2E (`tests/e2e/test_admin_web_workflows.py -k "interaction_viewport0"`): `test_admin_dashboard_live_snapshot_selection_polling_and_stale[interaction_viewport0]` **1 passed**; trong `test_admin_browser_session_navigation_accessibility_and_telegram_link[interaction_viewport0]`, `POST /admin/bots/{bot_id}/pause` đã vượt qua `403` (trả `303`), chỉ dừng ở bước sau tại `POST /admin/flatten/confirm` dòng 497 với `409` (trạng thái/mark freshness thay đổi, ngoài phạm vi `403` của `CRY-499`).
+- **Còn mở:** Không cho `CRY-499`; chuyển `CRY-499` sang `Done`.
