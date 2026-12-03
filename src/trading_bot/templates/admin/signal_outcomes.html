@@ -68,6 +68,9 @@
         </select>
       </label>
       <button type="submit" class="btn btn-secondary btn--icon" aria-label="Lọc kết quả tín hiệu" title="Lọc kết quả tín hiệu">{{ icons.action("filter") }}</button>
+      {% if data.filters.bot_id or data.filters.release or data.filters.symbol or data.filters.timeframe %}
+      <a class="btn btn-outline btn-sm ai-reset-filter" href="/admin/signal-outcomes">Xóa lọc</a>
+      {% endif %}
     </form>
   </section>
 
@@ -84,7 +87,7 @@
       <div><dt>Nến chạm cả SL và TP1</dt><dd>{{ s.same_bar_conflicts }}</dd></div>
       <div><dt>Thiếu nến / tín hiệu lỗi</dt><dd>{{ s.data_gap }} / {{ s.invalid }}</dd></div>
     </dl>
-    {% if data.truncated %}<p class="ai-note">Chỉ tính {{ s.signals }} tín hiệu mới nhất; thu hẹp bộ lọc để xem đủ.</p>{% endif %}
+    {% if data.truncated %}<div class="ai-callout ai-callout--warning" role="status"><p>Chỉ tính {{ s.signals }} tín hiệu mới nhất; thu hẹp bộ lọc để xem đủ.</p></div>{% endif %}
   </section>
 
   <section class="glass-card" aria-labelledby="so-dist-title">
@@ -134,7 +137,7 @@
     {% if data.recent %}
     <button type="button" class="btn btn-secondary" data-dialog-open="signal-recent-dialog" aria-label="Mở danh sách {{ data.recent | length }} tín hiệu gần nhất" title="Mở danh sách tín hiệu"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg> Xem danh sách</button>
     {% else %}
-    <p class="ai-note">Chưa có tín hiệu nào được chấm{% if data.filters.bot_id or data.filters.release or data.filters.symbol or data.filters.timeframe %} khớp bộ lọc{% endif %}. Worker chấm sau khi đủ nến đóng của horizon.</p>
+    <div class="ai-empty" role="status"><p>Chưa có tín hiệu nào được chấm{% if data.filters.bot_id or data.filters.release or data.filters.symbol or data.filters.timeframe %} khớp bộ lọc{% endif %}. Worker chấm sau khi đủ nến đóng của horizon.</p></div>
     {% endif %}
   </section>
   {% if data.recent %}

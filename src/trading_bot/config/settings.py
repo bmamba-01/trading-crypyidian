@@ -219,6 +219,17 @@ class AppSettings(BaseSettings):
     operational_alert_max_attempts: int = Field(default=5, ge=1, le=20)
     # URL gốc Admin Web cho link trong tin cảnh báo (rỗng = link tương đối).
     admin_public_base_url: str = ""
+    # Cấu hình SMTP (tương thích Gmail STARTTLS 587) cho lời mời & đặt lại mật khẩu.
+    smtp_enabled: bool = False
+    smtp_host: str = "smtp.gmail.com"
+    smtp_port: int = Field(default=587, ge=1, le=65535)
+    smtp_username: str = ""
+    smtp_password: str = ""
+    smtp_password_file: Path | None = None
+    smtp_from_email: str = ""
+    smtp_from_name: str = "Crypidian Admin"
+    smtp_use_tls: bool = True
+    smtp_timeout_seconds: float = Field(default=10.0, gt=0, le=60)
     # Chỉ dùng trên môi trường local/PAPER khi chưa có Bot Token thật cho alert worker.
     signal_worker_local_recording_sender: bool = False
 

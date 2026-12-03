@@ -535,6 +535,10 @@ Thêm `src/trading_bot/admin/members_web_router.py`, `members.html`, `invite_acc
 
 Tinh gọn bộ lọc (thêm `Xóa lọc`), chuẩn hóa trạng thái rỗng `role="status"` và cảnh báo lỗi engine/validation `role="alert"` trong `ai_analyses.html`, `ai_analysis_detail.html`, `ai.css`; bổ sung `tests/e2e/test_cry383_ai_analyses_playwright.py`. Kiểm chứng: `ruff` đạt, `test_cry383_ai_analyses_page.py` + `test_cry383_ai_analyses_playwright.py` **11 passed in 4.63s**.
 
+### Rà soát UI & Playwright E2E Lịch kinh tế (`/admin/calendar`) & Kết quả tín hiệu (`/admin/signal-outcomes`) — 03/12/2026
+
+Bổ sung banner thông báo PRG `role="status"` sau thêm/sửa/xóa sự kiện và chuẩn hóa touch-target 44px cho `economic_calendar.html`/`chart.css`; bổ sung `Xóa lọc`, callout `truncated` và trạng thái rỗng `role="status"` cho `signal_outcomes.html`; thêm `test_ck10_economic_calendar_playwright.py` và `test_cry430_signal_outcomes_playwright.py`. Kiểm chứng: `ruff` đạt, unit + Playwright E2E **22 passed in 6.14s**.
+
 ### CRY-507 [WP-04G/Task6] — Luồng đặt lại mật khẩu có kiểm soát từ Owner (`/admin/reset-password`) — 03/12/2026
 
 Thêm migration `s2b3c4d5e6f7_cry507_password_reset_token.py` (RLS + `crypidian_admin_web` grants), `PasswordResetService` (`src/trading_bot/auth/password_reset.py`), endpoint `POST /admin/members/{membership_id}/password-reset-token` (Owner-only), và public `GET/POST /admin/reset-password` (`ALLOWED_PUBLIC_ADMIN_PATHS`, `CsrfMode.LOGIN_COOKIE`, rate limit, kiểm tra TOTP nếu có, thu hồi mọi phiên cũ). Kiểm chứng: `ruff` & `mypy` (`password_reset.py`) đạt, unit + Playwright E2E (`test_cry507_reset_password.py`, `test_cry506_members_ui.py`, `test_sec18_route_policy.py`, `test_observability_redaction.py`, `test_cry507_reset_password_playwright.py`) **124 passed in 34.90s** (0 skipped). Hoàn tất Epic `CRY-501` (`WP-04G`).
@@ -542,3 +546,7 @@ Thêm migration `s2b3c4d5e6f7_cry507_password_reset_token.py` (RLS + `crypidian_
 ### CRY-508 [WP-04G/GAP] — Không phát lại POST khi tải lại trang recovery codes — 03/12/2026
 
 Thêm same-origin `fetch` cho form recovery codes trong `static/account.js`; thay section bằng response `no-store` nhưng giữ URL GET, tắt submit trùng, không tự retry khi network lỗi và xóa plaintext khi `pagehide`. Playwright xác nhận một POST duy nhất sau khi tạo và reload, plaintext không xuất hiện lại. Unit + Playwright tài khoản/thành viên, Ruff, Node syntax, `git diff --check` đạt; `alembic heads` vẫn `s2b3c4d5e6f7`, không có migration mới. Đang chờ merge PR.
+
+### CRY-509 [WP-04G/Task7] — Gửi email lời mời, đặt lại mật khẩu & cảnh báo bảo mật (SMTP / Gmail) — 03/12/2026
+
+Bổ sung cấu hình SMTP vào `AppSettings` (`smtp.gmail.com:587` STARTTLS), `SmtpEmailSender` + `AuthEmailService` (`src/trading_bot/auth/email_delivery.py`, stdlib `smtplib` + `asyncio.to_thread`, không thêm dependency), và tích hợp vào `/admin/members` cho lời mời, token đặt lại mật khẩu và cảnh báo đặt lại MFA (giữ fallback link 1 lần trên UI khi chưa bật SMTP hoặc lỗi). Kiểm chứng: `ruff` & `mypy` đạt, unit + Playwright E2E (`test_cry509_email_delivery.py`, `test_cry507_reset_password.py`, `test_cry506_members_ui.py`, `test_observability_redaction.py`, `test_cry509_email_delivery_playwright.py`) **19 passed in 4.32s** (0 skipped).

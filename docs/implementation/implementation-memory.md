@@ -8022,6 +8022,15 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - `tests/e2e/test_cry383_ai_analyses_playwright.py`: kiểm thử Playwright end-to-end (danh sách, lọc, xóa lọc, trạng thái rỗng, cảnh báo `role="alert"`, mở khối `<details>` backtest & bối cảnh, responsive 1280px & 360px, 0 lỗi CSP/console).
   - `ruff format --check` & `ruff check`: đạt; `uv run pytest tests/unit/test_cry383_ai_analyses_page.py tests/e2e/test_cry383_ai_analyses_playwright.py -q`: **11 passed in 4.63s** (0 skipped).
 
+### 2026-12-03 — Rà soát UI & Bổ sung Playwright E2E cho Lịch kinh tế (`/admin/calendar`) & Kết quả tín hiệu (`/admin/signal-outcomes`)
+
+- **Review UI & cải tiến:**
+  - `src/trading_bot/admin/web_router.py`, `src/trading_bot/templates/admin/economic_calendar.html`, `src/trading_bot/static/pages/chart.css`: thêm banner thông báo PRG `role="status"` (`data-toast-mirrored`) sau thêm/sửa/xóa sự kiện (`?notice=created|updated|deleted`), chuẩn hóa trạng thái rỗng `role="status"`, đảm bảo touch-target `>= 44px` và `flex-wrap` cho các nút thao tác ở mobile `360px`.
+  - `src/trading_bot/templates/admin/signal_outcomes.html`: thêm nút `Xóa lọc` khi đang lọc, nâng cảnh báo giới hạn mẫu `data.truncated` lên `.ai-callout.ai-callout--warning[role="status"]`, và nâng trạng thái rỗng lên `.ai-empty[role="status"]`.
+- **Kiểm chứng:**
+  - Thêm `tests/e2e/test_ck10_economic_calendar_playwright.py` (phân quyền đọc/ghi, CRUD lịch kinh tế, banner thông báo, mobile 360px) và `tests/e2e/test_cry430_signal_outcomes_playwright.py` (KPI, cảnh báo truncated, disclosures, dialog danh sách, lọc & xóa lọc, mobile 360px).
+  - `ruff format --check` & `ruff check`: đạt; `uv run pytest tests/unit/test_cry430_signal_outcomes_page.py tests/e2e/test_ck10_economic_calendar_playwright.py tests/e2e/test_cry430_signal_outcomes_playwright.py -q`: **22 passed in 6.14s** (0 skipped, 0 lỗi CSP/console).
+
 ### 2026-12-03 — CRY-507 [WP-04G/Task6]: Luồng đặt lại mật khẩu có kiểm soát từ Owner (`/admin/reset-password`)
 
 - **Bối cảnh & Quyết định:**
@@ -8042,7 +8051,19 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - `tests/e2e/test_cry505_2fa_qr_playwright.py`: thêm đếm số lần service được gọi và request POST; xác nhận URL GET không đổi, copy/download vẫn hoạt động sau khi thay DOM, reload không hiện lại code và không tạo bộ mới. Để regression Playwright chạy ổn định sau khi xuất hiện nhiều field cùng nhãn, scope selector mật khẩu trong CRY-504/506 vào đúng form.
   - `docs/operations/admin-guide.md`, `docs/implementation/04-admin-telegram.md`, `docs/implementation/project-status.md`: ghi hành vi one-time và kết quả.
 - **Kiểm chứng:**
-  - Unit (`test_cry505_2fa_qr_ui.py`, `test_cry504_account_page.py`, `test_cry506_members_ui.py`, `test_sec18_route_policy.py`, `test_observability_redaction.py`): **128 passed in 31.78s**, 0 skipped.
-  - Playwright (`test_cry505_2fa_qr_playwright.py`, `test_cry504_account_page_playwright.py`, `test_cry506_members_playwright.py`): **3 passed in 11.00s**, 0 skipped.
-  - `ruff check`, `ruff format --check`, `node --check src/trading_bot/static/account.js`, `git diff --check` đạt; `alembic heads` -> `s2b3c4d5e6f7 (head)` và không có file migration thay đổi.
-- **Còn mở:** PR/merge `CRY-508` vào `dev`, sau đó đối soát backlog CRY và tiếp tục ticket có thể triển khai mà không phụ thuộc Owner/nguồn dữ liệu ngoài.
+  - Sau khi đồng bộ `dev` mới nhất (có CRY-509): Unit (`test_cry505_2fa_qr_ui.py`, `test_cry504_account_page.py`, `test_cry506_members_ui.py`, `test_sec18_route_policy.py`, `test_observability_redaction.py`, `test_cry509_email_delivery.py`): **132 passed in 32.04s**, 0 skipped.
+  - Playwright (`test_cry505_2fa_qr_playwright.py`, `test_cry504_account_page_playwright.py`, `test_cry506_members_playwright.py`, `test_cry509_email_delivery_playwright.py`): **4 passed in 12.33s**, 0 skipped.
+  - `ruff check`, `ruff format --check`, `node --check src/trading_bot/static/account.js`, `git diff --check` đạt; `alembic heads` -> `s2b3c4d5e6f7 (head)` và không có migration mới.
+  - GitHub workflow trên PR #19 dừng ở repo-wide `mypy` với 11 lỗi ở `learning_training_process.py`, `bot_reporting.py`, `web_router.py`, `members_web_router.py`; cùng danh sách lỗi này xuất hiện ở PR #18 trước CRY-508, không file ứng dụng nào trong diff CRY-508 tạo ra lỗi. Ruff trong workflow đạt.
+- **Còn mở:** PR/merge `CRY-508` vào `dev`; đối soát backlog CRY và tiếp tục ticket không phụ thuộc Owner/nguồn dữ liệu ngoài; lập hoặc xử lý backlog để sửa 11 lỗi `mypy` nền trong CI.
+
+### 2026-12-03 — CRY-509 [WP-04G/Task7]: Gửi email lời mời, đặt lại mật khẩu & cảnh báo bảo mật (SMTP / Gmail)
+
+- **Bối cảnh & Quyết định:**
+  - `src/trading_bot/config/settings.py`: thêm cấu hình SMTP (`smtp_enabled`, `smtp_host="smtp.gmail.com"`, `smtp_port=587`, `smtp_username`, `smtp_password`, `smtp_password_file`, `smtp_from_email`, `smtp_from_name`, `smtp_use_tls=True`, `smtp_timeout_seconds=10.0`), tái sử dụng `admin_public_base_url`.
+  - `src/trading_bot/auth/email_delivery.py`: xây dựng `SmtpEmailSender` (dùng stdlib `smtplib` + `EmailMessage` qua `asyncio.to_thread`, hỗ trợ STARTTLS 587 / SSL 465, lọc `\r\n` chống header injection, không thêm dependency ngoài nên giữ nguyên `uv.lock`/SBOM) và `AuthEmailService` (gửi email lời mời, đặt lại mật khẩu 1 lần, cảnh báo đặt lại MFA; fallback an toàn không làm vỡ UI nếu SMTP chưa bật hoặc lỗi).
+  - `src/trading_bot/app.py`, `src/trading_bot/auth/password_reset.py`, `src/trading_bot/admin/members_web_router.py`: gắn `application.state.auth_email_service` và tích hợp vào 3 luồng trên `/admin/members` (`invitations`, `password-reset-token`, `mfa-reset`), luôn giữ link/mã 1 lần làm fallback trên UI.
+- **Kiểm chứng cuối:**
+  - `ruff format --check` & `ruff check` (7 files): đạt; `mypy` (`email_delivery.py`, `password_reset.py`): đạt (`Success: no issues found in 2 source files`).
+  - Unit + Playwright E2E (`test_cry509_email_delivery.py`, `test_cry507_reset_password.py`, `test_cry506_members_ui.py`, `test_observability_redaction.py`, `test_cry509_email_delivery_playwright.py`): **19 passed in 4.32s** (0 skipped).
+- **Còn mở:** Người dùng bổ sung `SMTP_ENABLED=true`, `SMTP_USERNAME=leecris241@gmail.com` và App Password (`SMTP_PASSWORD` hoặc `SMTP_PASSWORD_FILE`) vào `.env` khi kích hoạt gửi mail thật.
