@@ -7969,3 +7969,14 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - `ruff format --check` & `ruff check` (7 files): đạt (`7 files already formatted`, `All checks passed!`).
   - Unit + Playwright E2E (`test_cry502_admin_logout.py`, `test_admin_web_views.py`, `test_admin_ops_pages.py`, `test_sec18_route_policy.py`, `test_cry502_admin_logout_playwright.py`, `test_sec21_approval_inbox_playwright.py`): **164 passed in 52.61s** (0 skipped).
 - **Còn mở:** Không cho `CRY-502`; chuyển `CRY-502` sang `Done`, tiếp tục `CRY-503` (`WP-04G/Task2`).
+
+### 2026-12-03 — CRY-503 [WP-04G/Task2]: Đăng nhập khôi phục bằng Recovery Code (`/admin/recovery-login`)
+
+- **Bối cảnh & Quyết định:**
+  - `src/trading_bot/auth/route_policy.py`: tách `ALLOWED_PUBLIC_ADMIN_PATHS = frozenset({"/admin/login", "/admin/recovery-login"})` vào `ALLOWED_PUBLIC_PATHS` để `SEC-18` cho phép trang HTML đăng nhập khôi phục công khai (kèm `CsrfMode.LOGIN_COOKIE`). Cập nhật `tests/unit/test_sec18_route_policy.py` dùng `ALLOWED_PUBLIC_ADMIN_PATHS`.
+  - `src/trading_bot/admin/web_router.py`: thêm `_recovery_login_page`, `GET /admin/recovery-login`, và `POST /admin/recovery-login` nối với `AccountSecurityService.recovery_login(...)`, kiểm tra login-CSRF cookie, rate limit qua `check_rate_limit` / `record_rate_limit_failure` / `record_rate_limit_success`, đặt session cookie `crypidian_session` và redirect `303` sang `/admin/account?recovery_notice=1` (`Cache-Control: no-store`, `Referrer-Policy: no-referrer`).
+  - `src/trading_bot/templates/admin/login.html`, `src/trading_bot/templates/admin/recovery_login.html`, `src/trading_bot/static/admin.css`: thêm liên kết tới `/admin/recovery-login` trên trang đăng nhập và màn hình form khôi phục chuẩn responsive/a11y (`min-height: 44px`).
+- **Kiểm chứng cuối:**
+  - `ruff format --check` & `ruff check` (5 files): đạt (`5 files already formatted`, `All checks passed!`).
+  - Unit + Playwright E2E (`test_cry503_recovery_login.py`, `test_sec18_route_policy.py`, `test_admin_web_views.py`, `test_cry502_admin_logout.py`, `test_cry503_recovery_login_playwright.py`): **153 passed in 40.23s** (0 skipped).
+- **Còn mở:** Không cho `CRY-503`; chuyển `CRY-503` sang `Done`, sẵn sàng tiếp tục `CRY-504` (`WP-04G/Task3` — `/admin/account`).

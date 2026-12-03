@@ -514,3 +514,7 @@ Bổ sung trường `approval_id` vào `src/trading_bot/templates/admin/flatten_
 ### CRY-502 [WP-04G/Task1] — Nút Đăng xuất (`POST /admin/logout`) & Link Tài khoản trên Topbar — 03/12/2026
 
 Thêm `POST /admin/logout` (`permission_route(Permission.WORKSPACE_READ, csrf=CsrfMode.FORM)`), helper `issue_admin_csrf_token(request)` cấp CSRF token cho mọi trang HTML Admin Web, nút `Đăng xuất` + liên kết `/admin/account` trong `base.html` & `admin.css` (touch-target `>= 44px`, responsive `360px` không tràn ngang). Kiểm chứng: `ruff` đạt, unit + Playwright E2E (`test_cry502_admin_logout.py`, `test_admin_web_views.py`, `test_admin_ops_pages.py`, `test_sec18_route_policy.py`, `test_cry502_admin_logout_playwright.py`, `test_sec21_approval_inbox_playwright.py`) **164 passed in 52.61s**.
+
+### CRY-503 [WP-04G/Task2] — Đăng nhập khôi phục bằng Recovery Code (`/admin/recovery-login`) — 03/12/2026
+
+Thêm `GET/POST /admin/recovery-login` (`ALLOWED_PUBLIC_ADMIN_PATHS`, `CsrfMode.LOGIN_COOKIE`, rate limit + `AccountSecurityService.recovery_login`), template `recovery_login.html` và liên kết từ `login.html`, redirect `303` sang `/admin/account?recovery_notice=1` sau khi tiêu thụ recovery code 1 lần. Kiểm chứng: `ruff` đạt, unit + Playwright E2E (`test_cry503_recovery_login.py`, `test_sec18_route_policy.py`, `test_admin_web_views.py`, `test_cry502_admin_logout.py`, `test_cry503_recovery_login_playwright.py`) **153 passed in 40.23s**.

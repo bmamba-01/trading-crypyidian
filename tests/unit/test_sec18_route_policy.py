@@ -14,6 +14,7 @@ from trading_bot.app import create_app
 from trading_bot.auth.bot_policy import BotPermission
 from trading_bot.auth.policy import MfaMethod, Principal, Role
 from trading_bot.auth.route_policy import (
+    ALLOWED_PUBLIC_ADMIN_PATHS,
     ALLOWED_PUBLIC_PATHS,
     RouteAccess,
     RoutePolicyViolation,
@@ -136,7 +137,7 @@ def test_public_allowlist_never_exposes_admin_console_or_business_mutations() ->
         if item.policy.access is RouteAccess.PUBLIC:
             assert item.policy.public_reason
             assert item.path in ALLOWED_PUBLIC_PATHS
-        if item.path.startswith("/admin") and item.path != "/admin/login":
+        if item.path.startswith("/admin") and item.path not in ALLOWED_PUBLIC_ADMIN_PATHS:
             assert item.policy.access is not RouteAccess.PUBLIC
             assert item.policy.access is not RouteAccess.AUTHENTICATED
 

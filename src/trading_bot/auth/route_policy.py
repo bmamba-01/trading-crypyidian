@@ -37,12 +37,19 @@ from trading_bot.auth.service import AuthIdentity
 ROUTE_POLICY_ATTR = "__route_policy__"
 MUTATION_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
+ALLOWED_PUBLIC_ADMIN_PATHS: frozenset[str] = frozenset(
+    {
+        "/admin/login",
+        "/admin/recovery-login",
+    }
+)
+
 # Danh sách route công khai tối thiểu được phép bỏ qua xác thực phiên (kèm kiểm soát riêng).
 ALLOWED_PUBLIC_PATHS: frozenset[str] = frozenset(
     {
         "/health/live",
         "/health/ready",
-        "/admin/login",
+        *ALLOWED_PUBLIC_ADMIN_PATHS,
         "/api/v1/auth/bootstrap",
         "/api/v1/auth/bootstrap/verify",
         "/api/v1/auth/login",
@@ -559,8 +566,8 @@ def _validate_route_policy(
     if policy.access is RouteAccess.PUBLIC:
         if path not in ALLOWED_PUBLIC_PATHS:
             errors.append("Route PUBLIC không nằm trong ALLOWED_PUBLIC_PATHS.")
-        if path.startswith("/admin") and path != "/admin/login":
-            errors.append("Route /admin* (trừ /admin/login) không được phép là PUBLIC.")
+        if path.startswith("/admin") and path not in ALLOWED_PUBLIC_ADMIN_PATHS:
+            errors.append("Route /admin* (ngoài login/recovery-login) không được phép là PUBLIC.")
         if current_identity in calls or require_csrf in calls:
             errors.append("Route PUBLIC không được gắn dependency phiên người dùng.")
     else:

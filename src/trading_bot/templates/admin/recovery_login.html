@@ -1,0 +1,79 @@
+{% extends "admin/base.html" %}
+
+{% block title %}Đăng nhập khôi phục · Crypidian{% endblock %}
+{% block heading %}Đăng nhập khôi phục{% endblock %}
+
+{% block content %}
+  <div class="login-shell">
+    <aside class="login-brand" aria-label="Hướng dẫn khôi phục truy cập">
+      <p class="login-brand__eyebrow">Crypidian · Khôi phục xác thực hai lớp</p>
+      <p class="login-brand__title">Đăng nhập bằng mã khôi phục một lần</p>
+      <p class="login-brand__lead">Dùng khi bạn mất hoặc đổi thiết bị cài đặt ứng dụng xác thực (Authenticator).</p>
+      <ul class="login-brand__points">
+        <li>
+          <svg class="login-brand__icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3 4 6v6c0 4.4 3.4 8.4 8 9 4.6-.6 8-4.6 8-9V6l-8-3Z"/><path d="m9 12 2 2 4-4"/></svg>
+          <span><strong>Mỗi mã chỉ dùng một lần.</strong> Sau khi đăng nhập, mã sẽ bị đánh dấu đã sử dụng.</span>
+        </li>
+        <li>
+          <svg class="login-brand__icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
+          <span><strong>Cài lại 2FA ngay sau khi vào.</strong> Hệ thống sẽ chuyển bạn tới trang Tài khoản &amp; Bảo mật.</span>
+        </li>
+      </ul>
+    </aside>
+
+    <section class="login-card" aria-labelledby="recovery-login-title">
+      <h2 id="recovery-login-title" class="login-card__title">Xác thực bằng mã khôi phục</h2>
+      <p class="login-card__hint">Nhập thông tin tài khoản và một mã khôi phục 10 ký tự bạn đã lưu khi thiết lập 2FA.</p>
+
+      {% if error %}
+        <div class="error-summary" tabindex="-1"
+             data-toast-tone="error" data-toast-mirrored
+             data-toast-title="{{ error_title or 'Đăng nhập khôi phục không thành công' }}"
+             data-toast-message="{{ error }}{% if error_hint %} {{ error_hint }}{% endif %}">
+          <p role="alert">{{ error }}</p>
+          {% if error_hint %}<p class="error-summary__hint">{{ error_hint }}</p>{% endif %}
+        </div>
+      {% endif %}
+
+      <form class="login-form" action="/admin/recovery-login" method="post" id="recovery-login-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        {% if next_path %}<input type="hidden" name="next" value="{{ next_path }}">{% endif %}
+
+        <div class="login-field">
+          <label for="workspace-slug">Mã không gian làm việc</label>
+          <input id="workspace-slug" name="workspace_slug" autocomplete="organization" autocapitalize="none" spellcheck="false" required>
+        </div>
+
+        <div class="login-field">
+          <label for="email">Địa chỉ thư điện tử</label>
+          <input id="email" name="email" type="email" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+        </div>
+
+        <div class="login-field">
+          <label for="password">Mật khẩu</label>
+          <div class="login-password">
+            <input id="password" name="password" type="password" autocomplete="current-password" required>
+            <button type="button" class="login-password__toggle" id="password-toggle" aria-controls="password" aria-pressed="false">Hiện</button>
+          </div>
+        </div>
+
+        <div class="login-field">
+          <label for="recovery-code">Mã khôi phục một lần</label>
+          <input id="recovery-code" name="recovery_code" class="login-otp" autocomplete="off" autocapitalize="characters" spellcheck="false" minlength="8" maxlength="64" required aria-describedby="recovery-code-help">
+          <small id="recovery-code-help">Ví dụ dạng <code>ABCD-EFGH-JK</code> hoặc không có dấu gạch ngang.</small>
+        </div>
+
+        <button type="submit" class="login-submit" id="recovery-login-submit">Đăng nhập bằng mã khôi phục</button>
+        <div class="login-links">
+          <a href="/admin/login" class="login-aux-link">Quay lại đăng nhập bằng mã 6 chữ số</a>
+        </div>
+      </form>
+    </section>
+  </div>
+{% endblock %}
+
+{% block navigation %}{% endblock %}
+
+{% block scripts %}
+  <script src="/static/login.js" defer></script>
+{% endblock %}
