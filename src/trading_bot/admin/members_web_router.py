@@ -46,6 +46,7 @@ from trading_bot.admin.web_router import (
 )
 from trading_bot.application.outbox import UnitOfWork
 from trading_bot.auth.account_security_router import get_account_security_service
+from trading_bot.auth.email_delivery import AuthEmailService
 from trading_bot.auth.mfa_recovery import AccountSecurityError
 from trading_bot.auth.password_reset import PasswordResetError, PasswordResetService
 from trading_bot.auth.policy import Permission, Role
@@ -97,6 +98,41 @@ def _verify_signed_totp_secret(request: Request, token: str) -> str | None:
     if not hmac.compare_digest(sig, expected):
         return None
     return secret
+
+
+def _get_auth_email_service(request: Request) -> AuthEmailService | None:
+    service = getattr(request.app.state, "auth_email_service", None)
+    return cast(AuthEmailService, service) if isinstance(service, AuthEmailService) else None
+
+
+async def _resolve_member_email(
+    request: Request,
+    *,
+    workspace_id: UUID,
+    membership_id: UUID,
+) -> str | None:
+    web_service = getattr(request.app.state, "member_admin_web_service", None)
+    if web_service is not None:
+        members, _ = await web_service.list_workspace_directory(workspace_id)
+        for member in members:
+            if str(member.get("membership_id", "")) == str(membership_id):
+                email = str(member.get("email", "")).strip()
+                return email or None
+        return None
+
+    sessions = getattr(request.app.state, "db_session_factory", None)
+    if sessions is None:
+        return None
+    async with UnitOfWork(sessions, workspace_id=workspace_id) as unit:
+        email = await unit.session.scalar(
+            select(UserAccount.email_normalized)
+            .join(UserMembership, UserMembership.user_id == UserAccount.id)
+            .where(
+                UserMembership.workspace_id == workspace_id,
+                UserMembership.id == membership_id,
+            )
+        )
+        return str(email).strip() if email else None
 
 
 def _get_sessions(request: Request) -> async_sessionmaker[AsyncSession]:
@@ -472,10 +508,25 @@ async def admin_reset_member_mfa_form(
         return await _render_members_page(
             request, identity, status_code=error.status_code, error=error.message
         )
+    notice = "Đã đặt lại MFA cho thành viên; hãy gửi mã khôi phục một lần bên dưới."
+    email_service = _get_auth_email_service(request)
+    if email_service is not None and email_service.is_configured:
+        target_email = await _resolve_member_email(
+            request,
+            workspace_id=identity.principal.workspace_id,
+            membership_id=membership_id,
+        )
+        if target_email:
+            email_res = await email_service.send_mfa_reset_notice_email(
+                target_email,
+                issued_by_email=identity.email,
+                reason=reason,
+            )
+            notice = f"{notice} {email_res.detail}"
     return await _render_members_page(
         request,
         identity,
-        notice="Đã đặt lại MFA cho thành viên; hãy gửi mã khôi phục một lần bên dưới.",
+        notice=notice,
         mfa_reset_result=result,
     )
 
@@ -518,10 +569,21 @@ async def create_member_invitation_form(
             reason=reason,
         )
         invite_url = f"/admin/invite?workspace={identity.principal.workspace_id}&token={raw_token}"
+        notice = f"Đã tạo lời mời cho {email}. Link mời chỉ hiển thị một lần."
+        email_service = _get_auth_email_service(request)
+        if email_service is not None:
+            email_res = await email_service.send_invitation_email(
+                email,
+                invite_path=invite_url,
+                role_label=_ROLE_LABEL_MAP.get(role.value, role.value),
+                expires_hours=expires_hours,
+                invited_by_email=identity.email,
+            )
+            notice = f"{notice} {email_res.detail}"
         return await _render_members_page(
             request,
             identity,
-            notice=f"Đã tạo lời mời cho {email}. Link mời chỉ hiển thị một lần.",
+            notice=notice,
             created_invite_url=invite_url,
         )
 
@@ -592,10 +654,21 @@ async def create_member_invitation_form(
             )
         )
     invite_url = f"/admin/invite?workspace={identity.principal.workspace_id}&token={raw_token}"
+    notice = f"Đã tạo lời mời cho {email}. Link mời chỉ hiển thị một lần."
+    email_service = _get_auth_email_service(request)
+    if email_service is not None:
+        email_res = await email_service.send_invitation_email(
+            email,
+            invite_path=invite_url,
+            role_label=_ROLE_LABEL_MAP.get(role.value, role.value),
+            expires_hours=expires_hours,
+            invited_by_email=identity.email,
+        )
+        notice = f"{notice} {email_res.detail}"
     return await _render_members_page(
         request,
         identity,
-        notice=f"Đã tạo lời mời cho {email}. Link mời chỉ hiển thị một lần.",
+        notice=notice,
         created_invite_url=invite_url,
     )
 
@@ -919,11 +992,31 @@ async def issue_member_password_reset_token_form(
         return await _render_members_page(
             request, identity, status_code=error.status_code, error=error.message
         )
+    reset_path = str(result.get("reset_path") or "")
+    notice = "Đã tạo mã đặt lại mật khẩu một lần; hãy gửi link dưới đây cho thành viên."
+    email_service = _get_auth_email_service(request)
+    if email_service is not None and reset_path:
+        target_email = str(result.get("target_email") or "").strip() or (
+            await _resolve_member_email(
+                request,
+                workspace_id=identity.principal.workspace_id,
+                membership_id=membership_id,
+            )
+            or ""
+        )
+        if target_email:
+            email_res = await email_service.send_password_reset_email(
+                target_email,
+                reset_path=reset_path,
+                expires_at_text=str(result.get("expires_at") or "trong vòng 20 phút"),
+                issued_by_email=identity.email,
+            )
+            notice = f"{notice} {email_res.detail}"
     return await _render_members_page(
         request,
         identity,
-        notice="Đã tạo mã đặt lại mật khẩu một lần; hãy gửi link dưới đây cho thành viên.",
-        created_reset_url=str(result.get("reset_path") or ""),
+        notice=notice,
+        created_reset_url=reset_path,
     )
 
 
