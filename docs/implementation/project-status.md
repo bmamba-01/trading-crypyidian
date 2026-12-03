@@ -530,3 +530,7 @@ Thêm `src/trading_bot/admin/qr_svg.py` (pure-Python QR SVG ISO/IEC 18004, khôn
 ### CRY-506 [WP-04G/Task5] — Màn hình Quản trị Thành viên, Lời mời & Đặt lại MFA (`/admin/members`, `/admin/invite`) — 03/12/2026
 
 Thêm `src/trading_bot/admin/members_web_router.py`, `members.html`, `invite_accept.html`, liên kết sidebar chỉ hiển thị cho Owner (`Permission.MEMBER_WRITE`), và `ALLOWED_PUBLIC_ADMIN_PATHS` cho `/admin/invite`. Hỗ trợ đổi role, thu hồi phiên, đặt lại MFA (mã recovery 1 lần), tạo/thu hồi lời mời và kích hoạt tài khoản kèm QR 2FA. Kiểm chứng: `ruff` đạt, unit + Playwright E2E (`test_cry506_members_ui.py`, `test_sec18_route_policy.py`, `test_cry506_members_playwright.py`) **116 passed in 37.19s**.
+
+### Rà soát UI & Playwright E2E Phân tích AI (`/admin/ai-analyses`) — 03/12/2026
+
+Tinh gọn bộ lọc (thêm `Xóa lọc`), chuẩn hóa trạng thái rỗng `role="status"` và cảnh báo lỗi engine/validation `role="alert"` trong `ai_analyses.html`, `ai_analysis_detail.html`, `ai.css`; bổ sung `tests/e2e/test_cry383_ai_analyses_playwright.py`. Kiểm chứng: `ruff` đạt, `test_cry383_ai_analyses_page.py` + `test_cry383_ai_analyses_playwright.py` **11 passed in 4.63s**.

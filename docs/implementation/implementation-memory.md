@@ -8012,3 +8012,12 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - `ruff format --check` & `ruff check` (5 files): đạt (`All checks passed!`).
   - Unit + Playwright E2E (`test_cry506_members_ui.py`, `test_sec18_route_policy.py`, `test_cry506_members_playwright.py`): **116 passed in 37.19s** (0 skipped).
 - **Còn mở:** Không cho `CRY-506`; chuyển `CRY-506` sang `Done`, sẵn sàng tiếp tục `CRY-507` (`WP-04G/Task6` — `/admin/reset-password` & Owner cấp token reset mật khẩu một lần).
+
+### 2026-12-03 — Rà soát UI & Bổ sung Playwright E2E cho Phân tích AI (`/admin/ai-analyses`, `/admin/ai-analyses/{run_id}`)
+
+- **Review UI & cải tiến:**
+  - `src/trading_bot/templates/admin/ai_analyses.html` & `src/trading_bot/static/pages/ai.css`: bổ sung nút `Xóa lọc` (`min-height: 44px`) khi đang lọc chủ đề/kết quả kiểm tra, và chuyển trạng thái rỗng sang khối `.ai-empty[role="status"]` rõ ràng.
+  - `src/trading_bot/templates/admin/ai_analysis_detail.html`: nâng cấp cảnh báo lỗi engine (`run.error`) và lỗi kiểm tra số liệu (`validation_errors`) sang callout có `role="alert"` nổi bật, dễ nhận biết trên cả desktop và mobile.
+- **Kiểm chứng:**
+  - `tests/e2e/test_cry383_ai_analyses_playwright.py`: kiểm thử Playwright end-to-end (danh sách, lọc, xóa lọc, trạng thái rỗng, cảnh báo `role="alert"`, mở khối `<details>` backtest & bối cảnh, responsive 1280px & 360px, 0 lỗi CSP/console).
+  - `ruff format --check` & `ruff check`: đạt; `uv run pytest tests/unit/test_cry383_ai_analyses_page.py tests/e2e/test_cry383_ai_analyses_playwright.py -q`: **11 passed in 4.63s** (0 skipped).
