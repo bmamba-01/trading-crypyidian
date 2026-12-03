@@ -31,6 +31,16 @@
       </div>
     {% endif %}
 
+    {% if created_reset_url %}
+      <div class="ops-alert ops-alert--warning" role="status">
+        <p><strong>Link đặt lại mật khẩu một lần (chỉ hiển thị một lần):</strong></p>
+        <div class="account-secret-row">
+          <code id="created-reset-url" data-copy-value="{{ created_reset_url }}">{{ created_reset_url }}</code>
+          <button type="button" class="btn btn-secondary btn-sm" data-copy-target="created-reset-url">Sao chép link đặt lại</button>
+        </div>
+      </div>
+    {% endif %}
+
     {% if mfa_reset_result %}
       <div class="ops-alert ops-alert--warning" role="status">
         <p><strong>Đã đặt lại MFA thành viên.</strong> Không lộ secret TOTP; hãy gửi mã khôi phục một lần dưới đây cho thành viên:</p>
@@ -100,6 +110,21 @@
                           Đã xác minh danh tính thành viên
                         </label>
                         <button type="submit" class="btn btn-warning btn-sm">Xác nhận đặt lại MFA</button>
+                      </form>
+                    </details>
+                    <details class="account-perms-details">
+                      <summary class="account-perms-summary">Cấp mã đặt lại mật khẩu</summary>
+                      <form method="post" action="/admin/members/{{ m.membership_id }}/password-reset-token" class="ops-form account-form">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                        <div class="ops-field">
+                          <label for="pw-reset-pass-{{ m.membership_id }}">Mật khẩu Owner</label>
+                          <input id="pw-reset-pass-{{ m.membership_id }}" name="current_password" type="password" required>
+                        </div>
+                        <div class="ops-field">
+                          <label for="pw-reset-reason-{{ m.membership_id }}">Lý do cấp mã đặt lại</label>
+                          <input id="pw-reset-reason-{{ m.membership_id }}" name="reason" minlength="5" maxlength="500" required placeholder="Thành viên quên mật khẩu">
+                        </div>
+                        <button type="submit" class="btn btn-secondary btn-sm">Tạo mã đặt lại 1 lần</button>
                       </form>
                     </details>
                   </td>

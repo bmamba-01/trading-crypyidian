@@ -182,6 +182,7 @@ from trading_bot.auth.account_security_router import router as account_security_
 from trading_bot.auth.action_challenge import ActionChallengeService
 from trading_bot.auth.cookies import session_cookie_name
 from trading_bot.auth.mfa_recovery import AccountSecurityService
+from trading_bot.auth.password_reset import PasswordResetService
 from trading_bot.auth.route_policy import assert_all_routes_have_policy, public_route
 from trading_bot.auth.router import router as auth_router
 from trading_bot.auth.security import LoginRateLimiter, TestModeTotpManager
@@ -442,6 +443,15 @@ def create_app(
                     totp=totp_manager,
                 )
                 if active_session_factory is not None and active_secret_provider is not None
+                else None
+            )
+            application.state.password_reset_service = (
+                PasswordResetService(
+                    active_session_factory,
+                    secret_provider=active_secret_provider,
+                    totp=totp_manager,
+                )
+                if active_session_factory is not None
                 else None
             )
             action_challenge_service = (

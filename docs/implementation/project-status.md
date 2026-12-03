@@ -530,3 +530,7 @@ Thêm `src/trading_bot/admin/qr_svg.py` (pure-Python QR SVG ISO/IEC 18004, khôn
 ### CRY-506 [WP-04G/Task5] — Màn hình Quản trị Thành viên, Lời mời & Đặt lại MFA (`/admin/members`, `/admin/invite`) — 03/12/2026
 
 Thêm `src/trading_bot/admin/members_web_router.py`, `members.html`, `invite_accept.html`, liên kết sidebar chỉ hiển thị cho Owner (`Permission.MEMBER_WRITE`), và `ALLOWED_PUBLIC_ADMIN_PATHS` cho `/admin/invite`. Hỗ trợ đổi role, thu hồi phiên, đặt lại MFA (mã recovery 1 lần), tạo/thu hồi lời mời và kích hoạt tài khoản kèm QR 2FA. Kiểm chứng: `ruff` đạt, unit + Playwright E2E (`test_cry506_members_ui.py`, `test_sec18_route_policy.py`, `test_cry506_members_playwright.py`) **116 passed in 37.19s**.
+
+### CRY-507 [WP-04G/Task6] — Luồng đặt lại mật khẩu có kiểm soát từ Owner (`/admin/reset-password`) — 03/12/2026
+
+Thêm migration `s2b3c4d5e6f7_cry507_password_reset_token.py` (RLS + `crypidian_admin_web` grants), `PasswordResetService` (`src/trading_bot/auth/password_reset.py`), endpoint `POST /admin/members/{membership_id}/password-reset-token` (Owner-only), và public `GET/POST /admin/reset-password` (`ALLOWED_PUBLIC_ADMIN_PATHS`, `CsrfMode.LOGIN_COOKIE`, rate limit, kiểm tra TOTP nếu có, thu hồi mọi phiên cũ). Kiểm chứng: `ruff` & `mypy` (`password_reset.py`) đạt, unit + Playwright E2E (`test_cry507_reset_password.py`, `test_cry506_members_ui.py`, `test_sec18_route_policy.py`, `test_observability_redaction.py`, `test_cry507_reset_password_playwright.py`) **124 passed in 34.90s** (0 skipped). Hoàn tất Epic `CRY-501` (`WP-04G`).

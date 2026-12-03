@@ -8012,3 +8012,14 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - `ruff format --check` & `ruff check` (5 files): đạt (`All checks passed!`).
   - Unit + Playwright E2E (`test_cry506_members_ui.py`, `test_sec18_route_policy.py`, `test_cry506_members_playwright.py`): **116 passed in 37.19s** (0 skipped).
 - **Còn mở:** Không cho `CRY-506`; chuyển `CRY-506` sang `Done`, sẵn sàng tiếp tục `CRY-507` (`WP-04G/Task6` — `/admin/reset-password` & Owner cấp token reset mật khẩu một lần).
+
+### 2026-12-03 — CRY-507 [WP-04G/Task6]: Luồng đặt lại mật khẩu có kiểm soát từ Owner (`/admin/reset-password`)
+
+- **Bối cảnh & Quyết định:**
+  - `migrations/versions/s2b3c4d5e6f7_cry507_password_reset_token.py`, `src/trading_bot/adapters/database/models/entities.py` (`PasswordResetToken`): thêm bảng `password_reset_token` với `ENABLE`/`FORCE ROW LEVEL SECURITY`, policy `password_reset_token_workspace_isolation`, thu hồi quyền `crypidian_app` và chỉ cấp `SELECT, INSERT, UPDATE (used_at)` cho `crypidian_admin_web`.
+  - `src/trading_bot/auth/password_reset.py` (`PasswordResetService`, gắn `application.state.password_reset_service` trong `app.py`): Owner có MFA gần đây + xác nhận mật khẩu Owner để cấp token đặt lại 1 lần (hash SHA-256 + `expires_at` mặc định 20 phút, audit event `PASSWORD_RESET_TOKEN_ISSUED`); thành viên dùng token (+ TOTP nếu đang bật 2FA) đặt mật khẩu mới ≥ 14 ký tự theo `validate_password_policy`, đánh dấu `used_at` chống tái sử dụng và thu hồi toàn bộ phiên cũ (`PASSWORD_RESET_COMPLETED`).
+  - `src/trading_bot/auth/route_policy.py`, `src/trading_bot/admin/members_web_router.py`, `src/trading_bot/templates/admin/login.html`, `src/trading_bot/templates/admin/members.html`, `src/trading_bot/templates/admin/reset_password.html`: thêm `POST /admin/members/{membership_id}/password-reset-token` (Owner-only `Permission.MEMBER_WRITE`) và public `GET/POST /admin/reset-password` (`CsrfMode.LOGIN_COOKIE`, rate limit, `Cache-Control: no-store`, `Referrer-Policy: no-referrer`).
+- **Kiểm chứng cuối:**
+  - `ruff format --check` & `ruff check` (9 Python files): đạt (`All checks passed!`); `mypy src/trading_bot/auth/password_reset.py`: đạt (`Success: no issues found in 1 source file`).
+  - Unit + Playwright E2E (`test_cry507_reset_password.py`, `test_cry506_members_ui.py`, `test_sec18_route_policy.py`, `test_observability_redaction.py`, `test_cry507_reset_password_playwright.py`): **124 passed in 34.90s** (0 skipped).
+- **Còn mở:** Không; hoàn tất toàn bộ Epic `CRY-501` (`WP-04G`: `CRY-502`..`CRY-507`).
