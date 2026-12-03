@@ -538,3 +538,7 @@ Tinh gọn bộ lọc (thêm `Xóa lọc`), chuẩn hóa trạng thái rỗng `r
 ### CRY-507 [WP-04G/Task6] — Luồng đặt lại mật khẩu có kiểm soát từ Owner (`/admin/reset-password`) — 03/12/2026
 
 Thêm migration `s2b3c4d5e6f7_cry507_password_reset_token.py` (RLS + `crypidian_admin_web` grants), `PasswordResetService` (`src/trading_bot/auth/password_reset.py`), endpoint `POST /admin/members/{membership_id}/password-reset-token` (Owner-only), và public `GET/POST /admin/reset-password` (`ALLOWED_PUBLIC_ADMIN_PATHS`, `CsrfMode.LOGIN_COOKIE`, rate limit, kiểm tra TOTP nếu có, thu hồi mọi phiên cũ). Kiểm chứng: `ruff` & `mypy` (`password_reset.py`) đạt, unit + Playwright E2E (`test_cry507_reset_password.py`, `test_cry506_members_ui.py`, `test_sec18_route_policy.py`, `test_observability_redaction.py`, `test_cry507_reset_password_playwright.py`) **124 passed in 34.90s** (0 skipped). Hoàn tất Epic `CRY-501` (`WP-04G`).
+
+### CRY-508 [WP-04G/GAP] — Không phát lại POST khi tải lại trang recovery codes — 03/12/2026
+
+Thêm same-origin `fetch` cho form recovery codes trong `static/account.js`; thay section bằng response `no-store` nhưng giữ URL GET, tắt submit trùng, không tự retry khi network lỗi và xóa plaintext khi `pagehide`. Playwright xác nhận một POST duy nhất sau khi tạo và reload, plaintext không xuất hiện lại. Unit + Playwright tài khoản/thành viên, Ruff, Node syntax, `git diff --check` đạt; `alembic heads` vẫn `s2b3c4d5e6f7`, không có migration mới. Đang chờ merge PR.

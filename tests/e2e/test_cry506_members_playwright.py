@@ -194,7 +194,9 @@ def test_owner_members_invite_accept_and_mfa_reset_playwright() -> None:
 
             # Owner reset MFA thành viên.
             page.get_by_text("Đặt lại MFA", exact=True).click()
-            page.get_by_label("Mật khẩu Owner").fill("OwnerStrong#2026")
+            page.locator('form[action$="/mfa-reset"]').get_by_label("Mật khẩu Owner").fill(
+                "OwnerStrong#2026"
+            )
             page.get_by_label("Lý do đặt lại MFA").fill("Thành viên mất điện thoại")
             page.get_by_label("Đã xác minh danh tính thành viên").check()
             page.get_by_role("button", name="Xác nhận đặt lại MFA").click()
