@@ -7941,3 +7941,18 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
 - **Kết quả:** test output command RED **1 failed** (thiếu lệnh log), GREEN **1 passed**; Compose E2E **1 passed/0 skipped**. Lượt xác minh gộp `uv run pytest tests/unit/test_setup_local.py tests/unit/test_sec44_45_46_supply_chain_and_containers.py::test_prepare_local_secrets_enforces_0700_dir_and_0600_files_including_existing tests/e2e/test_local_setup.py -q -rs --tb=short` → **18 passed/47.53s/0 skipped**. Ruff check/format, mypy và `git diff --check` đạt.
 - **Giới hạn:** không đổi migration, schema hay cấu hình PAPER; marker chỉ là bảng tạm trong DB test và đã được drop trước schema drift check. Không còn Minor trong code review.
 - **Đọc lại:** đối chiếu mục này với test output cuối, E2E probe, plan/spec, README và `project-status.md`; lệnh stop giữ volume và điều kiện không seed Owner đã được ghi đúng.
+
+
+### 2026-12-03 — CRY-500 [SEC-21/GAP]: Đồng bộ UI `/admin/flatten/preview`, `/admin/bots/{id}/enable` và E2E `test_admin_web_workflows.py` với `approval_id` SEC-21
+
+- **Nguyên nhân:** Sau khi bật maker-checker `SEC-21`, `flatten_all.py:258-262` và `bot_operations.py:401-420` đều bắt buộc `approval_id` (trả `ApprovalError(409, "APPROVAL_REQUIRED")` nếu thiếu). Trên giao diện, `templates/admin/flatten_preview.html` và `templates/admin/bot_detail.html` (form `/enable`) chưa có ô nhập `approval_id`; đồng thời `enable_bot_form` trong `src/trading_bot/admin/web_router.py:2806` chưa đọc `approval_id` và chưa bắt `ApprovalError` (gây lỗi `500` thay vì `409`).
+- **Quyết định & thay đổi:**
+  - `src/trading_bot/templates/admin/flatten_preview.html`: thêm thuộc tính `data-preview-id`, `data-preview-hash`, `data-snapshot-hash`, `data-idempotency-key` lên form và thêm trường nhập `Mã phê duyệt (approval_id)` (`name="approval_id"`, không đặt `required` HTML5 để server trả `409` rõ ràng khi thiếu).
+  - `src/trading_bot/templates/admin/bot_detail.html`: thêm trường nhập `Mã phê duyệt (approval_id)` (`name="approval_id"`) vào form `POST /admin/bots/{{ bot.id }}/enable`.
+  - `src/trading_bot/admin/web_router.py`: cập nhật `enable_bot_form` đọc `approval_id` (parse `UUID`, trả `422` nếu sai định dạng), truyền sang `enable_bot(..., approval_id=approval_id)` và bắt `ApprovalError` chuyển thành `AdminHTTPException` (`409`).
+  - `tests/e2e/test_admin_web_workflows.py`: thêm helper probe `_seed_approved_request` + `mb07b_flatten_approval_seed` + `mb07b_bot_enable_approval_seed` (tạo request bằng `owner`, duyệt bằng `risk_admin` qua `ApprovalService`), kiểm chứng `409` khi thiếu `approval_id` ở `/admin/flatten/confirm`, sau đó điền `approval_id` cho cả flatten confirm và enable bot sau đối soát.
+- **Kiểm chứng:**
+  - `uv run ruff check src/trading_bot/admin/web_router.py tests/e2e/test_admin_web_workflows.py` & `uv run ruff format --check ...`: đạt.
+  - `uv run pytest tests/unit/test_admin_ops_pages.py -q`: **12 passed in 3.77s**.
+  - `uv run pytest tests/e2e/test_admin_web_workflows.py -q`: **7 passed in 945.38s (0:15:45), 0 skipped**.
+- **Còn mở:** Không cho `CRY-500`; chuyển `CRY-500` sang `Done`.

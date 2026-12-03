@@ -506,3 +506,7 @@ Cập nhật `src/trading_bot/static/pages/bots.css` bổ sung rule `@media (max
 ### CRY-499 [WP-04/GAP] — Xử lý `Origin: null` cho form HTML kèm `Referrer-Policy: no-referrer` — 03/12/2026
 
 Cập nhật `verify_request_origin(..., allow_null_origin=False)` trong `src/trading_bot/auth/dependencies.py` và bật `allow_null_origin=True` riêng cho `_verify_form_csrf` trong `src/trading_bot/admin/web_router.py` (giữ nguyên từ chối `Origin: null` ở API JSON `require_csrf`, vẫn bắt buộc `csrf_token` 256-bit + `SameSite=Strict` + `Sec-Fetch-Site` ở form HTML). Kiểm chứng: `ruff` & `mypy` đạt, `test_sec28_origin_and_csrf.py` **3 passed/1.45s**, `POST /admin/bots/{bot_id}/pause` trong `test_admin_web_workflows.py` đã trả `303`.
+
+### CRY-500 [SEC-21/GAP] — Đồng bộ UI & E2E `/admin/flatten/preview` và `/admin/bots/{id}/enable` với `approval_id` — 03/12/2026
+
+Bổ sung trường `approval_id` vào `src/trading_bot/templates/admin/flatten_preview.html` và `src/trading_bot/templates/admin/bot_detail.html` (form `/enable`), cập nhật `enable_bot_form` trong `src/trading_bot/admin/web_router.py` để parse `approval_id` và bắt `ApprovalError` (`409`), đồng thời cập nhật `tests/e2e/test_admin_web_workflows.py` kiểm chứng chặn `409` khi thiếu `approval_id` và luồng duyệt hai người (`owner` -> `risk_admin`) cho cả flatten confirm lẫn enable bot. Kiểm chứng: `ruff` đạt, `test_admin_ops_pages.py` **12 passed/3.77s**, toàn bộ Playwright E2E `tests/e2e/test_admin_web_workflows.py` **7 passed/945.38s/0 skipped**.

@@ -116,6 +116,101 @@ def mb07b_ui_report_grant():
     return {"granted": True}
 PHASES["mb07b_ui_report_grant"] = mb07b_ui_report_grant
 
+def _seed_approved_request(
+    *, action, subject_type, subject_id, payload, request_reason, decision_reason
+):
+    import asyncio as _asyncio
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from trading_bot.admin.approval_service import ApprovalService, ApprovalTarget
+    from trading_bot.auth.policy import Principal, Role
+    from trading_bot.domain.approvals import ApprovalDecision
+
+    workspace = _ws("main")
+    workspace_id = UUID(workspace["workspace"])
+    owner_member_id = UUID(workspace["members"]["owner"])
+    risk_member_id = UUID(workspace["members"]["risk_admin"])
+
+    with _connect() as connection:
+        rows = connection.execute(
+            "SELECT id, user_id FROM user_membership WHERE workspace_id=%s AND id = ANY(%s)",
+            (workspace_id, [owner_member_id, risk_member_id]),
+        ).fetchall()
+    user_by_member = {row[0]: row[1] for row in rows}
+    now = datetime.now(UTC)
+    owner_principal = Principal(
+        user_id=user_by_member[owner_member_id],
+        membership_id=owner_member_id,
+        workspace_id=workspace_id,
+        roles=frozenset({Role.OWNER}),
+        mfa_verified_at=now,
+    )
+    risk_principal = Principal(
+        user_id=user_by_member[risk_member_id],
+        membership_id=risk_member_id,
+        workspace_id=workspace_id,
+        roles=frozenset({Role.RISK_ADMIN}),
+        mfa_verified_at=now,
+    )
+
+    async def _run() -> str:
+        engine = _engine(pool=4)
+        sessions = async_sessionmaker(engine, expire_on_commit=False)
+        try:
+            service = ApprovalService(sessions, require_step_up=False)
+            target = ApprovalTarget(
+                action=action,
+                subject_type=subject_type,
+                subject_id=subject_id,
+                payload=payload,
+            )
+            created = await service.create_request(owner_principal, target, request_reason)
+            decided = await service.decide_request(
+                risk_principal,
+                created.id,
+                ApprovalDecision.APPROVE,
+                decision_reason,
+            )
+            return str(decided.id)
+        finally:
+            await engine.dispose()
+
+    return {"approval_id": _asyncio.run(_run())}
+
+def mb07b_flatten_approval_seed():
+    from trading_bot.domain.approvals import ACTION_WORKSPACE_FLATTEN_CONFIRM
+
+    preview_id = UUID(STATE["approval_preview_id"])
+    return _seed_approved_request(
+        action=ACTION_WORKSPACE_FLATTEN_CONFIRM,
+        subject_type="flatten_preview",
+        subject_id=preview_id,
+        payload={
+            "preview_id": str(preview_id),
+            "preview_hash": str(STATE["approval_preview_hash"]),
+            "snapshot_hash": str(STATE["approval_snapshot_hash"]),
+            "idempotency_key": str(STATE["approval_idempotency_key"]),
+        },
+        request_reason="Duyệt flatten trong E2E admin web",
+        decision_reason="Risk Admin duyệt flatten trong E2E admin web",
+    )
+PHASES["mb07b_flatten_approval_seed"] = mb07b_flatten_approval_seed
+
+def mb07b_bot_enable_approval_seed():
+    from trading_bot.domain.approvals import ACTION_BOT_ENABLE
+
+    bot_id = UUID(STATE["approval_bot_id"])
+    return _seed_approved_request(
+        action=ACTION_BOT_ENABLE,
+        subject_type="bot_instance",
+        subject_id=bot_id,
+        payload={"bot_id": str(bot_id)},
+        request_reason="Duyệt bật lại bot trong E2E admin web",
+        decision_reason="Risk Admin duyệt bật lại bot trong E2E admin web",
+    )
+PHASES["mb07b_bot_enable_approval_seed"] = mb07b_bot_enable_approval_seed
+
 def ai3_proposal_seed():
     # AI-3: kết quả backtest đề xuất AI cho bot "a", bản gốc khớp cấu hình đang publish.
     import json as _json
@@ -487,6 +582,42 @@ def test_admin_browser_session_navigation_accessibility_and_telegram_link(
             browser_page.get_by_role("heading", name="Rà soát đóng toàn bộ vị thế mô phỏng")
         ).to_be_visible()
 
+        # SEC-21: thiếu approval_id phải bị chặn với 409 (APPROVAL_REQUIRED).
+        with browser_page.expect_response(
+            lambda response: (
+                response.request.method == "POST"
+                and response.url.endswith("/admin/flatten/confirm")
+            )
+        ) as missing_approval_info:
+            browser_page.get_by_role("button", name="Xác nhận đóng toàn bộ").press("Enter")
+        assert missing_approval_info.value.status == 409
+        expect(browser_page.get_by_role("main")).to_contain_text("Mã phản hồi: 409")
+
+        # Tạo preview mới, tạo & duyệt approval_id (owner -> risk_admin), rồi xác nhận.
+        harness.probe("mb07b_seed_fresh_mark", "migrator")
+        browser_page.goto(f"{base_url}/admin/flatten", wait_until="networkidle")
+        browser_page.get_by_label("Lý do", exact=True).fill(
+            "Kiểm thử preview PAPER bằng trình duyệt"
+        )
+        with browser_page.expect_response(
+            lambda response: (
+                response.request.method == "POST"
+                and response.url.endswith("/admin/flatten/preview")
+            )
+        ) as approved_preview_response_info:
+            browser_page.get_by_role("button", name="Xem trước").press("Enter")
+        assert approved_preview_response_info.value.status == 200
+        confirm_form = browser_page.locator('form[action="/admin/flatten/confirm"]')
+        approval_result = harness.probe(
+            "mb07b_flatten_approval_seed",
+            "migrator",
+            approval_preview_id=confirm_form.get_attribute("data-preview-id"),
+            approval_preview_hash=confirm_form.get_attribute("data-preview-hash"),
+            approval_snapshot_hash=confirm_form.get_attribute("data-snapshot-hash"),
+            approval_idempotency_key=confirm_form.get_attribute("data-idempotency-key"),
+        )
+        browser_page.get_by_label("Mã phê duyệt (approval_id)").fill(approval_result["approval_id"])
+
         with browser_page.expect_response(
             lambda response: (
                 response.request.method == "POST"
@@ -800,7 +931,13 @@ def test_admin_browser_session_navigation_accessibility_and_telegram_link(
         assert publish_response_info.value.status == 303
         expect(browser_page.get_by_role("button", name="Bật bot sau đối soát")).to_be_visible()
 
+        enable_approval = harness.probe(
+            "mb07b_bot_enable_approval_seed",
+            "migrator",
+            approval_bot_id=bot_id,
+        )
         browser_page.get_by_label("Lý do bật lại bot").fill("Đã publish và đối soát runtime")
+        browser_page.get_by_label("Mã phê duyệt (approval_id)").fill(enable_approval["approval_id"])
         with browser_page.expect_response(
             lambda response: (
                 response.request.method == "POST"

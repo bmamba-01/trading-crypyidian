@@ -2814,9 +2814,20 @@ async def enable_bot_form(
     reason = values.get("reason", "").strip()
     if not 1 <= len(reason) <= 500:
         raise HTTPException(status_code=422, detail="Lý do cần từ 1 đến 500 ký tự.")
+    raw_approval_id = (values.get("approval_id") or "").strip()
+    approval_id: UUID | None = None
+    if raw_approval_id:
+        try:
+            approval_id = UUID(raw_approval_id)
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail="Mã phê duyệt không hợp lệ.") from error
     try:
         with http_step_up_scope(request, form_values=values):
-            await _operations(request, identity).enable_bot(bot_id, reason)
+            await _operations(request, identity).enable_bot(bot_id, reason, approval_id=approval_id)
+    except ApprovalError as error:
+        raise AdminHTTPException(
+            error.status_code, error.message, reason_code=error.code
+        ) from error
     except ActionChallengeError as error:
         raise HTTPException(status_code=error.status_code, detail=error.message) from error
     except BotRuntimeControlError as error:

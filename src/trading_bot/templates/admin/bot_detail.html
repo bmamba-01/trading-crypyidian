@@ -416,8 +416,10 @@
     <form method="post" action="/admin/bots/{{ bot.id }}/enable" class="bot-action-form">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <label for="enable-reason">Lý do bật lại bot</label>
+      <input id="enable-reason" name="reason" maxlength="500" required placeholder="Nhập lý do bật lại bot sau đối soát..." autocomplete="off">
+      <label for="enable-approval-id">Mã phê duyệt (approval_id)</label>
       <div class="bot-action-row">
-        <input id="enable-reason" name="reason" maxlength="500" required placeholder="Nhập lý do bật lại bot sau đối soát..." autocomplete="off">
+        <input id="enable-approval-id" name="approval_id" maxlength="64" autocomplete="off" spellcheck="false" placeholder="UUID yêu cầu phê duyệt đã được duyệt">
         <button type="submit" class="btn btn-primary">{{ ico("play") }}Bật bot sau đối soát</button>
       </div>
     </form>

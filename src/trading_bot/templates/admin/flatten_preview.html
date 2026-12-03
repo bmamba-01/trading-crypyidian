@@ -123,7 +123,16 @@
         </ul>
       </div>
     </div>
-    <form method="post" action="/admin/flatten/confirm" class="ops-form" data-ops-submit-once>
+    <form
+      method="post"
+      action="/admin/flatten/confirm"
+      class="ops-form"
+      data-ops-submit-once
+      data-preview-id="{{ preview.preview_id }}"
+      data-preview-hash="{{ preview.preview_hash }}"
+      data-snapshot-hash="{{ preview.snapshot_hash }}"
+      data-idempotency-key="{{ idempotency_key }}"
+    >
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <input type="hidden" name="preview_id" value="{{ preview.preview_id }}">
       <input type="hidden" name="preview_hash" value="{{ preview.preview_hash }}">
@@ -131,6 +140,9 @@
       <label for="confirm-reason">Lý do xác nhận</label>
       <input id="confirm-reason" name="reason" value="{{ reason }}" maxlength="500" required aria-describedby="confirm-reason-hint">
       <p id="confirm-reason-hint" class="ops-hint">Điền sẵn từ bước 1; sửa nếu cần. Bấm một lần — gửi lại cùng biểu mẫu dùng cùng khóa chống trùng nên không tạo thao tác thứ hai.</p>
+      <label for="confirm-approval-id">Mã phê duyệt (approval_id)</label>
+      <input id="confirm-approval-id" name="approval_id" value="{{ approval_id or '' }}" maxlength="64" autocomplete="off" spellcheck="false" placeholder="UUID yêu cầu phê duyệt đã được duyệt" aria-describedby="confirm-approval-hint">
+      <p id="confirm-approval-hint" class="ops-hint">Bắt buộc theo cơ chế phê duyệt hai người (SEC-21) cho bản xem trước này trước khi xác nhận đóng toàn bộ.</p>
       <div class="ops-actions">
         <button type="submit" class="btn btn-danger">
           <svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/></svg>Xác nhận đóng toàn bộ
