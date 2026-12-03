@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from trading_bot.admin.web_router import AdminHTMLRoute, _templates
+from trading_bot.admin.web_router import AdminHTMLRoute, _templates, issue_admin_csrf_token
 from trading_bot.application.outbox import UnitOfWork
 from trading_bot.application.owner_notifications import (
     DELIVERY_STATUSES,
@@ -188,6 +188,7 @@ async def admin_owner_notifications_page(
         name="admin/notifications.html",
         context={
             "identity": identity,
+            "csrf_token": await issue_admin_csrf_token(request),
             "items": [item.to_dict() for item in page.items],
             "next_cursor": page.next_cursor,
             "limit": limit,
@@ -238,6 +239,7 @@ async def admin_owner_notification_detail_page(
         name="admin/notification_detail.html",
         context={
             "identity": identity,
+            "csrf_token": await issue_admin_csrf_token(request),
             "item": item.to_dict(),
             "category_labels": _CATEGORY_LABELS_VI,
             "status_labels": _DELIVERY_STATUS_LABELS_VI,

@@ -17,7 +17,7 @@ from trading_bot.adapters.database.repositories.learning_scoring_deployments imp
     ScorerDeploymentRightsUnavailable,
 )
 from trading_bot.admin.learning_paper_performance_router import paper_bot_options
-from trading_bot.admin.web_router import _admin_service, _templates
+from trading_bot.admin.web_router import _admin_service, _templates, issue_admin_csrf_token
 from trading_bot.auth.bot_policy import BotPermission
 from trading_bot.auth.policy import Permission, authorize
 from trading_bot.auth.route_policy import BotScopePolicy, permission_route
@@ -147,6 +147,7 @@ async def learning_scorer_model_card_page(
         name="admin/learning_scorer_model_card.html",
         context={
             "identity": identity,
+            "csrf_token": await issue_admin_csrf_token(request),
             "report": report,
             "deployment": deployment_snapshot,
             "deployment_unavailable": deployment_unavailable,

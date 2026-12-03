@@ -88,7 +88,16 @@
           <div class="header-actions">
             {% if identity %}
               <div class="user-info">
-                <span class="user-email" aria-label="Tài khoản đăng nhập">{{ identity.email }}</span>
+                <a class="user-email user-account-link" href="/admin/account" aria-label="Tài khoản và bảo mật ({{ identity.email }})" title="Tài khoản và bảo mật">{{ identity.email }}</a>
+                {% if csrf_token %}
+                  <form method="post" action="/admin/logout" class="topbar-logout-form">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                    <button type="submit" class="topbar-logout-btn" aria-label="Đăng xuất" title="Đăng xuất">
+                      <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+                      <span class="topbar-logout-btn__label">Đăng xuất</span>
+                    </button>
+                  </form>
+                {% endif %}
               </div>
             {% endif %}
             {#- Công tắc kiểu iOS: bật = giao diện tối; theme-toggle.js đồng bộ aria-checked. -#}

@@ -7956,3 +7956,16 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - `uv run pytest tests/unit/test_admin_ops_pages.py -q`: **12 passed in 3.77s**.
   - `uv run pytest tests/e2e/test_admin_web_workflows.py -q`: **7 passed in 945.38s (0:15:45), 0 skipped**.
 - **Còn mở:** Không cho `CRY-500`; chuyển `CRY-500` sang `Done`.
+
+### 2026-12-03 — CRY-502 [WP-04G/Task1]: Nút Đăng xuất (`POST /admin/logout`) & Link Tài khoản trên Topbar Admin Web
+
+- **Bối cảnh & Quyết định:**
+  - `src/trading_bot/auth/route_policy.py` quy định `RouteAccess.AUTHENTICATED` chỉ dành cho `/api/v1/auth/*`; do đó `POST /admin/logout` sử dụng `permission_route(Permission.WORKSPACE_READ, csrf=CsrfMode.FORM)` (cả 5 role đều có `Permission.WORKSPACE_READ`).
+  - `src/trading_bot/admin/web_router.py`: thêm `issue_admin_csrf_token(request)` (trả `""` an toàn khi stub test không gắn `auth_service`) và `POST /logout` (`logout_form`) kiểm tra `_verify_form_csrf`, gọi `AuthService.logout`, xóa cookie qua `clear_session_cookie`, trả `303` về `/admin/login` với `Cache-Control: no-store`.
+  - Bổ sung `csrf_token` vào các trang HTML chưa cấp (`live_monitor_router.py`, `owner_notifications_router.py`, `learning_scorer_model_card_router.py`, và 6 route trong `web_router.py`).
+  - `src/trading_bot/templates/admin/base.html` & `src/trading_bot/static/admin.css`: biến email thành liên kết `a.user-account-link` tới `/admin/account` và thêm form nút `Đăng xuất` (`min-height: 44px`, trên mobile `< 640px` ẩn chữ bằng `.topbar-logout-btn__label` để vừa chiều rộng `360px` không tràn ngang).
+  - `tests/unit/test_admin_ops_pages.py:164`: giới hạn kiểm tra đếm `<button type="submit">` trong `<main>...</main>` vì topbar đã có nút `Đăng xuất`.
+- **Kiểm chứng cuối:**
+  - `ruff format --check` & `ruff check` (7 files): đạt (`7 files already formatted`, `All checks passed!`).
+  - Unit + Playwright E2E (`test_cry502_admin_logout.py`, `test_admin_web_views.py`, `test_admin_ops_pages.py`, `test_sec18_route_policy.py`, `test_cry502_admin_logout_playwright.py`, `test_sec21_approval_inbox_playwright.py`): **164 passed in 52.61s** (0 skipped).
+- **Còn mở:** Không cho `CRY-502`; chuyển `CRY-502` sang `Done`, tiếp tục `CRY-503` (`WP-04G/Task2`).

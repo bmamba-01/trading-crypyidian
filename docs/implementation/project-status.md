@@ -510,3 +510,7 @@ Cập nhật `verify_request_origin(..., allow_null_origin=False)` trong `src/tr
 ### CRY-500 [SEC-21/GAP] — Đồng bộ UI & E2E `/admin/flatten/preview` và `/admin/bots/{id}/enable` với `approval_id` — 03/12/2026
 
 Bổ sung trường `approval_id` vào `src/trading_bot/templates/admin/flatten_preview.html` và `src/trading_bot/templates/admin/bot_detail.html` (form `/enable`), cập nhật `enable_bot_form` trong `src/trading_bot/admin/web_router.py` để parse `approval_id` và bắt `ApprovalError` (`409`), đồng thời cập nhật `tests/e2e/test_admin_web_workflows.py` kiểm chứng chặn `409` khi thiếu `approval_id` và luồng duyệt hai người (`owner` -> `risk_admin`) cho cả flatten confirm lẫn enable bot. Kiểm chứng: `ruff` đạt, `test_admin_ops_pages.py` **12 passed/3.77s**, toàn bộ Playwright E2E `tests/e2e/test_admin_web_workflows.py` **7 passed/945.38s/0 skipped**.
+
+### CRY-502 [WP-04G/Task1] — Nút Đăng xuất (`POST /admin/logout`) & Link Tài khoản trên Topbar — 03/12/2026
+
+Thêm `POST /admin/logout` (`permission_route(Permission.WORKSPACE_READ, csrf=CsrfMode.FORM)`), helper `issue_admin_csrf_token(request)` cấp CSRF token cho mọi trang HTML Admin Web, nút `Đăng xuất` + liên kết `/admin/account` trong `base.html` & `admin.css` (touch-target `>= 44px`, responsive `360px` không tràn ngang). Kiểm chứng: `ruff` đạt, unit + Playwright E2E (`test_cry502_admin_logout.py`, `test_admin_web_views.py`, `test_admin_ops_pages.py`, `test_sec18_route_policy.py`, `test_cry502_admin_logout_playwright.py`, `test_sec21_approval_inbox_playwright.py`) **164 passed in 52.61s**.

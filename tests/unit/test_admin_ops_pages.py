@@ -161,7 +161,10 @@ def test_flatten_start_page_shows_step_one_irreversible_warning_and_mfa_window()
     # Cửa sổ MFA lấy từ principal thật, không bịa thời điểm.
     assert 'data-ops-mfa-at="2026-11-14T06:13:00+00:00"' in html
     assert ">14/11 13:13<" in html
-    assert len(re.findall(r"<button\b[^>]*type=\"submit\"", html)) == 1
+    main_match = re.search(r"<main\b.*</main>", html, re.S)
+    assert main_match is not None
+    assert len(re.findall(r"<button\b[^>]*type=\"submit\"", main_match.group(0))) == 1
+    assert 'action="/admin/logout"' in html
 
 
 def test_flatten_preview_renders_single_table_with_coin_chips_and_precise_quantity() -> None:
