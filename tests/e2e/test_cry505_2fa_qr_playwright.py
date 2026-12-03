@@ -7,6 +7,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from pathlib import Path
 from uuid import UUID, uuid4
 
 import pyotp
@@ -70,6 +71,7 @@ class _StubSecurityService:
     pending_factor_id: UUID = field(default_factory=uuid4)
     pending_secret: str = field(default_factory=pyotp.random_base32)
     activated: bool = False
+    recovery_code_generation_calls: int = 0
 
     async def recovery_code_status(self, principal: Principal) -> dict[str, int]:
         del principal
@@ -109,6 +111,7 @@ class _StubSecurityService:
         del principal
         if current_password != "StrongPass#2026":
             raise AccountSecurityError(401, "INVALID_PASSWORD", "Mật khẩu hiện tại không đúng.")
+        self.recovery_code_generation_calls += 1
         return {"recovery_codes": [f"REC-000{i}-AB" for i in range(1, 9)], "count": 8}
 
 
@@ -140,13 +143,14 @@ def _start_server() -> tuple[str, uvicorn.Server, threading.Thread, _StubSecurit
     return f"http://127.0.0.1:{port}", server, thread, sec_service
 
 
-def test_account_2fa_qr_svg_and_recovery_codes_playwright() -> None:
+def test_account_2fa_qr_svg_and_recovery_codes_playwright(tmp_path: Path) -> None:
     """Kiểm tra luồng xoay TOTP (QR SVG nội bộ + xác nhận pyotp) và tạo lại recovery codes."""
     base_url, server, thread, sec_service = _start_server()
     try:
         with sync_playwright() as pw:
             browser = pw.chromium.launch()
             context = browser.new_context(viewport={"width": 360, "height": 720})
+            context.grant_permissions(["clipboard-read", "clipboard-write"])
             context.add_cookies(
                 [
                     {
@@ -183,13 +187,46 @@ def test_account_2fa_qr_svg_and_recovery_codes_playwright() -> None:
             page.get_by_label("Mật khẩu hiện tại (để tạo lại bộ mã khôi phục)").fill(
                 "StrongPass#2026"
             )
+            recovery_post_requests: list[str] = []
+
+            def record_recovery_request(request: object) -> None:
+                if getattr(request, "method", None) == "POST" and str(
+                    getattr(request, "url", "")
+                ).endswith("/admin/account/recovery-codes/regenerate"):
+                    recovery_post_requests.append(str(request.url))
+
+            page.on("request", record_recovery_request)
             page.get_by_role("button", name="Tạo lại bộ mã khôi phục").click()
+            expect(page).to_have_url(f"{base_url}/admin/account?totp_rotated=1")
             expect(page.locator("#recovery-codes-list")).to_be_visible()
             assert "REC-0001-AB" in page.locator("#recovery-codes-list").inner_text()
+            recovery_codes = page.locator("#recovery-codes-list li").all_text_contents()
+            assert sec_service.recovery_code_generation_calls == 1
+            assert len(recovery_post_requests) == 1
             copy_btn = page.get_by_role("button", name="Sao chép tất cả")
             copy_box = copy_btn.bounding_box()
             assert copy_box is not None
             assert copy_box["height"] >= 44.0
+            copy_btn.click()
+            expect(page.get_by_role("button", name="Đã sao chép")).to_be_visible()
+            assert page.evaluate("() => navigator.clipboard.readText()").splitlines() == [
+                code.strip() for code in recovery_codes
+            ]
+
+            with page.expect_download() as download_info:
+                page.get_by_role("button", name="Tải file .txt").click()
+            download_path = tmp_path / "recovery-codes.txt"
+            download_info.value.save_as(download_path)
+            assert download_path.read_text(encoding="utf-8").splitlines() == [
+                code.strip() for code in recovery_codes
+            ]
+
+            page.reload(wait_until="networkidle")
+            expect(page.locator("#recovery-codes-list")).to_have_count(0)
+            assert sec_service.recovery_code_generation_calls == 1
+            assert len(recovery_post_requests) == 1
+            for code in recovery_codes:
+                assert code not in page.locator("body").inner_text()
 
             browser.close()
     finally:

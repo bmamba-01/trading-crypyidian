@@ -79,6 +79,7 @@ class _StubSecurityService:
     pending_secret: str = field(default_factory=pyotp.random_base32)
     activated: bool = False
     remaining_codes: int = 8
+    recovery_code_generation_calls: int = 0
 
     async def recovery_code_status(self, principal: Principal) -> dict[str, int]:
         del principal
@@ -118,6 +119,7 @@ class _StubSecurityService:
         del principal
         if current_password != "StrongPass#2026":
             raise AccountSecurityError(401, "INVALID_PASSWORD", "Mật khẩu hiện tại không đúng.")
+        self.recovery_code_generation_calls += 1
         self.remaining_codes = 8
         return {
             "recovery_codes": [f"CODE-000{i}-XY" for i in range(1, 9)],
@@ -182,7 +184,7 @@ def test_totp_rotation_qr_and_confirm_flow() -> None:
 
 def test_regenerate_recovery_codes_displays_once() -> None:
     """Tạo lại bộ mã khôi phục hiển thị plaintext 1 lần; GET lại không còn hiển thị mã thô."""
-    app, auth_service, _ = _build_app()
+    app, auth_service, sec_service = _build_app()
     client = TestClient(app)
     client.cookies.set(SESSION_COOKIE_BASE_NAME, "valid-cookie")
 
@@ -195,7 +197,9 @@ def test_regenerate_recovery_codes_displays_once() -> None:
     assert regen_resp.headers["cache-control"] == "no-store"
     assert "CODE-0001-XY" in regen_resp.text
     assert "CODE-0008-XY" in regen_resp.text
+    assert sec_service.recovery_code_generation_calls == 1
 
     get_again = client.get("/admin/account")
     assert get_again.status_code == 200
     assert "CODE-0001-XY" not in get_again.text
+    assert sec_service.recovery_code_generation_calls == 1

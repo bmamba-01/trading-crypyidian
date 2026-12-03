@@ -204,7 +204,7 @@ def test_account_page_change_password_and_revoke_session_playwright() -> None:
             assert auth_service.other_session_id in auth_service.revoked_ids
 
             # Đổi mật khẩu trên mobile.
-            page.get_by_label("Mật khẩu hiện tại").fill("OldStrongPass#2026")
+            page.locator("#current-password").fill("OldStrongPass#2026")
             page.get_by_label("Mật khẩu mới (tối thiểu 14 ký tự)").fill("NewStrongPass#2026!")
             page.get_by_label("Xác nhận mật khẩu mới").fill("NewStrongPass#2026!")
             submit_btn = page.get_by_role("button", name="Cập nhật mật khẩu")

@@ -71,3 +71,8 @@ Viết `docs/operations/admin-guide.md` tiếng Việt: khởi tạo owner, bậ
 3. **Owner-only API, Least-Privilege DB Read Scope & Admin UI (`CRY-483`, `CRY-484`):** API `GET /api/v1/owner-notifications` (cursor `(created_at, event_id)`, mặc định 20), `GET /api/v1/owner-notifications/{event_id}`, và HTML `/admin/notifications`, `/admin/notifications/{event_id}` (`AdminHTMLRoute`, `303 /admin/login?next=...`, `403` non-Owner, `404` cross-workspace, `Cache-Control: no-store`, HTTPS deep link chuẩn hóa từ `ADMIN_PUBLIC_BASE_URL`). Role `crypidian_admin_web` chỉ được `SELECT` 9 cột allowlist trên `outbox_event` kèm helper `wp04f_is_active_owner(uuid, uuid)` và RLS delivery theo `membership_id`.
 4. **Nghiệm thu (`CRY-485`):** Toàn bộ 8 suite unit (`41 passed`, 0 skipped) và 8 suite E2E Compose PostgreSQL + Playwright (`8 passed`, 0 skipped) đạt với fake Telegram sender (0 request Telegram/Binance thật); `alembic heads` một head duy nhất `o8c9d0e1f2a3 (head)`.
 5. **Đa workspace allowlist (`CRY-490`):** `TRADING_BOT_SIGNAL_NOTIFICATION_WORKSPACE_IDS` cho phép khai báo tường minh danh sách UUID workspace (giữ tương thích `TRADING_BOT_SIGNAL_WORKSPACE_ID`), khởi chạy một `OperationalAlertOutboxConsumer` riêng cho từng workspace và giám sát qua `/health/ready`.
+
+## WP-04G — Tự phục vụ bảo mật tài khoản Admin Web (CRY-502..CRY-508)
+
+- `CRY-502..CRY-507`: đăng xuất, đăng nhập bằng recovery code, trang tài khoản, xoay TOTP, quản trị thành viên/lời mời và reset mật khẩu có kiểm soát; xem chi tiết triển khai tại [project-status](./project-status.md).
+- `CRY-508`: form tạo recovery codes gửi bằng same-origin `fetch` để giữ URL trên trang GET. Response plaintext vẫn `no-store`; refresh GET không phát lại thao tác ghi, và `pagehide` xóa khối plaintext khỏi DOM/bfcache.

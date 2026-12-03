@@ -11,6 +11,10 @@
 3. Mọi trang `/admin/*` đều trả về header `Cache-Control: no-store` để trình duyệt không lưu cache dữ liệu nhạy cảm.
 4. Mọi biểu mẫu thay đổi trạng thái (`POST`) đều yêu cầu **CSRF token** hợp lệ; khi hết hạn phiên, hệ thống chuyển hướng về `/admin/login`.
 
+### Mã khôi phục trên `/admin/account`
+
+Tạo bộ mã bằng mật khẩu hiện tại rồi sao chép hoặc tải file `.txt` ngay. Bộ mã chỉ có trong phản hồi thao tác đó; tải lại hoặc rời trang sẽ xóa phần plaintext. Chỉ bấm tạo lại khi muốn thu hồi bộ mã cũ và thay bằng bộ mới.
+
 ---
 
 ## 2. Phân quyền theo Vai trò (RBAC)

@@ -8042,6 +8042,21 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - Unit + Playwright E2E (`test_cry507_reset_password.py`, `test_cry506_members_ui.py`, `test_sec18_route_policy.py`, `test_observability_redaction.py`, `test_cry507_reset_password_playwright.py`): **124 passed in 34.90s** (0 skipped).
 - **Còn mở:** Không; hoàn tất toàn bộ Epic `CRY-501` (`WP-04G`: `CRY-502`..`CRY-507`).
 
+### 2026-12-03 — CRY-508 [WP-04G/GAP]: Chặn refresh phát lại thao tác tạo recovery codes
+
+- **Bối cảnh / nguyên nhân:** Self-review CRY-505 sau khi các PR #16–#18 đã vào `dev` cho thấy form tạo recovery codes trả HTML trực tiếp ở URL `/admin/account/recovery-codes/regenerate`. Browser refresh gửi lại POST, gọi `regenerate_recovery_codes` lần nữa và vô hiệu hóa bộ mã vừa tạo. Playwright trước sửa xác nhận URL đổi từ trang GET sang endpoint POST.
+- **Thay đổi:**
+  - `src/trading_bot/templates/admin/account.html`: gắn hook cho section/form recovery và live status; khối mã có `tabindex=-1` để nhận focus sau khi cập nhật.
+  - `src/trading_bot/static/account.js`: intercept riêng form recovery, gửi `application/x-www-form-urlencoded` bằng `fetch` same-origin (giữ CSRF/cookie), parse HTML và thay đúng section trong DOM; không đổi URL hoặc tạo history entry, không tự retry khi lỗi mạng, chuyển trang đăng nhập nếu response bị redirect. `pagehide` xóa khối chứa plaintext để back-forward cache không khôi phục mã.
+  - `tests/e2e/test_cry505_2fa_qr_playwright.py`: thêm đếm số lần service được gọi và request POST; xác nhận URL GET không đổi, copy/download vẫn hoạt động sau khi thay DOM, reload không hiện lại code và không tạo bộ mới. Để regression Playwright chạy ổn định sau khi xuất hiện nhiều field cùng nhãn, scope selector mật khẩu trong CRY-504/506 vào đúng form.
+  - `docs/operations/admin-guide.md`, `docs/implementation/04-admin-telegram.md`, `docs/implementation/project-status.md`: ghi hành vi one-time và kết quả.
+- **Kiểm chứng:**
+  - Sau khi đồng bộ `dev` mới nhất (có CRY-509): Unit (`test_cry505_2fa_qr_ui.py`, `test_cry504_account_page.py`, `test_cry506_members_ui.py`, `test_sec18_route_policy.py`, `test_observability_redaction.py`, `test_cry509_email_delivery.py`): **132 passed in 32.04s**, 0 skipped.
+  - Playwright (`test_cry505_2fa_qr_playwright.py`, `test_cry504_account_page_playwright.py`, `test_cry506_members_playwright.py`, `test_cry509_email_delivery_playwright.py`): **4 passed in 12.33s**, 0 skipped.
+  - `ruff check`, `ruff format --check`, `node --check src/trading_bot/static/account.js`, `git diff --check` đạt; `alembic heads` -> `s2b3c4d5e6f7 (head)` và không có migration mới.
+  - GitHub workflow trên PR #19 dừng ở repo-wide `mypy` với 11 lỗi ở `learning_training_process.py`, `bot_reporting.py`, `web_router.py`, `members_web_router.py`; cùng danh sách lỗi này xuất hiện ở PR #18 trước CRY-508, không file ứng dụng nào trong diff CRY-508 tạo ra lỗi. Ruff trong workflow đạt.
+- **Còn mở:** PR/merge `CRY-508` vào `dev`; đối soát backlog CRY và tiếp tục ticket không phụ thuộc Owner/nguồn dữ liệu ngoài; lập hoặc xử lý backlog để sửa 11 lỗi `mypy` nền trong CI.
+
 ### 2026-12-03 — CRY-509 [WP-04G/Task7]: Gửi email lời mời, đặt lại mật khẩu & cảnh báo bảo mật (SMTP / Gmail)
 
 - **Bối cảnh & Quyết định:**

@@ -158,7 +158,7 @@
       {% endif %}
     </section>
 
-    <section class="glass-card ops-card" aria-labelledby="recovery-codes-heading">
+    <section class="glass-card ops-card" aria-labelledby="recovery-codes-heading" data-recovery-section>
       <h2 id="recovery-codes-heading">Mã khôi phục (Recovery Codes)</h2>
       {% if recovery_status is not none %}
         <p class="ops-muted">Hiện còn <strong>{{ recovery_status.remaining_codes }}</strong> mã khôi phục chưa sử dụng (đã dùng {{ recovery_status.used_codes }} mã).</p>
@@ -172,7 +172,7 @@
         </div>
       {% endif %}
 
-      <form method="post" action="/admin/account/recovery-codes/regenerate" class="ops-form account-form">
+      <form method="post" action="/admin/account/recovery-codes/regenerate" class="ops-form account-form" data-recovery-codes-form>
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 
         <div class="ops-field">
@@ -182,11 +182,12 @@
 
         <div class="ops-actions">
           <button type="submit" class="btn btn-secondary">Tạo lại bộ mã khôi phục</button>
+          <span class="account-action-status" role="status" aria-live="polite" data-recovery-submit-status></span>
         </div>
       </form>
 
       {% if generated_recovery_codes %}
-        <div class="ops-alert ops-alert--warning account-recovery-once" role="status">
+        <div class="ops-alert ops-alert--warning account-recovery-once" role="status" data-recovery-output tabindex="-1">
           <p><strong>Lưu lại ngay:</strong> bộ mã khôi phục dưới đây chỉ hiển thị đúng một lần và sẽ không thể xem lại.</p>
           <ul id="recovery-codes-list" class="account-recovery-grid" data-copy-value="{{ generated_recovery_codes | join('\n') }}">
             {% for code in generated_recovery_codes %}
