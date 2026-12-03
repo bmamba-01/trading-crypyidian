@@ -53,7 +53,7 @@ Tên project Compose có thể lấy theo cơ chế chuẩn của Compose (bao g
 ## Kiểm chứng và nghiệm thu
 
 - Unit test cho từ chối thư mục hiện tại không phải gốc repo trước khi ghi file, khởi tạo `.env` không để lại file dở dang khi lỗi và không ghi đè file xuất hiện đồng thời, parser từ chối dữ liệu sai kiểu, timeout giới hạn mỗi lần poll, chẩn đoán one-shot khi `up` lỗi, fail-fast và không đưa secret vào output.
-- Compose E2E với project name riêng và bản sao tạm của source đã loại `.env*` (trừ `.env.example`), `.secrets`, `.git`, cache/venv; chỉ truyền biến Docker cần thiết, không chuyển biến credential từ tiến trình cha. Chạy setup từ DB/volume mới, xác nhận service khởi tạo thành công, Alembic hiện đúng một head và schema không còn chênh lệch (`alembic check`); chạy lại xác nhận không tạo lại/xóa dữ liệu; kiểm tra PAPER mode và không có Owner/workspace/bot được seed.
+- Compose E2E với project name riêng và bản sao tạm của source đã loại `.env*` (trừ `.env.example`), `.secrets`, `.git`, cache/venv; chỉ truyền biến Docker cần thiết, không chuyển biến credential từ tiến trình cha. Chạy setup từ DB/volume mới, ghi marker vào DB, chạy lại và xác nhận marker cùng container PostgreSQL vẫn còn; xóa marker trước `alembic check`; kiểm tra migration single-head/schema, PAPER mode và không có bản ghi `user_account`, workspace hoặc bot được seed.
 - README thay các lệnh khởi động thủ công bằng lệnh setup một bước, đồng thời giữ chỉ dẫn Owner/MFA, log, dừng, backup và reset có chủ đích.
 - Trước commit phải chạy unit và Compose E2E liên quan theo hướng dẫn repo; kết quả thật được ghi vào implementation memory và Itsaplan.
 

@@ -199,7 +199,7 @@ def test_check_local_services_requires_all_paper_services_and_successful_one_sho
 
 
 def test_run_setup_orders_prepare_config_up_and_status_checks(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     subject = _subject()
     _make_repo(tmp_path)
@@ -240,6 +240,9 @@ def test_run_setup_orders_prepare_config_up_and_status_checks(
         "json",
     ]
     assert commands[4] == ["docker", "compose", "--profile", "paper", "port", "admin-web", "8000"]
+    output = capsys.readouterr().out
+    assert "docker compose --profile paper logs -f admin-web" in output
+    assert "docker compose --profile paper down" in output
 
 
 def test_run_setup_refuses_root_without_compose_before_writing_env(

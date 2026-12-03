@@ -7882,3 +7882,13 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
 - **Review/fix:** reviewer độc lập không có Critical; 6 finding Important được sửa theo TDD: main từ chối cwd ngoài repo; `.env` ghi tệp tạm rồi link độc quyền và dọn khi lỗi; giới hạn timeout từng lần `ps` và từ chối kết quả sau deadline; parser từ chối health/exit code sai kiểu, kèm tên service; khi `up` fail đọc snapshot bounded để báo migrator/exit code; E2E cách ly cấu hình/secret thật. Hai Minor được ghi hoãn: output thành công chưa in lại lệnh log/dừng (README đã có); E2E so sánh container ID nhưng chưa viết marker chứng minh nội dung volume và chưa đếm `user_account`.
 - **Giới hạn còn mở:** chưa có Owner/workspace/bot seeding; Owner/MFA tiếp tục là bước riêng. Stack PAPER chỉ kiểm tra health process, không chứng minh readiness thị trường/venue; không cấu hình hay gửi lệnh thật. Nhánh làm việc `codex/local-stack-bootstrap`; chưa merge/push.
 - **Đọc lại:** đối chiếu mục này với thiết kế, plan, `project-status.md`, README, review package và output unit/E2E/static cuối cùng; các finding đã sửa, Minor hoãn và giới hạn phạm vi được phản ánh rõ.
+
+
+### 2026-12-03 — CRY-497: hoàn tất hai Minor trong review
+
+- **Bối cảnh:** Owner yêu cầu xử lý toàn bộ vấn đề đã ghi hoãn ở review lần trước.
+- **Thay đổi:** `scripts/setup_local.py` in lệnh xem log và dừng bằng `docker compose --profile paper down`, giữ named volume. Unit test xác nhận hai lệnh chỉ hiện sau setup thành công.
+- **Kiểm chứng E2E:** `tests/e2e/test_local_setup.py` ghi marker vào DB trước lần setup thứ hai, đọc marker sau đó để xác nhận nội dung volume còn nguyên, rồi xóa bảng marker trước `alembic check`. Phép đếm hiện kiểm cả `user_account`, `workspace` và `bot_instance`, tất cả bằng 0. E2E tiếp tục dùng checkout tạm, không đụng `.env`/`.secrets` thật.
+- **Kết quả:** test output command RED **1 failed** (thiếu lệnh log), GREEN **1 passed**; Compose E2E **1 passed/0 skipped**. Lượt xác minh gộp `uv run pytest tests/unit/test_setup_local.py tests/unit/test_sec44_45_46_supply_chain_and_containers.py::test_prepare_local_secrets_enforces_0700_dir_and_0600_files_including_existing tests/e2e/test_local_setup.py -q -rs --tb=short` → **18 passed/47.53s/0 skipped**. Ruff check/format, mypy và `git diff --check` đạt.
+- **Giới hạn:** không đổi migration, schema hay cấu hình PAPER; marker chỉ là bảng tạm trong DB test và đã được drop trước schema drift check. Không còn Minor trong code review.
+- **Đọc lại:** đối chiếu mục này với test output cuối, E2E probe, plan/spec, README và `project-status.md`; lệnh stop giữ volume và điều kiện không seed Owner đã được ghi đúng.

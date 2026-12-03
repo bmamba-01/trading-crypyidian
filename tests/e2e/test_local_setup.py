@@ -118,9 +118,63 @@ def test_local_setup_creates_paper_stack_and_is_idempotent(
         assert first.returncode == 0, f"local setup exited {first.returncode}"
         first_postgres_id = _postgres_container_id(environment, repo_root)
 
+        marker_create = _compose(
+            environment,
+            repo_root,
+            "exec",
+            "-T",
+            "postgres",
+            "psql",
+            "-U",
+            "crypidian_admin",
+            "-d",
+            "crypidian",
+            "-v",
+            "ON_ERROR_STOP=1",
+            "-c",
+            "CREATE TABLE public.local_setup_e2e_volume_marker (value text PRIMARY KEY); "
+            "INSERT INTO public.local_setup_e2e_volume_marker(value) VALUES ('persisted');",
+        )
+        assert marker_create.returncode == 0
+
         second = _run_setup(environment, repo_root)
         assert second.returncode == 0, f"second local setup exited {second.returncode}"
         assert _postgres_container_id(environment, repo_root) == first_postgres_id
+
+        marker_read = _compose(
+            environment,
+            repo_root,
+            "exec",
+            "-T",
+            "postgres",
+            "psql",
+            "-U",
+            "crypidian_admin",
+            "-d",
+            "crypidian",
+            "-Atc",
+            "SELECT value FROM public.local_setup_e2e_volume_marker",
+        )
+        assert marker_read.returncode == 0
+        assert marker_read.stdout.strip() == "persisted"
+
+        marker_drop = _compose(
+            environment,
+            repo_root,
+            "exec",
+            "-T",
+            "postgres",
+            "psql",
+            "-U",
+            "crypidian_admin",
+            "-d",
+            "crypidian",
+            "-v",
+            "ON_ERROR_STOP=1",
+            "-c",
+            "DROP TABLE public.local_setup_e2e_volume_marker",
+        )
+        assert marker_drop.returncode == 0
 
         heads = _compose(
             environment, repo_root, "run", "--rm", "--no-deps", "migrator", "alembic", "heads"
@@ -156,10 +210,11 @@ def test_local_setup_creates_paper_stack_and_is_idempotent(
             "crypidian",
             "-Atc",
             "SELECT (SELECT count(*) FROM workspace)::text || '|' || "
-            "(SELECT count(*) FROM bot_instance)::text",
+            "(SELECT count(*) FROM bot_instance)::text || '|' || "
+            "(SELECT count(*) FROM user_account)::text",
         )
         assert counts.returncode == 0
-        assert counts.stdout.strip() == "0|0"
+        assert counts.stdout.strip() == "0|0|0"
     finally:
         if shutil.which("docker") is not None:
             subprocess.run(

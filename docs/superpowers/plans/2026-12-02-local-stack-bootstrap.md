@@ -32,6 +32,7 @@
 - `compose up` dừng vì dependency migration lỗi: thử đọc snapshot có thời hạn và báo tên/mã lỗi service nếu có.
 - Lệnh Compose lỗi trước bước start: test chứng minh chuỗi dừng tại đúng bước và output không chứa nội dung cấu hình/secret.
 - Chạy lại cùng project: E2E xác nhận PostgreSQL container/volume giữ nguyên và không có bản ghi tenant/bot tự seed.
+- Ghi marker vào DB trước khi chạy setup lần hai, đọc lại sau đó rồi xóa trước `alembic check`; kiểm tra `user_account` cũng rỗng để bảo đảm không tạo Owner mặc định.
 - E2E chỉ dùng bản sao tạm đã loại `.env*` thật (trừ `.env.example`) và `.secrets`; môi trường con chỉ nhận biến Docker được allowlist.
 
 ---
@@ -54,7 +55,7 @@
 - `ComposeServiceState` lưu `state`, `health`, `exit_code`; `read_compose_services(output: str) -> dict[str, tuple[ComposeServiceState, ...]]` đọc JSON Lines và gom nhiều container cùng service để hỗ trợ scale.
 - `check_local_services(services: dict[str, tuple[ComposeServiceState, ...]]) -> ServiceAssessment`: đánh giá đủ service PAPER; trả trạng thái ready, lỗi kết thúc non-zero và service đang chờ. Mọi instance chạy dài phải healthy; mọi one-shot phải exited 0.
 - `run_setup(repo_root: Path, *, runner: Callable[..., CompletedProcess[str]], sleep: Callable[[float], None], timeout_seconds: int = 300, poll_seconds: float = 2.0) -> None`: điều phối các subprocess theo thứ tự, polling hữu hạn, ném `SetupError` có bước/service nhưng không mang stdout/stderr bí mật.
-- `main() -> int`: gọi `run_setup` với root theo vị trí file; trả 0 khi xong, 1 khi setup lỗi có xử lý.
+- `main() -> int`: dùng thư mục làm việc hiện tại làm root, từ chối trước tác dụng phụ nếu không phải repo; trả 0 khi xong, 1 khi setup lỗi có xử lý.
 
 - [x] **Step 1: Viết test đỏ trước** trong `tests/unit/test_setup_local.py` và `tests/e2e/test_local_setup.py`.
 
@@ -79,7 +80,7 @@ def test_run_setup_rejects_ready_snapshot_returned_after_deadline(tmp_path, monk
 def test_setup_error_never_includes_compose_output_or_secret(tmp_path, monkeypatch): ...
 ```
 
-E2E `test_local_setup_creates_paper_stack_and_is_idempotent` dùng bản sao repo tạm không chứa `.env*` (trừ `.env.example`), `.secrets`/`.git`, allowlist biến Docker từ tiến trình cha, `COMPOSE_PROJECT_NAME` riêng và `TRADING_BOT_WEB_PORT` lấy qua socket cổng tạm; helper tạo secret chỉ cho test. Ca E2E xác nhận lần đầu tạo schema, lần hai giữ nguyên PostgreSQL container, `alembic heads/current` có đúng một head, `alembic check` không phát hiện drift, mọi `TRADING_BOT_TRADING_MODE` trong Compose config là `PAPER`, và bảng `workspace`/`bot_instance` không có seed.
+E2E `test_local_setup_creates_paper_stack_and_is_idempotent` dùng bản sao repo tạm không chứa `.env*` (trừ `.env.example`), `.secrets`/`.git`, allowlist biến Docker từ tiến trình cha, `COMPOSE_PROJECT_NAME` riêng và `TRADING_BOT_WEB_PORT` lấy qua socket cổng tạm; helper tạo secret chỉ cho test. Ca E2E xác nhận lần đầu tạo schema, ghi marker DB và đọc lại sau lần setup thứ hai, giữ nguyên PostgreSQL container, xóa marker trước Alembic check, kiểm `heads/current` có đúng một head, không có drift, mọi `TRADING_BOT_TRADING_MODE` là `PAPER`, và `user_account`/`workspace`/`bot_instance` đều rỗng.
 
 - [x] **Step 2: Chạy unit test để xác nhận RED.**
 
@@ -95,11 +96,11 @@ Run: `uv run pytest tests/unit/test_setup_local.py -q --tb=short`
 
 Expected: toàn bộ test unit mới pass, không có skip.
 
-- [x] **Step 5: Chạy Compose E2E đã viết ở Step 1; sửa setup/test đến khi đạt.** Project name ngẫu nhiên; chọn host port trống qua fixture; teardown chỉ `down --volumes` đúng project tạm do test tạo. So sánh PostgreSQL container ID giữa hai lần chạy.
+- [x] **Step 5: Chạy Compose E2E đã viết ở Step 1; sửa setup/test đến khi đạt.** Project name ngẫu nhiên; chọn host port trống qua fixture; teardown chỉ `down --volumes` đúng project tạm do test tạo. So sánh PostgreSQL container ID, ghi/đọc marker DB qua hai lần chạy, xóa marker trước migration check và xác nhận không có seed Owner/workspace/bot.
 
 Run: `uv run pytest tests/e2e/test_local_setup.py -q -rs --tb=short`
 
-Expected: 1 passed, 0 skipped; `alembic heads/current` cùng một head; `alembic check` không có diff; trạng thái service mong đợi đạt; không có dữ liệu workspace/bot seed.
+Expected: 1 passed, 0 skipped; `alembic heads/current` cùng một head; `alembic check` không có diff; trạng thái service mong đợi đạt; `user_account`/`workspace`/`bot_instance` không có seed.
 
 - [x] **Step 6: Cập nhật runbook/tài liệu.** README đưa lệnh setup một bước vào phần PAPER local; giữ Owner/MFA là bước riêng; ghi lệnh log/dừng/backup/reset rõ ràng. WP-01B thêm mục LocalBootstrap và tiêu chí chạy lại an toàn. Cập nhật project-status và memory, bao gồm URL/ngày tham khảo Docker Compose đã lưu trong spec, command/kết quả test, lỗi thực tế, giới hạn còn lại và không có migration mới.
 

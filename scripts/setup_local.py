@@ -309,6 +309,8 @@ def run_setup(
     )
     port = _admin_port(port_result.stdout)
     print(f"Setup PAPER local hoàn tất. Admin web: http://127.0.0.1:{port}")
+    print("Xem log: docker compose --profile paper logs -f admin-web")
+    print("Dừng stack, giữ volume: docker compose --profile paper down")
     print("Owner/MFA được khởi tạo riêng theo README.")
     print("Setup này không tạo dữ liệu tài khoản hoặc bot.")
 
