@@ -181,6 +181,46 @@
   border-bottom: 1px solid var(--border-subtle);
   vertical-align: middle;
 }
+.account-totp-setup { margin-top: 1.1rem; padding-top: 1rem; border-top: 1px solid var(--border-subtle); }
+.account-totp-setup__grid {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 1rem;
+  align-items: start;
+  margin-top: 0.75rem;
+}
+@media (max-width: 639.98px) {
+  .account-totp-setup__grid { grid-template-columns: 1fr; }
+}
+.account-qr-box {
+  width: 11rem;
+  max-width: 100%;
+  padding: 0.5rem;
+  background: #ffffff;
+  border-radius: 0.5rem;
+  border: 1px solid var(--border-subtle);
+}
+.account-qr-svg { display: block; width: 100%; height: auto; }
+.account-secret-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0.35rem 0 0.75rem;
+}
+.account-secret-row code { word-break: break-all; }
+.account-recovery-once { margin-top: 1rem; }
+.account-recovery-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+  gap: 0.4rem 0.75rem;
+  list-style: none;
+  padding: 0.65rem 0;
+  margin: 0;
+}
+.account-recovery-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.account-recovery-actions .btn,
+.account-secret-row .btn { min-height: 44px; }
 .ops-callout__body ul { margin: 0.25rem 0 0.35rem; padding-left: 1.1rem; }
 .ops-callout__body li { margin: 0.15rem 0; }
 .ops-callout--danger { background: var(--danger-bg); border-color: var(--danger); }

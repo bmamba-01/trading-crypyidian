@@ -7990,3 +7990,14 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - `ruff format --check` & `ruff check` (3 files): đạt (`3 files already formatted`, `All checks passed!`).
   - Unit + Playwright E2E (`test_cry504_account_page.py`, `test_sec18_route_policy.py`, `test_admin_web_views.py`, `test_cry502_admin_logout.py`, `test_cry503_recovery_login.py`, `test_cry504_account_page_playwright.py`): **160 passed in 40.18s** (0 skipped).
 - **Còn mở:** Không cho `CRY-504`; chuyển `CRY-504` sang `Done`, sẵn sàng tiếp tục `CRY-505` (`WP-04G/Task4` — QR 2FA Authenticator & Mã khôi phục trên `/admin/account`).
+
+### 2026-12-03 — CRY-505 [WP-04G/Task4]: Thiết lập / Xoay vòng 2FA Authenticator (QR SVG nội bộ) & Mã khôi phục
+
+- **Bối cảnh & Quyết định:**
+  - `src/trading_bot/admin/qr_svg.py`: tự xây dựng bộ sinh QR Code pure-Python (chuẩn ISO/IEC 18004 Byte mode V1..10, EC Level M, GF(2^8) Reed-Solomon, đánh giá 8 mask pattern) trả về `<svg>` nội bộ để **không thay đổi `uv.lock`/SBOM** (`test_sec44_45_46_supply_chain_and_containers.py`) và **giữ nguyên CSP `default-src 'self'`** + `Referrer-Policy: no-referrer`.
+  - `src/trading_bot/admin/web_router.py`: thêm `POST /admin/account/totp/rotate`, `POST /admin/account/totp/confirm`, và `POST /admin/account/recovery-codes/regenerate` (`Cache-Control: no-store`).
+  - `src/trading_bot/templates/admin/account.html`, `src/trading_bot/static/account.js`, `src/trading_bot/static/pages/ops.css`: hiển thị QR SVG nền trắng, secret Base32 + nút sao chép, form xác nhận 6 chữ số, và khối mã khôi phục hiển thị 1 lần kèm nút sao chép / tải file `.txt` (`>= 44px` trên mobile `360px`).
+- **Kiểm chứng cuối:**
+  - `ruff format --check`, `ruff check` (4 files) & `mypy` (`qr_svg.py`): đạt (`All checks passed!`, `Success: no issues found in 1 source file`).
+  - Unit + Playwright E2E (`test_cry505_2fa_qr_ui.py`, `test_cry504_account_page.py`, `test_sec18_route_policy.py`, `test_cry505_2fa_qr_playwright.py`): **120 passed in 35.91s** (0 skipped).
+- **Còn mở:** Không cho `CRY-505`; chuyển `CRY-505` sang `Done`, sẵn sàng tiếp tục `CRY-506` (`WP-04G/Task5` — `/admin/members` & `/admin/invite` cho Owner).

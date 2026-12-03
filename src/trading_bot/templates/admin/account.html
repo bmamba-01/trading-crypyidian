@@ -27,6 +27,12 @@
       </div>
     {% endif %}
 
+    {% if totp_status %}
+      <div class="ops-alert ops-alert--success" role="status" data-toast-tone="success" data-toast-mirrored data-toast-title="Thành công" data-toast-message="{{ totp_status }}">
+        <p>{{ totp_status }}</p>
+      </div>
+    {% endif %}
+
     <section class="glass-card ops-card" aria-labelledby="account-profile-heading">
       <h2 id="account-profile-heading">Thông tin tài khoản &amp; Quyền hạn</h2>
       <dl class="ops-kv-grid">
@@ -92,6 +98,109 @@
       </form>
     </section>
 
+    <section class="glass-card ops-card" aria-labelledby="totp-2fa-heading">
+      <h2 id="totp-2fa-heading">Ứng dụng xác thực (2FA / Authenticator)</h2>
+      <p class="ops-muted">Quét mã QR bằng Google Authenticator, 1Password hoặc Authy rồi nhập mã 6 chữ số mới để kích hoạt. Sau khi kích hoạt, yếu tố TOTP cũ và các phiên khác sẽ bị thu hồi.</p>
+
+      {% if totp_error %}
+        <div class="error-summary" role="alert" tabindex="-1">
+          <p>{{ totp_error }}</p>
+        </div>
+      {% endif %}
+
+      <form method="post" action="/admin/account/totp/rotate" class="ops-form account-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+        <div class="ops-field">
+          <label for="totp-current-password">Mật khẩu hiện tại (để tạo mã 2FA mới)</label>
+          <input id="totp-current-password" name="current_password" type="password" autocomplete="current-password" required>
+        </div>
+
+        <div class="ops-field">
+          <label for="totp-current-code">Mã 6 chữ số hiện tại (nếu đang bật 2FA)</label>
+          <input id="totp-current-code" name="current_code" inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" autocomplete="one-time-code" placeholder="000000">
+        </div>
+
+        <div class="ops-actions">
+          <button type="submit" class="btn btn-secondary">Tạo mã 2FA / QR mới</button>
+        </div>
+      </form>
+
+      {% if totp_setup %}
+        <div class="account-totp-setup" data-totp-setup>
+          <h3>Bước 2: Quét mã QR và xác nhận kích hoạt</h3>
+          <div class="account-totp-setup__grid">
+            <div class="account-qr-box" aria-label="Mã QR thiết lập TOTP">
+              {{ totp_setup.qr_svg | safe }}
+            </div>
+            <div class="account-totp-setup__details">
+              <p class="ops-muted">Hoặc nhập thủ công khóa bí mật Base32 vào ứng dụng xác thực:</p>
+              <div class="account-secret-row">
+                <code id="totp-secret-value" data-copy-value="{{ totp_setup.secret }}">{{ totp_setup.secret }}</code>
+                <button type="button" class="btn btn-secondary btn-sm" data-copy-target="totp-secret-value">Sao chép secret</button>
+              </div>
+              <form method="post" action="/admin/account/totp/confirm" class="ops-form account-form">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="factor_id" value="{{ totp_setup.factor_id }}">
+
+                <div class="ops-field">
+                  <label for="totp-confirm-code">Mã 6 chữ số từ ứng dụng xác thực mới</label>
+                  <input id="totp-confirm-code" name="code" inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" autocomplete="one-time-code" required>
+                </div>
+
+                <div class="ops-actions">
+                  <button type="submit" class="btn btn-primary">Xác nhận kích hoạt 2FA</button>
+                </div>
+              </form>
+            </div>
+          </div>
+        </div>
+      {% endif %}
+    </section>
+
+    <section class="glass-card ops-card" aria-labelledby="recovery-codes-heading">
+      <h2 id="recovery-codes-heading">Mã khôi phục (Recovery Codes)</h2>
+      {% if recovery_status is not none %}
+        <p class="ops-muted">Hiện còn <strong>{{ recovery_status.remaining_codes }}</strong> mã khôi phục chưa sử dụng (đã dùng {{ recovery_status.used_codes }} mã).</p>
+      {% else %}
+        <p class="ops-muted">Dùng khi mất thiết bị Authenticator. Mỗi mã chỉ sử dụng được một lần.</p>
+      {% endif %}
+
+      {% if recovery_error %}
+        <div class="error-summary" role="alert" tabindex="-1">
+          <p>{{ recovery_error }}</p>
+        </div>
+      {% endif %}
+
+      <form method="post" action="/admin/account/recovery-codes/regenerate" class="ops-form account-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+        <div class="ops-field">
+          <label for="recovery-current-password">Mật khẩu hiện tại (để tạo lại bộ mã khôi phục)</label>
+          <input id="recovery-current-password" name="current_password" type="password" autocomplete="current-password" required>
+        </div>
+
+        <div class="ops-actions">
+          <button type="submit" class="btn btn-secondary">Tạo lại bộ mã khôi phục</button>
+        </div>
+      </form>
+
+      {% if generated_recovery_codes %}
+        <div class="ops-alert ops-alert--warning account-recovery-once" role="status">
+          <p><strong>Lưu lại ngay:</strong> bộ mã khôi phục dưới đây chỉ hiển thị đúng một lần và sẽ không thể xem lại.</p>
+          <ul id="recovery-codes-list" class="account-recovery-grid" data-copy-value="{{ generated_recovery_codes | join('\n') }}">
+            {% for code in generated_recovery_codes %}
+              <li><code>{{ code }}</code></li>
+            {% endfor %}
+          </ul>
+          <div class="ops-actions account-recovery-actions">
+            <button type="button" class="btn btn-secondary btn-sm" data-copy-target="recovery-codes-list">Sao chép tất cả</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-download-recovery>Tải file .txt</button>
+          </div>
+        </div>
+      {% endif %}
+    </section>
+
     <section class="glass-card ops-card" aria-labelledby="active-sessions-heading">
       <h2 id="active-sessions-heading">Phiên đăng nhập đang hoạt động ({{ sessions | length }})</h2>
       {% if session_error %}
@@ -140,4 +249,8 @@
       {% endif %}
     </section>
   </div>
+{% endblock %}
+
+{% block scripts %}
+  <script src="/static/account.js" defer></script>
 {% endblock %}
