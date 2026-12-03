@@ -123,6 +123,64 @@
 .ops-callout__body > p { margin: 0 0 0.35rem; }
 .ops-callout__body > p:last-child,
 .ops-callout__body > ul:last-child { margin-bottom: 0; }
+
+/* Trang Tài khoản & Bảo mật (/admin/account) */
+.account-page { display: grid; gap: 1rem; }
+.ops-alert {
+  padding: 0.75rem 1rem;
+  border-radius: 0.65rem;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface-subtle);
+}
+.ops-alert--success { border-color: var(--success, #16a34a); background: var(--success-bg, rgba(22, 163, 74, 0.12)); }
+.ops-alert--warning { border-color: var(--warning, #d97706); background: var(--warning-bg, rgba(217, 119, 6, 0.12)); }
+.ops-alert p { margin: 0; }
+.ops-kv-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+  gap: 0.75rem 1rem;
+  margin: 0.75rem 0 0;
+}
+.ops-kv-grid dt { font-size: var(--fs-xs); color: var(--text-muted); }
+.ops-kv-grid dd { margin: 0.2rem 0 0; font-weight: 600; word-break: break-word; }
+.account-perms-details { margin-top: 0.9rem; }
+.account-perms-summary {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  cursor: pointer;
+  font-weight: 600;
+}
+.account-perms-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  list-style: none;
+  padding: 0.5rem 0 0;
+  margin: 0;
+}
+.account-form { display: grid; gap: 0.85rem; max-width: 30rem; margin-top: 0.75rem; }
+.ops-field { display: grid; gap: 0.35rem; }
+.ops-field input {
+  min-height: 44px;
+  padding: 0.5rem 0.75rem;
+  border-radius: 0.5rem;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-input, var(--bg-surface));
+  color: inherit;
+}
+.ops-actions { margin-top: 0.25rem; }
+.ops-actions .btn,
+.inline-form .btn { min-height: 44px; }
+.table-responsive { overflow-x: auto; max-width: 100%; margin-top: 0.75rem; }
+.ops-table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
+.ops-table th,
+.ops-table td {
+  text-align: left;
+  padding: 0.55rem 0.6rem;
+  border-bottom: 1px solid var(--border-subtle);
+  vertical-align: middle;
+}
 .ops-callout__body ul { margin: 0.25rem 0 0.35rem; padding-left: 1.1rem; }
 .ops-callout__body li { margin: 0.15rem 0; }
 .ops-callout--danger { background: var(--danger-bg); border-color: var(--danger); }

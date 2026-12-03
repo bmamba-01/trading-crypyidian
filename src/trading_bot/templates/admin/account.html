@@ -1,0 +1,143 @@
+{% extends "admin/base.html" %}
+
+{% block title %}Tài khoản &amp; Bảo mật · Crypidian{% endblock %}
+{% block heading %}Tài khoản &amp; Bảo mật{% endblock %}
+
+{% block head_extra %}
+  <link rel="stylesheet" href="/static/pages/ops.css">
+{% endblock %}
+
+{% block content %}
+  <div class="ops-page account-page">
+    {% if recovery_notice %}
+      <div class="ops-alert ops-alert--warning" role="status">
+        <p><strong>Bạn vừa đăng nhập bằng mã khôi phục một lần.</strong> Hãy thiết lập lại ứng dụng xác thực (2FA) và kiểm tra số mã khôi phục còn lại{% if recovery_status is not none %} (còn {{ recovery_status.remaining_codes }} mã){% endif %}.</p>
+      </div>
+    {% endif %}
+
+    {% if password_status %}
+      <div class="ops-alert ops-alert--success" role="status" data-toast-tone="success" data-toast-mirrored data-toast-title="Thành công" data-toast-message="{{ password_status }}">
+        <p>{{ password_status }}</p>
+      </div>
+    {% endif %}
+
+    {% if session_status %}
+      <div class="ops-alert ops-alert--success" role="status" data-toast-tone="success" data-toast-mirrored data-toast-title="Thành công" data-toast-message="{{ session_status }}">
+        <p>{{ session_status }}</p>
+      </div>
+    {% endif %}
+
+    <section class="glass-card ops-card" aria-labelledby="account-profile-heading">
+      <h2 id="account-profile-heading">Thông tin tài khoản &amp; Quyền hạn</h2>
+      <dl class="ops-kv-grid">
+        <div>
+          <dt>Email</dt>
+          <dd>{{ identity.email }}</dd>
+        </div>
+        <div>
+          <dt>Workspace ID</dt>
+          <dd><code>{{ identity.principal.workspace_id }}</code></dd>
+        </div>
+        <div>
+          <dt>Vai trò hiện tại</dt>
+          <dd>{{ role_labels | join(", ") }}</dd>
+        </div>
+        <div>
+          <dt>Xác thực MFA gần đây</dt>
+          <dd>{% if mfa_verified_text %}{{ mfa_verified_text }}{% else %}Chưa ghi nhận{% endif %}</dd>
+        </div>
+      </dl>
+
+      <details class="account-perms-details">
+        <summary class="account-perms-summary">Xem ma trận quyền của vai trò hiện tại ({{ permissions | length }} quyền)</summary>
+        <ul class="account-perms-list">
+          {% for perm in permissions %}
+            <li><code>{{ perm }}</code></li>
+          {% endfor %}
+        </ul>
+      </details>
+    </section>
+
+    <section class="glass-card ops-card" aria-labelledby="change-password-heading">
+      <h2 id="change-password-heading">Đổi mật khẩu</h2>
+      <p class="ops-muted">Mật khẩu mới cần tối thiểu <strong>14 ký tự</strong> và khác mật khẩu hiện tại. Sau khi đổi, toàn bộ phiên đăng nhập khác sẽ bị thu hồi.</p>
+
+      {% if password_error %}
+        <div class="error-summary" role="alert" tabindex="-1">
+          <p>{{ password_error }}</p>
+        </div>
+      {% endif %}
+
+      <form method="post" action="/admin/account/password" class="ops-form account-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+        <div class="ops-field">
+          <label for="current-password">Mật khẩu hiện tại</label>
+          <input id="current-password" name="current_password" type="password" autocomplete="current-password" required>
+        </div>
+
+        <div class="ops-field">
+          <label for="new-password">Mật khẩu mới (tối thiểu 14 ký tự)</label>
+          <input id="new-password" name="new_password" type="password" autocomplete="new-password" minlength="14" maxlength="128" required>
+        </div>
+
+        <div class="ops-field">
+          <label for="confirm-password">Xác nhận mật khẩu mới</label>
+          <input id="confirm-password" name="confirm_password" type="password" autocomplete="new-password" minlength="14" maxlength="128" required>
+        </div>
+
+        <div class="ops-actions">
+          <button type="submit" class="btn btn-primary">Cập nhật mật khẩu</button>
+        </div>
+      </form>
+    </section>
+
+    <section class="glass-card ops-card" aria-labelledby="active-sessions-heading">
+      <h2 id="active-sessions-heading">Phiên đăng nhập đang hoạt động ({{ sessions | length }})</h2>
+      {% if session_error %}
+        <div class="error-summary" role="alert" tabindex="-1">
+          <p>{{ session_error }}</p>
+        </div>
+      {% endif %}
+
+      {% if sessions %}
+        <div class="table-responsive">
+          <table class="ops-table">
+            <thead>
+              <tr>
+                <th scope="col">Phiên</th>
+                <th scope="col">Tạo lúc</th>
+                <th scope="col">Hoạt động cuối</th>
+                <th scope="col">Hết hạn</th>
+                <th scope="col">Thao tác</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for sess in sessions %}
+                <tr>
+                  <td>
+                    <code>{{ sess.short_id }}</code>
+                    {% if sess.is_current %}<span class="badge badge-success">Phiên hiện tại</span>{% endif %}
+                  </td>
+                  <td>{{ sess.created_at_text }}</td>
+                  <td>{{ sess.last_seen_at_text }}</td>
+                  <td>{{ sess.expires_at_text }}</td>
+                  <td>
+                    <form method="post" action="/admin/account/sessions/{{ sess.id }}/revoke" class="inline-form">
+                      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                      <button type="submit" class="btn btn-secondary btn-sm">
+                        {% if sess.is_current %}Đăng xuất phiên này{% else %}Thu hồi{% endif %}
+                      </button>
+                    </form>
+                  </td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% else %}
+        <p class="ops-muted">Không có phiên đăng nhập nào đang hoạt động.</p>
+      {% endif %}
+    </section>
+  </div>
+{% endblock %}
