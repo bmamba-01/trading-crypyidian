@@ -122,7 +122,11 @@ from trading_bot.auth.action_challenge import (
     http_step_up_scope,
 )
 from trading_bot.auth.bot_policy import BotPermission
-from trading_bot.auth.cookies import read_session_cookie, set_session_cookie
+from trading_bot.auth.cookies import (
+    clear_session_cookie,
+    read_session_cookie,
+    set_session_cookie,
+)
 from trading_bot.auth.policy import MfaMethod, Permission, Principal, Role, authorize
 from trading_bot.auth.route_policy import (
     BotScopePolicy,
@@ -618,6 +622,37 @@ async def submit_login(request: Request) -> Response:
         max_age=int(SESSION_LIFETIME.total_seconds()),
     )
     _clear_login_csrf_cookie(response, request)
+    return response
+
+
+async def issue_admin_csrf_token(request: Request) -> str:
+    """Cấp CSRF token cho form HTML Admin Web; trả chuỗi rỗng nếu stub test không gắn auth."""
+    auth_service = getattr(request.app.state, "auth_service", None)
+    cookie_value = read_session_cookie(request)
+    if auth_service is None or not cookie_value or not hasattr(auth_service, "issue_csrf_token"):
+        return ""
+    return str(await auth_service.issue_csrf_token(cookie_value))
+
+
+@router.post(
+    "/logout",
+    dependencies=[permission_route(Permission.WORKSPACE_READ, csrf=CsrfMode.FORM)],
+)
+async def logout_form(
+    request: Request,
+    identity: Annotated[AuthIdentity, Depends(current_identity)],
+) -> Response:
+    """Đăng xuất phiên Admin Web hiện tại, xóa cookie và chuyển về trang đăng nhập."""
+    del identity
+    values = await _parse_form(request)
+    await _verify_form_csrf(request, values)
+    await _auth_service(request).logout(read_session_cookie(request))
+    settings = request.app.state.settings
+    response = Response(
+        status_code=303,
+        headers={"Location": "/admin/login", "Cache-Control": "no-store"},
+    )
+    clear_session_cookie(response, settings)
     return response
 
 
@@ -4007,6 +4042,7 @@ async def market_chart_page(
         name="admin/market_chart.html",
         context={
             "identity": identity,
+            "csrf_token": await issue_admin_csrf_token(request),
             "bots": bot_views,
             "selected_bot": selected,
             "series": series,
@@ -4589,6 +4625,7 @@ async def ai_analyses_page(
         name="admin/ai_analyses.html",
         context={
             "identity": identity,
+            "csrf_token": await issue_admin_csrf_token(request),
             "runs": data["runs"],
             "topics": data["topics"],
             "topic": topic or "",
@@ -4639,7 +4676,11 @@ async def signal_outcomes_page(
     return _templates(request).TemplateResponse(
         request=request,
         name="admin/signal_outcomes.html",
-        context={"identity": identity, "data": data},
+        context={
+            "identity": identity,
+            "csrf_token": await issue_admin_csrf_token(request),
+            "data": data,
+        },
         headers={"Cache-Control": "no-store"},
     )
 
@@ -4665,7 +4706,11 @@ async def run_report_page(
     return _templates(request).TemplateResponse(
         request=request,
         name="admin/run_report.html",
-        context={"identity": identity, "report": report},
+        context={
+            "identity": identity,
+            "csrf_token": await issue_admin_csrf_token(request),
+            "report": report,
+        },
         headers={"Cache-Control": "no-store"},
     )
 
@@ -4711,7 +4756,11 @@ async def ai_analysis_detail(
     return _templates(request).TemplateResponse(
         request=request,
         name="admin/ai_analysis_detail.html",
-        context={"identity": identity, "run": run},
+        context={
+            "identity": identity,
+            "csrf_token": await issue_admin_csrf_token(request),
+            "run": run,
+        },
         headers={"Cache-Control": "no-store"},
     )
 
@@ -5170,6 +5219,7 @@ async def strategy_card_microscope_page(
         name="admin/microscope_replay.html",
         context={
             "identity": identity,
+            "csrf_token": await issue_admin_csrf_token(request),
             "card": card,
             "card_hash": compute_canonical_hash(card),
             "presets": presets,

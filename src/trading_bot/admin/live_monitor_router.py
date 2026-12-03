@@ -28,6 +28,7 @@ from trading_bot.admin.web_router import (
     _operations,
     _runtime_dict,
     _templates,
+    issue_admin_csrf_token,
 )
 from trading_bot.application.bot_runtime_control import BotRuntimeControlError
 from trading_bot.application.live_monitor import MAX_LIVE_BOTS, LiveMonitorService
@@ -101,6 +102,7 @@ async def live_page(
         name="admin/live.html",
         context={
             "identity": identity,
+            "csrf_token": await issue_admin_csrf_token(request),
             "bots": sorted(runtime.values(), key=lambda row: str(row.get("name") or "")),
             "selected": {str(bot_id) for bot_id in selected},
             "selected_ids": [str(bot_id) for bot_id in selected],

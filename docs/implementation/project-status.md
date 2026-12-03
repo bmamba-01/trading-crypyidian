@@ -506,3 +506,7 @@ Cập nhật `src/trading_bot/static/pages/bots.css` bổ sung rule `@media (max
 ### CRY-499 [WP-04/GAP] — Xử lý `Origin: null` cho form HTML kèm `Referrer-Policy: no-referrer` — 03/12/2026
 
 Cập nhật `verify_request_origin(..., allow_null_origin=False)` trong `src/trading_bot/auth/dependencies.py` và bật `allow_null_origin=True` riêng cho `_verify_form_csrf` trong `src/trading_bot/admin/web_router.py` (giữ nguyên từ chối `Origin: null` ở API JSON `require_csrf`, vẫn bắt buộc `csrf_token` 256-bit + `SameSite=Strict` + `Sec-Fetch-Site` ở form HTML). Kiểm chứng: `ruff` & `mypy` đạt, `test_sec28_origin_and_csrf.py` **3 passed/1.45s**, `POST /admin/bots/{bot_id}/pause` trong `test_admin_web_workflows.py` đã trả `303`.
+
+### CRY-502 [WP-04G/Task1] — Nút Đăng xuất (`POST /admin/logout`) & Link Tài khoản trên Topbar — 03/12/2026
+
+Thêm `POST /admin/logout` (`permission_route(Permission.WORKSPACE_READ, csrf=CsrfMode.FORM)`), helper `issue_admin_csrf_token(request)` cấp CSRF token cho mọi trang HTML Admin Web, nút `Đăng xuất` + liên kết `/admin/account` trong `base.html` & `admin.css` (touch-target `>= 44px`, responsive `360px` không tràn ngang). Kiểm chứng: `ruff` đạt, unit + Playwright E2E (`test_cry502_admin_logout.py`, `test_admin_web_views.py`, `test_admin_ops_pages.py`, `test_sec18_route_policy.py`, `test_cry502_admin_logout_playwright.py`, `test_sec21_approval_inbox_playwright.py`) **164 passed in 52.61s**.
