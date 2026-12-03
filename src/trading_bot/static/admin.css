@@ -4117,12 +4117,48 @@ body {
 }
 @media (min-width: 1280px) { .app-topbar .mode-description { display: block; } }
 .app-topbar .header-actions { flex: 0 0 auto; gap: 0.25rem; }
+.app-topbar .user-info { gap: 0.35rem; }
 .app-topbar .user-email { max-width: 16rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app-topbar .user-account-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  text-decoration: none;
+  border-radius: 0.375rem;
+}
+.app-topbar .user-account-link:hover,
+.app-topbar .user-account-link:focus-visible {
+  color: var(--text-primary);
+  background: var(--bg-surface-subtle);
+}
+.app-topbar .topbar-logout-form { margin: 0; display: inline-flex; }
+.app-topbar .topbar-logout-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 44px;
+  padding: 0 0.65rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: 0.5rem;
+  background: transparent;
+  color: var(--text-secondary, var(--text-muted));
+  font-size: 0.8125rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+.app-topbar .topbar-logout-btn:hover,
+.app-topbar .topbar-logout-btn:focus-visible {
+  color: var(--text-primary);
+  background: var(--bg-surface-subtle);
+  border-color: var(--border-strong, var(--border-subtle));
+}
 @media (max-width: 639.98px) {
-  /* Di động: giữ email (ai đang đăng nhập) và huy hiệu PAPER, cả hai rút gọn bằng dấu ba chấm. */
-  .app-topbar .user-email { max-width: 26vw; padding: 0.25rem; font-size: 0.68rem; }
-  .app-topbar .badge-paper { max-width: 30vw; font-size: 0.68rem; }
+  /* Di động: giữ email (ai đang đăng nhập), nút đăng xuất 44px và huy hiệu PAPER gọn trong 360px. */
+  .app-topbar .user-email { max-width: 18vw; padding: 0.25rem; font-size: 0.68rem; }
+  .app-topbar .badge-paper { max-width: 24vw; font-size: 0.68rem; }
+  .app-topbar .topbar-logout-btn__label,
   .app-topbar__menu span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .app-topbar .topbar-logout-btn,
   .app-topbar__menu { min-width: 44px; justify-content: center; padding: 0; }
 }
 .app-topbar .theme-toggle-btn { background: transparent; }
