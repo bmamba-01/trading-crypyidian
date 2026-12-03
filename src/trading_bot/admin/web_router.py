@@ -5291,11 +5291,19 @@ def _calendar_http_error(error: EconomicCalendarError) -> HTTPException:
     return HTTPException(status_code=error.status_code, detail=error.message)
 
 
+_CALENDAR_NOTICES = {
+    "created": "Đã thêm sự kiện mới vào lịch nội bộ.",
+    "updated": "Đã cập nhật sự kiện kinh tế.",
+    "deleted": "Đã xóa sự kiện khỏi lịch nội bộ.",
+}
+
+
 @router.get("/calendar", dependencies=[permission_route(Permission.WORKSPACE_READ)])
 async def economic_calendar_page(
     request: Request,
     identity: Annotated[AuthIdentity, Depends(current_identity)],
     edit: UUID | None = None,
+    notice: str | None = None,
 ) -> Response:
     """Lịch sự kiện kinh tế do owner nhập (CK-10): 30 ngày tới và 7 ngày qua."""
     now = datetime.now(UTC)
@@ -5315,6 +5323,7 @@ async def economic_calendar_page(
             "csrf_token": csrf_token,
             "events": events,
             "editing": editing,
+            "calendar_notice": _CALENDAR_NOTICES.get(notice or ""),
             "can_write": authorize(identity.principal, Permission.SETTINGS_WRITE),
             "impacts": [(key, IMPACT_LABELS_VI[key]) for key in ("HIGH", "MEDIUM", "LOW")],
             "timezones": CALENDAR_TIMEZONES,
@@ -5359,10 +5368,11 @@ def _calendar_input(values: dict[str, str]) -> EconomicEventInput:
         raise HTTPException(status_code=422, detail=str(error)) from error
 
 
-def _calendar_redirect() -> Response:
-    return Response(
-        status_code=303, headers={"Location": "/admin/calendar", "Cache-Control": "no-store"}
+def _calendar_redirect(notice: str | None = None) -> Response:
+    location = (
+        f"/admin/calendar?notice={notice}" if notice in _CALENDAR_NOTICES else "/admin/calendar"
     )
+    return Response(status_code=303, headers={"Location": location, "Cache-Control": "no-store"})
 
 
 def _calendar_reason(values: dict[str, str]) -> str:
@@ -5394,7 +5404,7 @@ async def economic_calendar_create(
         )
     except EconomicCalendarError as error:
         raise _calendar_http_error(error) from error
-    return _calendar_redirect()
+    return _calendar_redirect("created")
 
 
 @router.post(
@@ -5419,7 +5429,7 @@ async def economic_calendar_update(
         )
     except EconomicCalendarError as error:
         raise _calendar_http_error(error) from error
-    return _calendar_redirect()
+    return _calendar_redirect("updated")
 
 
 @router.post(
@@ -5443,7 +5453,7 @@ async def economic_calendar_delete(
         )
     except EconomicCalendarError as error:
         raise _calendar_http_error(error) from error
-    return _calendar_redirect()
+    return _calendar_redirect("deleted")
 
 
 SCANNER_VOLUME_CHOICES = (0, 1_000_000, 5_000_000, 10_000_000, 50_000_000, 100_000_000)

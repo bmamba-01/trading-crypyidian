@@ -8022,6 +8022,15 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - `tests/e2e/test_cry383_ai_analyses_playwright.py`: kiểm thử Playwright end-to-end (danh sách, lọc, xóa lọc, trạng thái rỗng, cảnh báo `role="alert"`, mở khối `<details>` backtest & bối cảnh, responsive 1280px & 360px, 0 lỗi CSP/console).
   - `ruff format --check` & `ruff check`: đạt; `uv run pytest tests/unit/test_cry383_ai_analyses_page.py tests/e2e/test_cry383_ai_analyses_playwright.py -q`: **11 passed in 4.63s** (0 skipped).
 
+### 2026-12-03 — Rà soát UI & Bổ sung Playwright E2E cho Lịch kinh tế (`/admin/calendar`) & Kết quả tín hiệu (`/admin/signal-outcomes`)
+
+- **Review UI & cải tiến:**
+  - `src/trading_bot/admin/web_router.py`, `src/trading_bot/templates/admin/economic_calendar.html`, `src/trading_bot/static/pages/chart.css`: thêm banner thông báo PRG `role="status"` (`data-toast-mirrored`) sau thêm/sửa/xóa sự kiện (`?notice=created|updated|deleted`), chuẩn hóa trạng thái rỗng `role="status"`, đảm bảo touch-target `>= 44px` và `flex-wrap` cho các nút thao tác ở mobile `360px`.
+  - `src/trading_bot/templates/admin/signal_outcomes.html`: thêm nút `Xóa lọc` khi đang lọc, nâng cảnh báo giới hạn mẫu `data.truncated` lên `.ai-callout.ai-callout--warning[role="status"]`, và nâng trạng thái rỗng lên `.ai-empty[role="status"]`.
+- **Kiểm chứng:**
+  - Thêm `tests/e2e/test_ck10_economic_calendar_playwright.py` (phân quyền đọc/ghi, CRUD lịch kinh tế, banner thông báo, mobile 360px) và `tests/e2e/test_cry430_signal_outcomes_playwright.py` (KPI, cảnh báo truncated, disclosures, dialog danh sách, lọc & xóa lọc, mobile 360px).
+  - `ruff format --check` & `ruff check`: đạt; `uv run pytest tests/unit/test_cry430_signal_outcomes_page.py tests/e2e/test_ck10_economic_calendar_playwright.py tests/e2e/test_cry430_signal_outcomes_playwright.py -q`: **22 passed in 6.14s** (0 skipped, 0 lỗi CSP/console).
+
 ### 2026-12-03 — CRY-507 [WP-04G/Task6]: Luồng đặt lại mật khẩu có kiểm soát từ Owner (`/admin/reset-password`)
 
 - **Bối cảnh & Quyết định:**

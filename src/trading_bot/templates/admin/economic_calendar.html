@@ -6,6 +6,12 @@
 {% block content %}
 {#- CK-10 giai đoạn 1: lịch do owner nhập (FOMC, CPI…). Mọi thêm/sửa/xóa ghi nhật ký kiểm toán. -#}
 <div class="mc-page">
+  {% if calendar_notice %}
+  <div class="mc-notice mc-notice--success" role="status" data-toast-tone="success" data-toast-mirrored data-toast-title="Thành công" data-toast-message="{{ calendar_notice }}">
+    <p>{{ calendar_notice }}</p>
+  </div>
+  {% endif %}
+
   <section class="glass-card mc-calendar" aria-labelledby="cal-intro">
     <h2 id="cal-intro">Lịch nội bộ</h2>
     <p class="sc-note">Dùng cho tab "Tin &amp; Lịch" trên biểu đồ và điều kiện cộng điểm "Không có tin tác động cao trong ±30 phút" của bảng Entry. Chưa nối vào rule giao dịch. Giờ hiển thị theo giờ Việt Nam.</p>
@@ -68,7 +74,7 @@
       </tbody>
     </table></div>
     {% else %}
-    <p class="sc-empty">Chưa có sự kiện nào trong khoảng này.</p>
+    <p class="sc-empty" role="status">Chưa có sự kiện nào trong khoảng này.</p>
     {% endif %}
   </section>
 </div>
