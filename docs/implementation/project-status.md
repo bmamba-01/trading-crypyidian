@@ -545,7 +545,7 @@ Thêm migration `s2b3c4d5e6f7_cry507_password_reset_token.py` (RLS + `crypidian_
 
 ### CRY-508 [WP-04G/GAP] — Không phát lại POST khi tải lại trang recovery codes — 03/12/2026
 
-Thêm same-origin `fetch` cho form recovery codes trong `static/account.js`; thay section bằng response `no-store` nhưng giữ URL GET, tắt submit trùng, không tự retry khi network lỗi và xóa plaintext khi `pagehide`. Playwright xác nhận một POST duy nhất sau khi tạo và reload, plaintext không xuất hiện lại. Unit + Playwright tài khoản/thành viên, Ruff, Node syntax, `git diff --check` đạt; `alembic heads` vẫn `s2b3c4d5e6f7`, không có migration mới. Đang chờ merge PR.
+Thêm same-origin `fetch` cho form recovery codes trong `static/account.js`; thay section bằng response `no-store` nhưng giữ URL GET, tắt submit trùng, không tự retry khi network lỗi và xóa plaintext khi `pagehide`. Đã merge PR #19 vào `dev` (merge commit `06e34a63aaf804e0ed0d577d26bb79a662868e04`) và đóng CRY-508 trên Itsaplan. Sau khi nhập CRY-509, unit **132 passed**, Playwright **4 passed**, Ruff, format, Node syntax, `git diff --check` đạt; `alembic heads` vẫn `s2b3c4d5e6f7`, không có migration mới. GitHub workflow hiện dừng ở repo-wide `mypy` với 11 lỗi nền đã có từ PR #18, không thuộc diff CRY-508.
 
 ### CRY-509 [WP-04G/Task7] — Gửi email lời mời, đặt lại mật khẩu & cảnh báo bảo mật (SMTP / Gmail) — 03/12/2026
 
