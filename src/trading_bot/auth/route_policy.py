@@ -41,6 +41,7 @@ ALLOWED_PUBLIC_ADMIN_PATHS: frozenset[str] = frozenset(
     {
         "/admin/login",
         "/admin/recovery-login",
+        "/admin/invite",
     }
 )
 

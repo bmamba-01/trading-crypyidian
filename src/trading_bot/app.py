@@ -91,6 +91,7 @@ from trading_bot.admin.learning_training_page_router import (
 from trading_bot.admin.learning_training_router import router as learning_training_router
 from trading_bot.admin.live_monitor_router import router as live_monitor_router
 from trading_bot.admin.members_router import router as members_router
+from trading_bot.admin.members_web_router import router as members_web_router
 from trading_bot.admin.owner_notifications_router import (
     html_router as owner_notifications_html_router,
 )
@@ -1229,6 +1230,7 @@ def create_app(
         app.include_router(approval_api_router)
         app.include_router(approval_html_router)
         app.include_router(members_router)
+        app.include_router(members_web_router)
         app.include_router(watchlist_router)
         app.include_router(incidents_router)
         app.include_router(audit_router)

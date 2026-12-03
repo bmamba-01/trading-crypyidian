@@ -8001,3 +8001,14 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - `ruff format --check`, `ruff check` (4 files) & `mypy` (`qr_svg.py`): đạt (`All checks passed!`, `Success: no issues found in 1 source file`).
   - Unit + Playwright E2E (`test_cry505_2fa_qr_ui.py`, `test_cry504_account_page.py`, `test_sec18_route_policy.py`, `test_cry505_2fa_qr_playwright.py`): **120 passed in 35.91s** (0 skipped).
 - **Còn mở:** Không cho `CRY-505`; chuyển `CRY-505` sang `Done`, sẵn sàng tiếp tục `CRY-506` (`WP-04G/Task5` — `/admin/members` & `/admin/invite` cho Owner).
+
+### 2026-12-03 — CRY-506 [WP-04G/Task5]: Màn hình Quản trị Thành viên, Lời mời & Đặt lại MFA cho Owner (`/admin/members`, `/admin/invite`)
+
+- **Bối cảnh & Quyết định:**
+  - `src/trading_bot/auth/route_policy.py`: thêm `"/admin/invite"` vào `ALLOWED_PUBLIC_ADMIN_PATHS` (`CsrfMode.LOGIN_COOKIE` cho POST).
+  - `src/trading_bot/admin/members_web_router.py` (gắn trong `src/trading_bot/app.py`): thêm `GET /admin/members`, `POST /admin/members/{id}/role`, `POST /admin/members/{id}/sessions/revoke-all`, `POST /admin/members/{id}/mfa-reset` (cấp mã khôi phục 1 lần, không lộ secret TOTP), `POST /admin/members/invitations`, `POST /admin/members/invitations/{id}/revoke` (tất cả yêu cầu `Permission.MEMBER_WRITE` — chỉ Owner; non-owner nhận `403`), và `GET/POST /admin/invite` (người được mời tự đặt mật khẩu ≥ 14 ký tự + quét QR SVG nội bộ + xác nhận OTP 6 chữ số để kích hoạt tài khoản).
+  - `src/trading_bot/templates/admin/members.html`, `src/trading_bot/templates/admin/invite_accept.html`, `src/trading_bot/templates/admin/base.html`: chỉ hiển thị mục sidebar `Thành viên` cho Owner.
+- **Kiểm chứng cuối:**
+  - `ruff format --check` & `ruff check` (5 files): đạt (`All checks passed!`).
+  - Unit + Playwright E2E (`test_cry506_members_ui.py`, `test_sec18_route_policy.py`, `test_cry506_members_playwright.py`): **116 passed in 37.19s** (0 skipped).
+- **Còn mở:** Không cho `CRY-506`; chuyển `CRY-506` sang `Done`, sẵn sàng tiếp tục `CRY-507` (`WP-04G/Task6` — `/admin/reset-password` & Owner cấp token reset mật khẩu một lần).
