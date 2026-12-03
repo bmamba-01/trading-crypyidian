@@ -28,11 +28,15 @@
       <div><dt>Run Report</dt><dd class="ai-hash"><a href="/admin/run-reports/{{ run.run_report_hash }}">{{ run.run_report_hash[:16] }}</a></dd></div>
       <div><dt>Input SHA-256</dt><dd class="ai-hash">{{ run.input_sha256[:16] }}</dd></div>
     </dl>
-    {% if run.error %}<p class="ai-note">Engine báo lỗi: <code>{{ run.error }}</code></p>{% endif %}
+    {% if run.error %}
+    <div class="ai-callout ai-callout--danger" role="alert">
+      <p><strong>Engine báo lỗi:</strong> <code>{{ run.error }}</code></p>
+    </div>
+    {% endif %}
   </section>
 
   {% if run.validation_errors %}
-  <section class="glass-card" aria-labelledby="run-errors">
+  <section class="glass-card ai-callout--warning" aria-labelledby="run-errors" role="alert">
     <h2 id="run-errors">Lỗi kiểm tra số liệu ({{ run.validation_errors | length }})</h2>
     <p class="ai-note">Lượt bị loại vì con số AI viết không khớp trường được trích. Hệ thống cho AI tối đa 2 lượt sửa trong cùng phiên.</p>
     <ul class="ai-list ai-errors">{% for error in run.validation_errors %}<li>{{ error }}</li>{% endfor %}</ul>

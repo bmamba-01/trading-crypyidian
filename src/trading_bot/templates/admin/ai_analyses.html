@@ -25,6 +25,9 @@
         </select>
       </label>
       <button type="submit" class="btn btn-secondary btn--icon" aria-label="Lọc lượt phân tích" title="Lọc lượt phân tích">{{ icons.action("filter") }}</button>
+      {% if topic or valid %}
+      <a class="btn btn-outline btn-sm ai-reset-filter" href="/admin/ai-analyses">Xóa lọc</a>
+      {% endif %}
     </form>
   </section>
 
@@ -52,7 +55,7 @@
       </tbody>
     </table></div>
     {% else %}
-    <p class="ai-note">Chưa có lượt phân tích nào{% if topic or valid %} khớp bộ lọc{% endif %}.</p>
+    <div class="ai-empty" role="status"><p>Chưa có lượt phân tích nào{% if topic or valid %} khớp bộ lọc{% endif %}.</p></div>
     {% endif %}
   </section>
 </div>
