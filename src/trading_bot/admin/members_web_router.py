@@ -47,9 +47,18 @@ from trading_bot.admin.web_router import (
 from trading_bot.application.outbox import UnitOfWork
 from trading_bot.auth.account_security_router import get_account_security_service
 from trading_bot.auth.mfa_recovery import AccountSecurityError
+from trading_bot.auth.password_reset import PasswordResetError, PasswordResetService
 from trading_bot.auth.policy import Permission, Role
 from trading_bot.auth.route_policy import CsrfMode, permission_route, public_route
-from trading_bot.auth.router import current_identity
+from trading_bot.auth.router import (
+    check_rate_limit,
+    client_address,
+    current_identity,
+    get_rate_limiter,
+    login_account_scope,
+    record_rate_limit_failure,
+    record_rate_limit_success,
+)
 from trading_bot.auth.security import PasswordManager, TotpManager
 from trading_bot.auth.service import AuthIdentity
 
@@ -198,6 +207,7 @@ async def _render_members_page(
     notice: str | None = None,
     error: str | None = None,
     created_invite_url: str | None = None,
+    created_reset_url: str | None = None,
     mfa_reset_result: dict[str, Any] | None = None,
 ) -> Response:
     csrf_token = await issue_admin_csrf_token(request)
@@ -219,6 +229,7 @@ async def _render_members_page(
             "notice": notice,
             "error": error,
             "created_invite_url": created_invite_url,
+            "created_reset_url": created_reset_url,
             "mfa_reset_result": mfa_reset_result,
         },
         status_code=status_code,
@@ -857,6 +868,187 @@ async def submit_accept_invite(request: Request) -> Response:
         status_code=303,
         headers={
             "Location": "/admin/login?invited=1",
+            "Cache-Control": "no-store",
+            "Referrer-Policy": "no-referrer",
+        },
+    )
+    _clear_login_csrf_cookie(response, request)
+    return response
+
+
+def _get_password_reset_service(request: Request) -> PasswordResetService:
+    service = cast(
+        PasswordResetService | None,
+        getattr(request.app.state, "password_reset_service", None),
+    )
+    if service is None:
+        raise HTTPException(status_code=503, detail="Dịch vụ đặt lại mật khẩu chưa sẵn sàng.")
+    return service
+
+
+@router.post(
+    "/members/{membership_id}/password-reset-token",
+    dependencies=[permission_route(Permission.MEMBER_WRITE, csrf=CsrfMode.FORM)],
+)
+async def issue_member_password_reset_token_form(
+    membership_id: UUID,
+    request: Request,
+    identity: Annotated[AuthIdentity, Depends(current_identity)],
+) -> Response:
+    """Owner cấp mã đặt lại mật khẩu một lần cho thành viên (không đặt mật khẩu thay user)."""
+    values = await _parse_form(request)
+    await _verify_form_csrf(request, values)
+    current_password = values.get("current_password", "")
+    reason = values.get("reason", "").strip()
+    if not current_password or len(reason) < 5:
+        return await _render_members_page(
+            request,
+            identity,
+            status_code=422,
+            error="Cần nhập mật khẩu Owner và lý do cấp mã tối thiểu 5 ký tự.",
+        )
+    reset_service = _get_password_reset_service(request)
+    try:
+        result = await reset_service.issue_reset_token(
+            identity.principal,
+            target_membership_id=membership_id,
+            current_password=current_password,
+            reason=reason,
+        )
+    except PasswordResetError as error:
+        return await _render_members_page(
+            request, identity, status_code=error.status_code, error=error.message
+        )
+    return await _render_members_page(
+        request,
+        identity,
+        notice="Đã tạo mã đặt lại mật khẩu một lần; hãy gửi link dưới đây cho thành viên.",
+        created_reset_url=str(result.get("reset_path") or ""),
+    )
+
+
+def _render_reset_password_page(
+    request: Request,
+    *,
+    workspace: str = "",
+    reset_token: str = "",
+    error: str | None = None,
+    status_code: int = 200,
+) -> Response:
+    csrf_token = secrets.token_urlsafe(32)
+    page = _templates(request).TemplateResponse(
+        request=request,
+        name="admin/reset_password.html",
+        context={
+            "identity": None,
+            "csrf_token": csrf_token,
+            "workspace": workspace,
+            "reset_token": reset_token,
+            "error": error,
+        },
+        status_code=status_code,
+        headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
+    )
+    _set_login_csrf_cookie(page, request, csrf_token)
+    return page
+
+
+@router.get(
+    "/reset-password",
+    dependencies=[public_route(reason="Trang đặt lại mật khẩu bằng token một lần do Owner cấp.")],
+)
+async def reset_password_page(
+    request: Request,
+    workspace: str = "",
+    token: str = "",
+) -> Response:
+    """Hiển thị form đặt lại mật khẩu qua token một lần."""
+    return _render_reset_password_page(request, workspace=workspace, reset_token=token)
+
+
+@router.post(
+    "/reset-password",
+    dependencies=[
+        public_route(
+            reason="Xử lý đặt lại mật khẩu bằng token một lần có TTL, TOTP và rate limit.",
+            csrf=CsrfMode.LOGIN_COOKIE,
+        )
+    ],
+)
+async def submit_reset_password(request: Request) -> Response:
+    """Xác nhận token đặt lại mật khẩu một lần, đặt mật khẩu >= 14 ký tự và thu hồi phiên cũ."""
+    values = await _parse_form(request)
+    cookie_token = request.cookies.get(_login_csrf_cookie_name(request), "")
+    form_token = values.get("csrf_token", "")
+    workspace = values.get("workspace", "").strip()
+    reset_token = values.get("reset_token", "").strip()
+    totp_code = values.get("totp_code", "").strip() or None
+    new_password = values.get("new_password", "")
+    confirm_password = values.get("confirm_password", "")
+
+    if not cookie_token or not form_token or not hmac.compare_digest(cookie_token, form_token):
+        return _render_reset_password_page(
+            request,
+            workspace=workspace,
+            reset_token=reset_token,
+            error=LOGIN_FORM_EXPIRED_MESSAGE,
+            status_code=403,
+        )
+    if len(new_password) < 14 or new_password != confirm_password:
+        return _render_reset_password_page(
+            request,
+            workspace=workspace,
+            reset_token=reset_token,
+            error="Mật khẩu mới cần tối thiểu 14 ký tự và khớp với phần xác nhận.",
+            status_code=422,
+        )
+    try:
+        workspace_id = UUID(workspace)
+    except ValueError:
+        return _render_reset_password_page(
+            request,
+            workspace=workspace,
+            reset_token=reset_token,
+            error="Workspace ID không hợp lệ.",
+            status_code=422,
+        )
+
+    limiter = get_rate_limiter(request)
+    address = client_address(request)
+    scope = login_account_scope(workspace)
+    decision = await check_rate_limit(limiter, address, workspace, account_scope=scope)
+    if not decision.allowed:
+        return _render_reset_password_page(
+            request,
+            workspace=workspace,
+            reset_token=reset_token,
+            error="Thử lại sau khi hết thời gian giới hạn.",
+            status_code=429,
+        )
+
+    reset_service = _get_password_reset_service(request)
+    try:
+        await reset_service.consume_reset_token(
+            workspace_id=workspace_id,
+            reset_token=reset_token,
+            new_password=new_password,
+            totp_code=totp_code,
+        )
+    except PasswordResetError as error:
+        await record_rate_limit_failure(limiter, address, workspace, account_scope=scope)
+        return _render_reset_password_page(
+            request,
+            workspace=workspace,
+            reset_token=reset_token,
+            error=error.message,
+            status_code=error.status_code,
+        )
+
+    await record_rate_limit_success(limiter, address, workspace, account_scope=scope)
+    response = Response(
+        status_code=303,
+        headers={
+            "Location": "/admin/login?password_reset=1",
             "Cache-Control": "no-store",
             "Referrer-Policy": "no-referrer",
         },

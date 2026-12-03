@@ -112,6 +112,37 @@ class UserInvitation(UuidPrimaryKey, CreatedAt, Base):
     accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+class PasswordResetToken(UuidPrimaryKey, CreatedAt, Base):
+    """Token đặt lại mật khẩu một lần do Owner cấp; chỉ lưu hash SHA-256."""
+
+    __tablename__ = "password_reset_token"
+    __table_args__ = (
+        UniqueConstraint("token_hash", name="uq_password_reset_token_hash"),
+        ForeignKeyConstraint(["workspace_id"], ["workspace.id"], ondelete="CASCADE"),
+        ForeignKeyConstraint(
+            ["workspace_id", "membership_id"],
+            ["user_membership.workspace_id", "user_membership.id"],
+            name="fk_password_reset_token_membership",
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["workspace_id", "issued_by_membership_id"],
+            ["user_membership.workspace_id", "user_membership.id"],
+            name="fk_password_reset_token_issuer",
+            ondelete="RESTRICT",
+        ),
+        Index("ix_password_reset_token_workspace_member", "workspace_id", "membership_id"),
+    )
+
+    workspace_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    membership_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    issued_by_membership_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    token_hash: Mapped[str] = mapped_column(String(128), nullable=False)
+    reason: Mapped[str] = mapped_column(String(500), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class Session(UuidPrimaryKey, CreatedAt, Base):
     __tablename__ = "session"
     __table_args__ = (

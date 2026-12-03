@@ -534,3 +534,7 @@ Thêm `src/trading_bot/admin/members_web_router.py`, `members.html`, `invite_acc
 ### Rà soát UI & Playwright E2E Phân tích AI (`/admin/ai-analyses`) — 03/12/2026
 
 Tinh gọn bộ lọc (thêm `Xóa lọc`), chuẩn hóa trạng thái rỗng `role="status"` và cảnh báo lỗi engine/validation `role="alert"` trong `ai_analyses.html`, `ai_analysis_detail.html`, `ai.css`; bổ sung `tests/e2e/test_cry383_ai_analyses_playwright.py`. Kiểm chứng: `ruff` đạt, `test_cry383_ai_analyses_page.py` + `test_cry383_ai_analyses_playwright.py` **11 passed in 4.63s**.
+
+### CRY-507 [WP-04G/Task6] — Luồng đặt lại mật khẩu có kiểm soát từ Owner (`/admin/reset-password`) — 03/12/2026
+
+Thêm migration `s2b3c4d5e6f7_cry507_password_reset_token.py` (RLS + `crypidian_admin_web` grants), `PasswordResetService` (`src/trading_bot/auth/password_reset.py`), endpoint `POST /admin/members/{membership_id}/password-reset-token` (Owner-only), và public `GET/POST /admin/reset-password` (`ALLOWED_PUBLIC_ADMIN_PATHS`, `CsrfMode.LOGIN_COOKIE`, rate limit, kiểm tra TOTP nếu có, thu hồi mọi phiên cũ). Kiểm chứng: `ruff` & `mypy` (`password_reset.py`) đạt, unit + Playwright E2E (`test_cry507_reset_password.py`, `test_cry506_members_ui.py`, `test_sec18_route_policy.py`, `test_observability_redaction.py`, `test_cry507_reset_password_playwright.py`) **124 passed in 34.90s** (0 skipped). Hoàn tất Epic `CRY-501` (`WP-04G`).
