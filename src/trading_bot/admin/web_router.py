@@ -656,7 +656,7 @@ async def _verify_form_csrf(request: Request, values: dict[str, str]) -> None:
     from trading_bot.auth.dependencies import verify_request_origin
 
     try:
-        verify_request_origin(request)
+        verify_request_origin(request, allow_null_origin=True)
         await _auth_service(request).verify_csrf(
             read_session_cookie(request), values.get("csrf_token")
         )

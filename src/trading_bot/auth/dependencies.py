@@ -51,7 +51,7 @@ async def current_identity(
 _SAFE_HTTP_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
 
-def verify_request_origin(request: Request) -> None:
+def verify_request_origin(request: Request, *, allow_null_origin: bool = False) -> None:
     """Kiểm tra ``Sec-Fetch-Site`` và ``Origin`` cho các request thay đổi trạng thái."""
     if request.method.upper() in _SAFE_HTTP_METHODS:
         return
@@ -66,6 +66,10 @@ def verify_request_origin(request: Request) -> None:
     if not origin:
         return
     if origin.lower() == "null":
+        # Chromium gửi `Origin: null` khi submit `<form method="post">` trên trang có
+        # `Referrer-Policy: no-referrer`; form HTML vẫn có `SameSite=Strict` + CSRF token.
+        if allow_null_origin:
+            return
         raise AuthenticationFailure(
             403,
             "Yêu cầu bị từ chối do Origin không hợp lệ",

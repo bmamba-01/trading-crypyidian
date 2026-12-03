@@ -113,10 +113,14 @@ def test_api_and_form_mutations_reject_cross_site_origin_and_fetch_metadata() ->
         {"X-CSRF-Token": service.csrf_token, "Sec-Fetch-Site": "cross-site"},
         {"X-CSRF-Token": service.csrf_token, "Sec-Fetch-Site": "same-site"},
         {"X-CSRF-Token": service.csrf_token, "Origin": "https://evil.example"},
-        {"X-CSRF-Token": service.csrf_token, "Origin": "null"},
         {
             "X-CSRF-Token": service.csrf_token,
             "Origin": "http://testserver",
+            "Sec-Fetch-Site": "cross-site",
+        },
+        {
+            "X-CSRF-Token": service.csrf_token,
+            "Origin": "null",
             "Sec-Fetch-Site": "cross-site",
         },
     ]
@@ -125,6 +129,16 @@ def test_api_and_form_mutations_reject_cross_site_origin_and_fetch_metadata() ->
         assert api_resp.status_code == 403, headers
         form_resp = client.post("/admin/test-form", headers=headers)
         assert form_resp.status_code == 403, headers
+
+    # API mutation phải từ chối `Origin: null`; form HTML chấp nhận vì Chromium gửi `Origin: null`
+    # khi trang dùng `Referrer-Policy: no-referrer` (vẫn được bảo vệ bởi CSRF token + SameSite).
+    null_origin_api = client.post(
+        "/api/v1/test-mutation",
+        headers={"X-CSRF-Token": service.csrf_token, "Origin": "null"},
+    )
+    assert null_origin_api.status_code == 403
+    null_origin_form = client.post("/admin/test-form", headers={"Origin": "null"})
+    assert null_origin_form.status_code == 200
 
     # Chấp nhận same-origin đúng (kể cả qua reverse proxy X-Forwarded-Proto/Host)
     ok_api = client.post(

@@ -7904,3 +7904,19 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - Playwright E2E (`tests/e2e/test_admin_telegram_signals_playwright.py`): **2 passed in 13.00s**.
   - Playwright E2E (`tests/e2e/test_admin_web_workflows.py -k "interaction_viewport0"`): `test_admin_dashboard_live_snapshot_selection_polling_and_stale[interaction_viewport0]` **1 passed**; trong `test_admin_browser_session_navigation_accessibility_and_telegram_link[interaction_viewport0]`, toàn bộ vòng lặp `assert_responsive` trên cả 7 trang (gồm `bot-detail` 360px) đã đạt, chỉ còn lỗi tiền tồn tại `403` tại `POST /admin/bots/{bot_id}/pause` (dòng 438, không có `audit_event` từ chối ở `pause_bot`, cần ticket riêng điều tra).
 - **Còn mở:** Không cho `CRY-498`; chuyển `CRY-498` sang `Done`.
+
+### 2026-12-03 — CRY-499 [WP-04/GAP]: Sửa lỗi `403` khi submit form HTML (`POST /admin/bots/{bot_id}/pause`)
+
+- **Bối cảnh & Nguyên nhân gốc:** Sau `CRY-142` (`verify_request_origin` được gắn vào `_verify_form_csrf`), mọi form HTML `<form method="post">` trên Admin Web (bắt đầu từ `POST /admin/bots/{bot_id}/pause` ở `tests/e2e/test_admin_web_workflows.py:438`) đều trả về `403` trước khi vào `pause_bot`. Kiểm tra request thực tế từ Playwright/HeadlessChrome cho thấy trình duyệt gửi header `Origin: null` (và không có `Sec-Fetch-Site` trên `http://127.0.0.1`) khi submit `<form method="post">` từ trang có `Referrer-Policy: no-referrer` (bắt buộc bởi `SEC-27`).
+- **Quyết định & Thay đổi:**
+  - `src/trading_bot/auth/dependencies.py`: thêm tham số `allow_null_origin: bool = False` vào `verify_request_origin(request, *, allow_null_origin=False)`. Giữ nguyên từ chối `Origin: null` cho JSON API (`require_csrf`, `assert_same_origin`) và luôn chặn mọi `Sec-Fetch-Site` khác `same-origin`.
+  - `src/trading_bot/admin/web_router.py`: `_verify_form_csrf` gọi `verify_request_origin(request, allow_null_origin=True)` trước `verify_csrf(...)` vì form HTML trên Admin Web vẫn được bảo vệ bởi cookie `SameSite=Strict` và CSRF token theo phiên trong DB.
+  - `tests/unit/test_sec28_origin_and_csrf.py`: cập nhật kiểm thử phân tách `Origin: null` bị từ chối ở `/api/v1/test-mutation` (`403`), được phép ở `/admin/test-form` (`200`), và vẫn bị từ chối ở cả hai khi đi kèm `Sec-Fetch-Site: cross-site`.
+- **Kiểm chứng cuối:**
+  - `ruff format --check` & `ruff check` (`dependencies.py`, `web_router.py`, `test_sec28_origin_and_csrf.py`, `test_admin_web_workflows.py`): đạt (`All checks passed!`).
+  - `mypy` (`dependencies.py`, `test_sec28_origin_and_csrf.py`): không có lỗi ở file thay đổi (3 lỗi báo ra là tiền tồn tại ở `bot_reporting.py` và `web_router.py:2962`).
+  - Unit (`test_sec28_origin_and_csrf.py`, `test_sec18_route_policy.py`, `test_auth_routes.py`, `test_auth_security.py`, `test_auth_cookies.py`, `test_auth_throttle_routes.py`): **153 passed in 33.23s**.
+  - Unit (`test_admin_web_views.py`, `test_admin_ops_pages.py`): **50 passed in 10.31s**.
+  - Playwright E2E (`tests/e2e/test_sec21_approval_inbox_playwright.py`): **1 passed in 5.19s**.
+  - Playwright E2E (`tests/e2e/test_admin_web_workflows.py`, 7 cases): **2 passed** (`test_admin_dashboard_live_snapshot_selection_polling_and_stale[interaction_viewport0..1]`); 5 case `test_admin_browser_session_navigation_accessibility_and_telegram_link` đều đã vượt qua `POST /admin/bots/{bot_id}/pause` (`303`) và `POST /admin/flatten/preview` (`200`), chỉ dừng ở bước sau tại dòng 497 (`POST /admin/flatten/confirm` trả `409`) do `CRY-476` yêu cầu `approval_id` một lần chưa được cập nhật vào flow test này.
+- **Còn mở:** GAP riêng cho `tests/e2e/test_admin_web_workflows.py:497` (`POST /admin/flatten/confirm` trả `409` sau `CRY-476`). Phạm vi `CRY-499` đã hoàn tất.
