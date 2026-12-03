@@ -114,6 +114,10 @@ from trading_bot.application.telegram_signals import (
     TelegramSignalFilters,
 )
 from trading_bot.application.trade_journal import TradeJournalError
+from trading_bot.auth.account_security_router import (
+    RecoveryLoginRequest,
+    get_account_security_service,
+)
 from trading_bot.auth.action_challenge import (
     ACTION_BREAKER_RESUME,
     ActionChallengeError,
@@ -140,10 +144,14 @@ from trading_bot.auth.route_policy import (
 )
 from trading_bot.auth.router import (
     authenticate_login,
+    check_rate_limit,
     client_address,
     current_identity,
     enforce_endpoint_step_up,
     get_rate_limiter,
+    login_account_scope,
+    record_rate_limit_failure,
+    record_rate_limit_success,
     require_csrf,
 )
 from trading_bot.auth.schemas import LoginRequest
@@ -653,6 +661,134 @@ async def logout_form(
         headers={"Location": "/admin/login", "Cache-Control": "no-store"},
     )
     clear_session_cookie(response, settings)
+    return response
+
+
+def _recovery_login_page(
+    request: Request,
+    *,
+    error: str | None = None,
+    status_code: int | None = None,
+    error_kind: str = "invalid",
+    next_path: str | None = None,
+) -> Response:
+    token = secrets.token_urlsafe(32)
+    templates = _templates(request)
+    page = templates.TemplateResponse(
+        request=request,
+        name="admin/recovery_login.html",
+        context={
+            "identity": None,
+            "csrf_token": token,
+            "next_path": safe_next_path(next_path),
+            "error": error,
+            "error_title": LOGIN_ERROR_DETAILS.get(error_kind, LOGIN_ERROR_DETAILS["invalid"])[0],
+            "error_hint": (
+                "Kiểm tra mã không gian làm việc, email, mật khẩu và mã khôi phục một lần."
+                if error_kind == "invalid"
+                else LOGIN_ERROR_DETAILS.get(error_kind, LOGIN_ERROR_DETAILS["invalid"])[1]
+            ),
+        },
+        status_code=status_code or (401 if error else 200),
+    )
+    page.headers["Cache-Control"] = "no-store"
+    page.headers["Referrer-Policy"] = "no-referrer"
+    _set_login_csrf_cookie(page, request, token)
+    return page
+
+
+@router.get(
+    "/recovery-login",
+    dependencies=[
+        public_route(
+            reason="Trang HTML đăng nhập khôi phục bằng mã recovery một lần; cấp login CSRF cookie."
+        )
+    ],
+)
+async def recovery_login_page(request: Request) -> Response:
+    """Hiển thị form đăng nhập khôi phục bằng recovery code khi mất thiết bị Authenticator."""
+    return _recovery_login_page(request, next_path=request.query_params.get(NEXT_PARAM))
+
+
+@router.post(
+    "/recovery-login",
+    dependencies=[
+        public_route(
+            reason=(
+                "Xử lý form đăng nhập khôi phục Admin Web với login CSRF cookie, "
+                "mật khẩu, recovery code một lần và rate limit."
+            ),
+            csrf=CsrfMode.LOGIN_COOKIE,
+        )
+    ],
+)
+async def submit_recovery_login(request: Request) -> Response:
+    """Xác thực mật khẩu + recovery code một lần, tạo phiên mới và chuyển tới /admin/account."""
+    values = await _parse_form(request)
+    cookie_token = request.cookies.get(_login_csrf_cookie_name(request), "")
+    form_token = values.pop("csrf_token", "")
+    next_path = safe_next_path(values.pop(NEXT_PARAM, ""))
+    if not cookie_token or not form_token or not hmac.compare_digest(cookie_token, form_token):
+        return _recovery_login_page(
+            request,
+            error=LOGIN_FORM_EXPIRED_MESSAGE,
+            status_code=403,
+            error_kind="expired",
+            next_path=next_path,
+        )
+    try:
+        credentials = RecoveryLoginRequest.model_validate(values)
+    except ValidationError:
+        return _recovery_login_page(
+            request, error="Thông tin đăng nhập khôi phục không hợp lệ.", next_path=next_path
+        )
+
+    security_service = get_account_security_service(request)
+    limiter = get_rate_limiter(request)
+    address = client_address(request)
+    normalized_email = credentials.email.strip().casefold()
+    scope = login_account_scope(credentials.workspace_slug)
+    decision = await check_rate_limit(limiter, address, normalized_email, account_scope=scope)
+    if not decision.allowed:
+        return _recovery_login_page(
+            request,
+            error="Thử lại sau khi hết thời gian giới hạn.",
+            status_code=429,
+            error_kind="rate_limited",
+            next_path=next_path,
+        )
+    try:
+        result = await security_service.recovery_login(
+            workspace_slug=credentials.workspace_slug,
+            email=normalized_email,
+            password=credentials.password,
+            recovery_code=credentials.recovery_code,
+        )
+    except AuthenticationFailure:
+        await record_rate_limit_failure(limiter, address, normalized_email, account_scope=scope)
+        return _recovery_login_page(
+            request,
+            error="Thông tin đăng nhập hoặc mã khôi phục không hợp lệ.",
+            next_path=next_path,
+        )
+    await record_rate_limit_success(limiter, address, normalized_email, account_scope=scope)
+    settings = request.app.state.settings
+    target = next_path or "/admin/account?recovery_notice=1"
+    response = Response(
+        status_code=303,
+        headers={
+            "Location": target,
+            "Cache-Control": "no-store",
+            "Referrer-Policy": "no-referrer",
+        },
+    )
+    set_session_cookie(
+        response,
+        settings,
+        result.cookie_value,
+        max_age=int(SESSION_LIFETIME.total_seconds()),
+    )
+    _clear_login_csrf_cookie(response, request)
     return response
 
 

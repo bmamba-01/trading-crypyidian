@@ -3591,6 +3591,28 @@ main button.login-submit:focus-visible {
 }
 main button.login-submit:disabled { cursor: progress; opacity: 0.75; }
 
+.login-links {
+  margin-top: 0.75rem;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.5rem;
+}
+.login-aux-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 0.5rem;
+  font-size: 0.875rem;
+  color: var(--text-muted);
+  text-decoration: underline;
+  text-underline-offset: 0.2rem;
+}
+.login-aux-link:hover,
+.login-aux-link:focus-visible {
+  color: var(--text-primary);
+}
+
 .login-card .error-summary { margin-bottom: 1.25rem; }
 
 @media (prefers-reduced-motion: reduce) {
