@@ -526,3 +526,7 @@ Thêm `GET /admin/account`, `POST /admin/account/password`, `POST /admin/account
 ### CRY-505 [WP-04G/Task4] — Thiết lập / Xoay vòng 2FA Authenticator (QR SVG nội bộ) & Mã khôi phục — 03/12/2026
 
 Thêm `src/trading_bot/admin/qr_svg.py` (pure-Python QR SVG ISO/IEC 18004, không thêm dependency/CDN), `POST /admin/account/totp/rotate`, `POST /admin/account/totp/confirm`, `POST /admin/account/recovery-codes/regenerate`, `static/account.js` (sao chép/tải `.txt`), và giao diện QR + recovery codes 1 lần trên `account.html`. Kiểm chứng: `ruff` & `mypy` đạt, unit + Playwright E2E (`test_cry505_2fa_qr_ui.py`, `test_cry504_account_page.py`, `test_sec18_route_policy.py`, `test_cry505_2fa_qr_playwright.py`) **120 passed in 35.91s**.
+
+### CRY-506 [WP-04G/Task5] — Màn hình Quản trị Thành viên, Lời mời & Đặt lại MFA (`/admin/members`, `/admin/invite`) — 03/12/2026
+
+Thêm `src/trading_bot/admin/members_web_router.py`, `members.html`, `invite_accept.html`, liên kết sidebar chỉ hiển thị cho Owner (`Permission.MEMBER_WRITE`), và `ALLOWED_PUBLIC_ADMIN_PATHS` cho `/admin/invite`. Hỗ trợ đổi role, thu hồi phiên, đặt lại MFA (mã recovery 1 lần), tạo/thu hồi lời mời và kích hoạt tài khoản kèm QR 2FA. Kiểm chứng: `ruff` đạt, unit + Playwright E2E (`test_cry506_members_ui.py`, `test_sec18_route_policy.py`, `test_cry506_members_playwright.py`) **116 passed in 37.19s**.

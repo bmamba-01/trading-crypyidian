@@ -1,0 +1,77 @@
+{% extends "admin/base.html" %}
+
+{% block title %}Chấp nhận lời mời · Crypidian{% endblock %}
+{% block heading %}Kích hoạt tài khoản thành viên{% endblock %}
+
+{% block head_extra %}
+  <link rel="stylesheet" href="/static/pages/ops.css">
+{% endblock %}
+
+{% block content %}
+  <div class="login-shell">
+    <aside class="login-brand" aria-label="Hướng dẫn kích hoạt tài khoản">
+      <p class="login-brand__eyebrow">Crypidian · Kích hoạt lần đầu</p>
+      <p class="login-brand__title">Đặt mật khẩu và thiết lập 2FA Authenticator</p>
+      <p class="login-brand__lead">Quét mã QR bằng Google Authenticator, 1Password hoặc Authy trước khi hoàn tất kích hoạt.</p>
+    </aside>
+
+    <section class="login-card" aria-labelledby="invite-accept-title">
+      <h2 id="invite-accept-title" class="login-card__title">Thông tin kích hoạt</h2>
+
+      {% if error %}
+        <div class="error-summary" role="alert" tabindex="-1">
+          <p>{{ error }}</p>
+        </div>
+      {% endif %}
+
+      <form class="login-form" action="/admin/invite" method="post">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="signed_totp_secret" value="{{ signed_totp_secret }}">
+
+        <div class="login-field">
+          <label for="invite-workspace">Workspace ID</label>
+          <input id="invite-workspace" name="workspace" value="{{ workspace }}" required>
+        </div>
+
+        <div class="login-field">
+          <label for="invite-token">Mã lời mời</label>
+          <input id="invite-token" name="invite_token" value="{{ invite_token }}" required>
+        </div>
+
+        <div class="login-field">
+          <label for="invite-password">Mật khẩu mới (tối thiểu 14 ký tự)</label>
+          <input id="invite-password" name="password" type="password" minlength="14" maxlength="128" autocomplete="new-password" required>
+        </div>
+
+        <div class="login-field">
+          <label for="invite-confirm-password">Xác nhận mật khẩu</label>
+          <input id="invite-confirm-password" name="confirm_password" type="password" minlength="14" maxlength="128" autocomplete="new-password" required>
+        </div>
+
+        <div class="account-totp-setup">
+          <p class="ops-muted">Quét mã QR 2FA bên dưới hoặc nhập secret Base32 thủ công:</p>
+          <div class="account-qr-box" aria-label="Mã QR 2FA cho thành viên mới">
+            {{ totp_qr_svg | safe }}
+          </div>
+          <div class="account-secret-row">
+            <code id="invite-totp-secret" data-copy-value="{{ totp_secret }}">{{ totp_secret }}</code>
+            <button type="button" class="btn btn-secondary btn-sm" data-copy-target="invite-totp-secret">Sao chép secret</button>
+          </div>
+        </div>
+
+        <div class="login-field">
+          <label for="invite-totp-code">Mã xác thực 6 chữ số</label>
+          <input id="invite-totp-code" name="totp_code" class="login-otp" inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" autocomplete="one-time-code" required>
+        </div>
+
+        <button type="submit" class="login-submit">Hoàn tất kích hoạt</button>
+      </form>
+    </section>
+  </div>
+{% endblock %}
+
+{% block navigation %}{% endblock %}
+
+{% block scripts %}
+  <script src="/static/account.js" defer></script>
+{% endblock %}

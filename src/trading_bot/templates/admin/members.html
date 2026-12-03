@@ -1,0 +1,197 @@
+{% extends "admin/base.html" %}
+
+{% block title %}Quản trị Thành viên · Crypidian{% endblock %}
+{% block heading %}Quản trị Thành viên &amp; Lời mời{% endblock %}
+
+{% block head_extra %}
+  <link rel="stylesheet" href="/static/pages/ops.css">
+{% endblock %}
+
+{% block content %}
+  <div class="ops-page account-page">
+    {% if notice %}
+      <div class="ops-alert ops-alert--success" role="status" data-toast-tone="success" data-toast-mirrored data-toast-title="Thành công" data-toast-message="{{ notice }}">
+        <p>{{ notice }}</p>
+      </div>
+    {% endif %}
+
+    {% if error %}
+      <div class="error-summary" role="alert" tabindex="-1">
+        <p>{{ error }}</p>
+      </div>
+    {% endif %}
+
+    {% if created_invite_url %}
+      <div class="ops-alert ops-alert--warning" role="status">
+        <p><strong>Link mời thành viên (chỉ hiển thị một lần):</strong></p>
+        <div class="account-secret-row">
+          <code id="created-invite-url" data-copy-value="{{ created_invite_url }}">{{ created_invite_url }}</code>
+          <button type="button" class="btn btn-secondary btn-sm" data-copy-target="created-invite-url">Sao chép link mời</button>
+        </div>
+      </div>
+    {% endif %}
+
+    {% if mfa_reset_result %}
+      <div class="ops-alert ops-alert--warning" role="status">
+        <p><strong>Đã đặt lại MFA thành viên.</strong> Không lộ secret TOTP; hãy gửi mã khôi phục một lần dưới đây cho thành viên:</p>
+        {% if mfa_reset_result.one_time_recovery_code %}
+          <div class="account-secret-row">
+            <code id="member-reset-recovery-code" data-copy-value="{{ mfa_reset_result.one_time_recovery_code }}">{{ mfa_reset_result.one_time_recovery_code }}</code>
+            <button type="button" class="btn btn-secondary btn-sm" data-copy-target="member-reset-recovery-code">Sao chép mã khôi phục</button>
+          </div>
+        {% endif %}
+      </div>
+    {% endif %}
+
+    <section class="glass-card ops-card" aria-labelledby="members-list-heading">
+      <h2 id="members-list-heading">Danh sách thành viên workspace ({{ members | length }})</h2>
+      {% if members %}
+        <div class="table-responsive">
+          <table class="ops-table">
+            <thead>
+              <tr>
+                <th scope="col">Email</th>
+                <th scope="col">Vai trò</th>
+                <th scope="col">Trạng thái</th>
+                <th scope="col">MFA</th>
+                <th scope="col">Phiên mở</th>
+                <th scope="col">Đổi vai trò</th>
+                <th scope="col">Phiên &amp; MFA</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for m in members %}
+                <tr>
+                  <td>{{ m.email }}</td>
+                  <td>{{ role_labels.get(m.primary_role, m.primary_role) }}</td>
+                  <td>{{ m.status }}</td>
+                  <td>{% if m.mfa_enabled %}Đã bật{% else %}Chưa bật{% endif %}</td>
+                  <td>{{ m.active_sessions }}</td>
+                  <td>
+                    <form method="post" action="/admin/members/{{ m.membership_id }}/role" class="inline-form">
+                      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                      <select name="role" aria-label="Vai trò của {{ m.email }}">
+                        {% for role_val, role_text in role_choices %}
+                          <option value="{{ role_val }}" {% if m.primary_role == role_val %}selected{% endif %}>{{ role_text }}</option>
+                        {% endfor %}
+                      </select>
+                      <button type="submit" class="btn btn-secondary btn-sm">Lưu role</button>
+                    </form>
+                  </td>
+                  <td>
+                    <form method="post" action="/admin/members/{{ m.membership_id }}/sessions/revoke-all" class="inline-form">
+                      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                      <button type="submit" class="btn btn-secondary btn-sm">Thu hồi phiên</button>
+                    </form>
+                    <details class="account-perms-details">
+                      <summary class="account-perms-summary">Đặt lại MFA</summary>
+                      <form method="post" action="/admin/members/{{ m.membership_id }}/mfa-reset" class="ops-form account-form">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                        <div class="ops-field">
+                          <label for="mfa-pass-{{ m.membership_id }}">Mật khẩu Owner</label>
+                          <input id="mfa-pass-{{ m.membership_id }}" name="current_password" type="password" required>
+                        </div>
+                        <div class="ops-field">
+                          <label for="mfa-reason-{{ m.membership_id }}">Lý do đặt lại MFA</label>
+                          <input id="mfa-reason-{{ m.membership_id }}" name="reason" minlength="5" maxlength="500" required placeholder="Thành viên mất thiết bị Authenticator">
+                        </div>
+                        <label class="ops-check">
+                          <input type="checkbox" name="identity_verified" value="1" required>
+                          Đã xác minh danh tính thành viên
+                        </label>
+                        <button type="submit" class="btn btn-warning btn-sm">Xác nhận đặt lại MFA</button>
+                      </form>
+                    </details>
+                  </td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% else %}
+        <p class="ops-muted">Chưa có thành viên nào.</p>
+      {% endif %}
+    </section>
+
+    <section class="glass-card ops-card" aria-labelledby="invite-create-heading">
+      <h2 id="invite-create-heading">Mời thành viên mới</h2>
+      <form method="post" action="/admin/members/invitations" class="ops-form account-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <div class="ops-field">
+          <label for="invite-email">Email người được mời</label>
+          <input id="invite-email" name="email" type="email" required placeholder="operator@example.com">
+        </div>
+        <div class="ops-field">
+          <label for="invite-role">Vai trò</label>
+          <select id="invite-role" name="role">
+            {% for role_val, role_text in role_choices %}
+              <option value="{{ role_val }}" {% if role_val == "operator" %}selected{% endif %}>{{ role_text }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="ops-field">
+          <label for="invite-hours">Thời hạn (giờ)</label>
+          <input id="invite-hours" name="expires_hours" type="number" min="1" max="168" value="24" required>
+        </div>
+        <div class="ops-field">
+          <label for="invite-reason">Lý do mời</label>
+          <input id="invite-reason" name="reason" minlength="3" maxlength="500" required placeholder="Bổ sung thành viên vận hành">
+        </div>
+        {% if approval_required %}
+          <div class="ops-field">
+            <label for="invite-approval-id">Mã phê duyệt (approval_id)</label>
+            <input id="invite-approval-id" name="approval_id" placeholder="UUID yêu cầu phê duyệt đã duyệt">
+          </div>
+        {% endif %}
+        <div class="ops-actions">
+          <button type="submit" class="btn btn-primary">Tạo lời mời</button>
+        </div>
+      </form>
+    </section>
+
+    <section class="glass-card ops-card" aria-labelledby="invitations-list-heading">
+      <h2 id="invitations-list-heading">Lời mời đã tạo ({{ invitations | length }})</h2>
+      {% if invitations %}
+        <div class="table-responsive">
+          <table class="ops-table">
+            <thead>
+              <tr>
+                <th scope="col">Email</th>
+                <th scope="col">Vai trò</th>
+                <th scope="col">Trạng thái</th>
+                <th scope="col">Hết hạn</th>
+                <th scope="col">Thao tác</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for inv in invitations %}
+                <tr>
+                  <td>{{ inv.email }}</td>
+                  <td>{{ inv.role_label }}</td>
+                  <td>{{ inv.status }}</td>
+                  <td>{{ inv.expires_at_text }}</td>
+                  <td>
+                    {% if inv.status == "PENDING" %}
+                      <form method="post" action="/admin/members/invitations/{{ inv.id }}/revoke" class="inline-form">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                        <button type="submit" class="btn btn-secondary btn-sm">Thu hồi lời mời</button>
+                      </form>
+                    {% else %}
+                      <span class="ops-muted">—</span>
+                    {% endif %}
+                  </td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% else %}
+        <p class="ops-muted">Chưa có lời mời nào.</p>
+      {% endif %}
+    </section>
+  </div>
+{% endblock %}
+
+{% block scripts %}
+  <script src="/static/account.js" defer></script>
+{% endblock %}
