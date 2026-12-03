@@ -181,6 +181,11 @@ from trading_bot.application.trade_journal import TradeJournalService
 from trading_bot.auth.account_security_router import router as account_security_router
 from trading_bot.auth.action_challenge import ActionChallengeService
 from trading_bot.auth.cookies import session_cookie_name
+from trading_bot.auth.email_delivery import (
+    AuthEmailService,
+    SmtpEmailSender,
+    resolve_smtp_password,
+)
 from trading_bot.auth.mfa_recovery import AccountSecurityService
 from trading_bot.auth.password_reset import PasswordResetService
 from trading_bot.auth.route_policy import assert_all_routes_have_policy, public_route
@@ -453,6 +458,31 @@ def create_app(
                 )
                 if active_session_factory is not None
                 else None
+            )
+            smtp_password = resolve_smtp_password(
+                password=app_settings.smtp_password,
+                password_file=app_settings.smtp_password_file,
+            )
+            smtp_sender = (
+                SmtpEmailSender(
+                    host=app_settings.smtp_host.strip(),
+                    port=app_settings.smtp_port,
+                    username=app_settings.smtp_username.strip(),
+                    password=smtp_password,
+                    from_email=(app_settings.smtp_from_email or app_settings.smtp_username).strip(),
+                    from_name=app_settings.smtp_from_name.strip(),
+                    use_tls=app_settings.smtp_use_tls,
+                    timeout_seconds=app_settings.smtp_timeout_seconds,
+                )
+                if app_settings.smtp_enabled
+                and app_settings.smtp_host.strip()
+                and app_settings.smtp_username.strip()
+                and smtp_password
+                else None
+            )
+            application.state.auth_email_service = AuthEmailService(
+                sender=smtp_sender,
+                public_base_url=app_settings.admin_public_base_url,
             )
             action_challenge_service = (
                 ActionChallengeService(

@@ -8032,3 +8032,14 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - `ruff format --check` & `ruff check` (9 Python files): đạt (`All checks passed!`); `mypy src/trading_bot/auth/password_reset.py`: đạt (`Success: no issues found in 1 source file`).
   - Unit + Playwright E2E (`test_cry507_reset_password.py`, `test_cry506_members_ui.py`, `test_sec18_route_policy.py`, `test_observability_redaction.py`, `test_cry507_reset_password_playwright.py`): **124 passed in 34.90s** (0 skipped).
 - **Còn mở:** Không; hoàn tất toàn bộ Epic `CRY-501` (`WP-04G`: `CRY-502`..`CRY-507`).
+
+### 2026-12-03 — CRY-509 [WP-04G/Task7]: Gửi email lời mời, đặt lại mật khẩu & cảnh báo bảo mật (SMTP / Gmail)
+
+- **Bối cảnh & Quyết định:**
+  - `src/trading_bot/config/settings.py`: thêm cấu hình SMTP (`smtp_enabled`, `smtp_host="smtp.gmail.com"`, `smtp_port=587`, `smtp_username`, `smtp_password`, `smtp_password_file`, `smtp_from_email`, `smtp_from_name`, `smtp_use_tls=True`, `smtp_timeout_seconds=10.0`), tái sử dụng `admin_public_base_url`.
+  - `src/trading_bot/auth/email_delivery.py`: xây dựng `SmtpEmailSender` (dùng stdlib `smtplib` + `EmailMessage` qua `asyncio.to_thread`, hỗ trợ STARTTLS 587 / SSL 465, lọc `\r\n` chống header injection, không thêm dependency ngoài nên giữ nguyên `uv.lock`/SBOM) và `AuthEmailService` (gửi email lời mời, đặt lại mật khẩu 1 lần, cảnh báo đặt lại MFA; fallback an toàn không làm vỡ UI nếu SMTP chưa bật hoặc lỗi).
+  - `src/trading_bot/app.py`, `src/trading_bot/auth/password_reset.py`, `src/trading_bot/admin/members_web_router.py`: gắn `application.state.auth_email_service` và tích hợp vào 3 luồng trên `/admin/members` (`invitations`, `password-reset-token`, `mfa-reset`), luôn giữ link/mã 1 lần làm fallback trên UI.
+- **Kiểm chứng cuối:**
+  - `ruff format --check` & `ruff check` (7 files): đạt; `mypy` (`email_delivery.py`, `password_reset.py`): đạt (`Success: no issues found in 2 source files`).
+  - Unit + Playwright E2E (`test_cry509_email_delivery.py`, `test_cry507_reset_password.py`, `test_cry506_members_ui.py`, `test_observability_redaction.py`, `test_cry509_email_delivery_playwright.py`): **19 passed in 4.32s** (0 skipped).
+- **Còn mở:** Người dùng bổ sung `SMTP_ENABLED=true`, `SMTP_USERNAME=leecris241@gmail.com` và App Password (`SMTP_PASSWORD` hoặc `SMTP_PASSWORD_FILE`) vào `.env` khi kích hoạt gửi mail thật.

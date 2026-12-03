@@ -126,6 +126,9 @@ class PasswordResetService:
                     404, "MEMBER_NOT_FOUND", "Không tìm thấy thành viên đang hoạt động."
                 )
 
+            target_user_email = await unit.session.scalar(
+                select(UserAccount.email_normalized).where(UserAccount.id == target_member.user_id)
+            )
             row = PasswordResetToken(
                 workspace_id=principal.workspace_id,
                 membership_id=target_membership_id,
@@ -154,6 +157,7 @@ class PasswordResetService:
             "reset_token": raw_token,
             "expires_at": expires_at.isoformat(),
             "reset_path": reset_path,
+            "target_email": str(target_user_email or ""),
         }
 
     async def consume_reset_token(
