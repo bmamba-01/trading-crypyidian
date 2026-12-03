@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, timezone, tzinfo
 from decimal import Decimal, InvalidOperation
 from typing import Annotated, Any, cast
-from urllib.parse import parse_qs, quote, urlencode
+from urllib.parse import parse_qs, quote, urlencode, urlsplit
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
@@ -59,6 +59,7 @@ from trading_bot.admin.presentation import (
     number_vi,
     pnl_tone,
 )
+from trading_bot.admin.qr_svg import render_qr_svg
 from trading_bot.admin.session_redirect import (
     ADMIN_HOME_PATH,
     NEXT_PARAM,
@@ -827,6 +828,11 @@ async def _render_account_page(
     password_error: str | None = None,
     session_status: str | None = None,
     session_error: str | None = None,
+    totp_setup: dict[str, str] | None = None,
+    totp_status: str | None = None,
+    totp_error: str | None = None,
+    generated_recovery_codes: list[str] | None = None,
+    recovery_error: str | None = None,
 ) -> Response:
     csrf_token = await issue_admin_csrf_token(request)
     sessions_raw = []
@@ -879,6 +885,11 @@ async def _render_account_page(
             "password_error": password_error,
             "session_status": session_status,
             "session_error": session_error,
+            "totp_setup": totp_setup,
+            "totp_status": totp_status,
+            "totp_error": totp_error,
+            "generated_recovery_codes": generated_recovery_codes,
+            "recovery_error": recovery_error,
         },
         status_code=status_code,
         headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
@@ -892,8 +903,9 @@ async def account_page(
     recovery_notice: int = 0,
     password_changed: int = 0,
     session_revoked: int = 0,
+    totp_rotated: int = 0,
 ) -> Response:
-    """Trang Tài khoản & Bảo mật cá nhân cho mọi vai trò (đổi mật khẩu, quản lý phiên)."""
+    """Trang Tài khoản & Bảo mật cá nhân cho mọi vai trò (đổi mật khẩu, 2FA, phiên)."""
     return await _render_account_page(
         request,
         identity,
@@ -904,6 +916,11 @@ async def account_page(
             else None
         ),
         session_status="Đã thu hồi phiên đăng nhập." if session_revoked else None,
+        totp_status=(
+            "Đã kích hoạt ứng dụng xác thực 2FA mới và thu hồi các phiên khác."
+            if totp_rotated
+            else None
+        ),
     )
 
 
@@ -996,6 +1013,147 @@ async def revoke_account_session_form(
             "Location": "/admin/account?session_revoked=1",
             "Cache-Control": "no-store",
         },
+    )
+
+
+@router.post(
+    "/account/totp/rotate",
+    dependencies=[permission_route(Permission.WORKSPACE_READ, csrf=CsrfMode.FORM)],
+)
+async def initiate_account_totp_rotation_form(
+    request: Request,
+    identity: Annotated[AuthIdentity, Depends(current_identity)],
+) -> Response:
+    """Khởi tạo thiết lập / xoay vòng TOTP 2FA và render QR SVG nội bộ."""
+    values = await _parse_form(request)
+    await _verify_form_csrf(request, values)
+    current_password = values.get("current_password", "")
+    current_code = values.get("current_code", "").strip() or None
+    if not current_password:
+        return await _render_account_page(
+            request,
+            identity,
+            status_code=422,
+            totp_error="Vui lòng nhập mật khẩu hiện tại để tạo mã 2FA mới.",
+        )
+    security_service = get_account_security_service(request)
+    try:
+        result = await security_service.initiate_totp_rotation(
+            identity.principal,
+            current_password=current_password,
+            current_code=current_code,
+        )
+    except AccountSecurityError as error:
+        return await _render_account_page(
+            request,
+            identity,
+            status_code=error.status_code,
+            totp_error=error.message,
+        )
+    setup_uri = str(result.get("mfa_setup_uri") or "")
+    secret_values = parse_qs(urlsplit(setup_uri).query).get("secret", [])
+    totp_setup = {
+        "factor_id": str(result.get("factor_id") or ""),
+        "mfa_setup_uri": setup_uri,
+        "secret": secret_values[0] if secret_values else "",
+        "qr_svg": render_qr_svg(setup_uri),
+    }
+    return await _render_account_page(
+        request,
+        identity,
+        totp_setup=totp_setup,
+    )
+
+
+@router.post(
+    "/account/totp/confirm",
+    dependencies=[permission_route(Permission.WORKSPACE_READ, csrf=CsrfMode.FORM)],
+)
+async def confirm_account_totp_rotation_form(
+    request: Request,
+    identity: Annotated[AuthIdentity, Depends(current_identity)],
+) -> Response:
+    """Xác minh mã OTP 6 chữ số từ Authenticator mới để kích hoạt 2FA."""
+    values = await _parse_form(request)
+    await _verify_form_csrf(request, values)
+    raw_factor_id = values.get("factor_id", "").strip()
+    code = values.get("code", "").strip()
+    try:
+        factor_id = UUID(raw_factor_id)
+    except ValueError:
+        return await _render_account_page(
+            request,
+            identity,
+            status_code=422,
+            totp_error="Mã định danh yếu tố TOTP không hợp lệ.",
+        )
+    if len(code) != 6 or not code.isdigit():
+        return await _render_account_page(
+            request,
+            identity,
+            status_code=422,
+            totp_error="Mã xác thực 6 chữ số không hợp lệ.",
+        )
+    security_service = get_account_security_service(request)
+    try:
+        await security_service.confirm_totp_rotation(
+            identity.principal,
+            factor_id=factor_id,
+            code=code,
+        )
+    except AccountSecurityError as error:
+        return await _render_account_page(
+            request,
+            identity,
+            status_code=error.status_code,
+            totp_error=error.message,
+        )
+    return Response(
+        status_code=303,
+        headers={
+            "Location": "/admin/account?totp_rotated=1",
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@router.post(
+    "/account/recovery-codes/regenerate",
+    dependencies=[permission_route(Permission.WORKSPACE_READ, csrf=CsrfMode.FORM)],
+)
+async def regenerate_account_recovery_codes_form(
+    request: Request,
+    identity: Annotated[AuthIdentity, Depends(current_identity)],
+) -> Response:
+    """Sinh bộ mã khôi phục mới (hiển thị plaintext đúng 1 lần, no-store)."""
+    values = await _parse_form(request)
+    await _verify_form_csrf(request, values)
+    current_password = values.get("current_password", "")
+    if not current_password:
+        return await _render_account_page(
+            request,
+            identity,
+            status_code=422,
+            recovery_error="Vui lòng nhập mật khẩu hiện tại để tạo lại mã khôi phục.",
+        )
+    security_service = get_account_security_service(request)
+    try:
+        result = await security_service.regenerate_recovery_codes(
+            identity.principal,
+            current_password=current_password,
+        )
+    except AccountSecurityError as error:
+        return await _render_account_page(
+            request,
+            identity,
+            status_code=error.status_code,
+            recovery_error=error.message,
+        )
+    codes = [str(code) for code in (result.get("recovery_codes") or [])]
+    return await _render_account_page(
+        request,
+        identity,
+        generated_recovery_codes=codes,
     )
 
 

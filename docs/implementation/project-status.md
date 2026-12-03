@@ -522,3 +522,7 @@ Thêm `GET/POST /admin/recovery-login` (`ALLOWED_PUBLIC_ADMIN_PATHS`, `CsrfMode.
 ### CRY-504 [WP-04G/Task3] — Trang Tài khoản & Bảo mật (`/admin/account`) — 03/12/2026
 
 Thêm `GET /admin/account`, `POST /admin/account/password`, `POST /admin/account/sessions/{session_id}/revoke`, template `account.html`, liên kết sidebar trong `base.html` và style responsive trong `ops.css` cho cả 5 vai trò (`Permission.WORKSPACE_READ`). Kiểm chứng: `ruff` đạt, unit + Playwright E2E (`test_cry504_account_page.py`, `test_sec18_route_policy.py`, `test_admin_web_views.py`, `test_cry502_admin_logout.py`, `test_cry503_recovery_login.py`, `test_cry504_account_page_playwright.py`) **160 passed in 40.18s**.
+
+### CRY-505 [WP-04G/Task4] — Thiết lập / Xoay vòng 2FA Authenticator (QR SVG nội bộ) & Mã khôi phục — 03/12/2026
+
+Thêm `src/trading_bot/admin/qr_svg.py` (pure-Python QR SVG ISO/IEC 18004, không thêm dependency/CDN), `POST /admin/account/totp/rotate`, `POST /admin/account/totp/confirm`, `POST /admin/account/recovery-codes/regenerate`, `static/account.js` (sao chép/tải `.txt`), và giao diện QR + recovery codes 1 lần trên `account.html`. Kiểm chứng: `ruff` & `mypy` đạt, unit + Playwright E2E (`test_cry505_2fa_qr_ui.py`, `test_cry504_account_page.py`, `test_sec18_route_policy.py`, `test_cry505_2fa_qr_playwright.py`) **120 passed in 35.91s**.
