@@ -8055,7 +8055,8 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - Playwright (`test_cry505_2fa_qr_playwright.py`, `test_cry504_account_page_playwright.py`, `test_cry506_members_playwright.py`, `test_cry509_email_delivery_playwright.py`): **4 passed in 12.33s**, 0 skipped.
   - `ruff check`, `ruff format --check`, `node --check src/trading_bot/static/account.js`, `git diff --check` đạt; `alembic heads` -> `s2b3c4d5e6f7 (head)` và không có migration mới.
   - GitHub workflow trên PR #19 dừng ở repo-wide `mypy` với 11 lỗi ở `learning_training_process.py`, `bot_reporting.py`, `web_router.py`, `members_web_router.py`; cùng danh sách lỗi này xuất hiện ở PR #18 trước CRY-508, không file ứng dụng nào trong diff CRY-508 tạo ra lỗi. Ruff trong workflow đạt.
-- **Còn mở:** PR/merge `CRY-508` vào `dev`; đối soát backlog CRY và tiếp tục ticket không phụ thuộc Owner/nguồn dữ liệu ngoài; lập hoặc xử lý backlog để sửa 11 lỗi `mypy` nền trong CI.
+- **Trạng thái:** Đã merge PR #19 vào `dev` bằng merge commit `06e34a63aaf804e0ed0d577d26bb79a662868e04`; CRY-508 đã chuyển `Done` trên Itsaplan.
+- **Còn mở:** Rà soát backlog CRY và tiếp tục ticket không phụ thuộc Owner/nguồn dữ liệu ngoài; lập hoặc xử lý backlog để sửa 11 lỗi `mypy` nền trong CI.
 
 ### 2026-12-03 — CRY-509 [WP-04G/Task7]: Gửi email lời mời, đặt lại mật khẩu & cảnh báo bảo mật (SMTP / Gmail)
 
