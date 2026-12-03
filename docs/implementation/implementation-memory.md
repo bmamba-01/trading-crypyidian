@@ -7980,3 +7980,13 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - `ruff format --check` & `ruff check` (5 files): đạt (`5 files already formatted`, `All checks passed!`).
   - Unit + Playwright E2E (`test_cry503_recovery_login.py`, `test_sec18_route_policy.py`, `test_admin_web_views.py`, `test_cry502_admin_logout.py`, `test_cry503_recovery_login_playwright.py`): **153 passed in 40.23s** (0 skipped).
 - **Còn mở:** Không cho `CRY-503`; chuyển `CRY-503` sang `Done`, sẵn sàng tiếp tục `CRY-504` (`WP-04G/Task3` — `/admin/account`).
+
+### 2026-12-03 — CRY-504 [WP-04G/Task3]: Trang Tài khoản & Bảo mật (`/admin/account`), Đổi mật khẩu & Quản lý phiên
+
+- **Bối cảnh & Quyết định:**
+  - `src/trading_bot/admin/web_router.py`: thêm `_ROLE_LABELS_VI`, `_principal_permissions`, `_render_account_page`, `GET /admin/account` (`Permission.WORKSPACE_READ`), `POST /admin/account/password` (kiểm khớp mật khẩu xác nhận + gọi `AccountSecurityService.change_password` với MFA gần đây và tối thiểu 14 ký tự, thu hồi phiên khác), và `POST /admin/account/sessions/{session_id}/revoke` (thu hồi phiên khác hoặc tự đăng xuất nếu thu hồi phiên hiện tại).
+  - `src/trading_bot/templates/admin/account.html`, `src/trading_bot/templates/admin/base.html`, `src/trading_bot/static/pages/ops.css`: thêm mục sidebar `Tài khoản & Bảo mật` cho cả 5 vai trò, hiển thị thông tin tài khoản, ma trận quyền theo role, cảnh báo `recovery_notice=1` kèm số mã khôi phục còn lại, form đổi mật khẩu và bảng phiên hoạt động (touch-target `>= 44px`, responsive `360px`).
+- **Kiểm chứng cuối:**
+  - `ruff format --check` & `ruff check` (3 files): đạt (`3 files already formatted`, `All checks passed!`).
+  - Unit + Playwright E2E (`test_cry504_account_page.py`, `test_sec18_route_policy.py`, `test_admin_web_views.py`, `test_cry502_admin_logout.py`, `test_cry503_recovery_login.py`, `test_cry504_account_page_playwright.py`): **160 passed in 40.18s** (0 skipped).
+- **Còn mở:** Không cho `CRY-504`; chuyển `CRY-504` sang `Done`, sẵn sàng tiếp tục `CRY-505` (`WP-04G/Task4` — QR 2FA Authenticator & Mã khôi phục trên `/admin/account`).

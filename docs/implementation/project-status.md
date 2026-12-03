@@ -518,3 +518,7 @@ Thêm `POST /admin/logout` (`permission_route(Permission.WORKSPACE_READ, csrf=Cs
 ### CRY-503 [WP-04G/Task2] — Đăng nhập khôi phục bằng Recovery Code (`/admin/recovery-login`) — 03/12/2026
 
 Thêm `GET/POST /admin/recovery-login` (`ALLOWED_PUBLIC_ADMIN_PATHS`, `CsrfMode.LOGIN_COOKIE`, rate limit + `AccountSecurityService.recovery_login`), template `recovery_login.html` và liên kết từ `login.html`, redirect `303` sang `/admin/account?recovery_notice=1` sau khi tiêu thụ recovery code 1 lần. Kiểm chứng: `ruff` đạt, unit + Playwright E2E (`test_cry503_recovery_login.py`, `test_sec18_route_policy.py`, `test_admin_web_views.py`, `test_cry502_admin_logout.py`, `test_cry503_recovery_login_playwright.py`) **153 passed in 40.23s**.
+
+### CRY-504 [WP-04G/Task3] — Trang Tài khoản & Bảo mật (`/admin/account`) — 03/12/2026
+
+Thêm `GET /admin/account`, `POST /admin/account/password`, `POST /admin/account/sessions/{session_id}/revoke`, template `account.html`, liên kết sidebar trong `base.html` và style responsive trong `ops.css` cho cả 5 vai trò (`Permission.WORKSPACE_READ`). Kiểm chứng: `ruff` đạt, unit + Playwright E2E (`test_cry504_account_page.py`, `test_sec18_route_policy.py`, `test_admin_web_views.py`, `test_cry502_admin_logout.py`, `test_cry503_recovery_login.py`, `test_cry504_account_page_playwright.py`) **160 passed in 40.18s**.

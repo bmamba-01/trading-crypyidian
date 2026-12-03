@@ -131,7 +131,15 @@ from trading_bot.auth.cookies import (
     read_session_cookie,
     set_session_cookie,
 )
-from trading_bot.auth.policy import MfaMethod, Permission, Principal, Role, authorize
+from trading_bot.auth.mfa_recovery import AccountSecurityError
+from trading_bot.auth.policy import (
+    ROLE_PERMISSIONS,
+    MfaMethod,
+    Permission,
+    Principal,
+    Role,
+    authorize,
+)
 from trading_bot.auth.route_policy import (
     BotScopePolicy,
     CsrfMode,
@@ -790,6 +798,205 @@ async def submit_recovery_login(request: Request) -> Response:
     )
     _clear_login_csrf_cookie(response, request)
     return response
+
+
+_ROLE_LABELS_VI: dict[Role, str] = {
+    Role.OWNER: "Chủ sở hữu (Owner)",
+    Role.RISK_ADMIN: "Quản trị rủi ro (Risk Admin)",
+    Role.STRATEGY_ADMIN: "Quản trị chiến lược (Strategy Admin)",
+    Role.OPERATOR: "Vận hành (Operator)",
+    Role.ANALYST_REVIEWER: "Phân tích & Đánh giá (Analyst Reviewer)",
+}
+
+
+def _principal_permissions(principal: Principal) -> list[str]:
+    perms: set[str] = set()
+    for role in principal.roles:
+        for perm in ROLE_PERMISSIONS.get(role, frozenset()):
+            perms.add(str(perm.value))
+    return sorted(perms)
+
+
+async def _render_account_page(
+    request: Request,
+    identity: AuthIdentity,
+    *,
+    status_code: int = 200,
+    recovery_notice: bool = False,
+    password_status: str | None = None,
+    password_error: str | None = None,
+    session_status: str | None = None,
+    session_error: str | None = None,
+) -> Response:
+    csrf_token = await issue_admin_csrf_token(request)
+    sessions_raw = []
+    auth_service = getattr(request.app.state, "auth_service", None)
+    if auth_service is not None and hasattr(auth_service, "list_active_sessions"):
+        sessions_raw = await auth_service.list_active_sessions(identity.principal)
+
+    sessions = [
+        {
+            "id": str(item.id),
+            "short_id": str(item.id)[:8],
+            "created_at_text": local_minute(item.created_at),
+            "last_seen_at_text": local_minute(item.last_seen_at),
+            "expires_at_text": local_minute(item.expires_at),
+            "is_current": bool(item.is_current),
+        }
+        for item in sessions_raw
+    ]
+
+    recovery_status: dict[str, Any] | None = None
+    sec_service = getattr(request.app.state, "account_security_service", None)
+    if sec_service is not None and hasattr(sec_service, "recovery_code_status"):
+        try:
+            recovery_status = await sec_service.recovery_code_status(identity.principal)
+        except AccountSecurityError, HTTPException:
+            recovery_status = None
+
+    role_labels = [
+        _ROLE_LABELS_VI.get(role, str(role.value))
+        for role in sorted(identity.principal.roles, key=lambda r: r.value)
+    ]
+    mfa_verified_text = (
+        local_minute(identity.principal.mfa_verified_at)
+        if identity.principal.mfa_verified_at is not None
+        else None
+    )
+    return _templates(request).TemplateResponse(
+        request=request,
+        name="admin/account.html",
+        context={
+            "identity": identity,
+            "csrf_token": csrf_token,
+            "role_labels": role_labels,
+            "permissions": _principal_permissions(identity.principal),
+            "mfa_verified_text": mfa_verified_text,
+            "sessions": sessions,
+            "recovery_notice": recovery_notice,
+            "recovery_status": recovery_status,
+            "password_status": password_status,
+            "password_error": password_error,
+            "session_status": session_status,
+            "session_error": session_error,
+        },
+        status_code=status_code,
+        headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
+    )
+
+
+@router.get("/account", dependencies=[permission_route(Permission.WORKSPACE_READ)])
+async def account_page(
+    request: Request,
+    identity: Annotated[AuthIdentity, Depends(current_identity)],
+    recovery_notice: int = 0,
+    password_changed: int = 0,
+    session_revoked: int = 0,
+) -> Response:
+    """Trang Tài khoản & Bảo mật cá nhân cho mọi vai trò (đổi mật khẩu, quản lý phiên)."""
+    return await _render_account_page(
+        request,
+        identity,
+        recovery_notice=bool(recovery_notice),
+        password_status=(
+            "Đã cập nhật mật khẩu thành công và thu hồi các phiên đăng nhập khác."
+            if password_changed
+            else None
+        ),
+        session_status="Đã thu hồi phiên đăng nhập." if session_revoked else None,
+    )
+
+
+@router.post(
+    "/account/password",
+    dependencies=[permission_route(Permission.WORKSPACE_READ, csrf=CsrfMode.FORM)],
+)
+async def change_account_password_form(
+    request: Request,
+    identity: Annotated[AuthIdentity, Depends(current_identity)],
+) -> Response:
+    """Đổi mật khẩu tài khoản hiện tại trên Admin Web (kiểm MFA gần đây & thu hồi phiên khác)."""
+    values = await _parse_form(request)
+    await _verify_form_csrf(request, values)
+    current_password = values.get("current_password", "")
+    new_password = values.get("new_password", "")
+    confirm_password = values.get("confirm_password", "")
+    if not current_password or not new_password:
+        return await _render_account_page(
+            request,
+            identity,
+            status_code=422,
+            password_error="Vui lòng nhập đầy đủ mật khẩu hiện tại và mật khẩu mới.",
+        )
+    if new_password != confirm_password:
+        return await _render_account_page(
+            request,
+            identity,
+            status_code=422,
+            password_error="Mật khẩu mới và xác nhận mật khẩu không khớp.",
+        )
+    security_service = get_account_security_service(request)
+    try:
+        await security_service.change_password(
+            identity.principal,
+            current_password=current_password,
+            new_password=new_password,
+        )
+    except AccountSecurityError as error:
+        return await _render_account_page(
+            request,
+            identity,
+            status_code=error.status_code,
+            password_error=error.message,
+        )
+    return Response(
+        status_code=303,
+        headers={
+            "Location": "/admin/account?password_changed=1",
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@router.post(
+    "/account/sessions/{session_id}/revoke",
+    dependencies=[permission_route(Permission.WORKSPACE_READ, csrf=CsrfMode.FORM)],
+)
+async def revoke_account_session_form(
+    session_id: UUID,
+    request: Request,
+    identity: Annotated[AuthIdentity, Depends(current_identity)],
+) -> Response:
+    """Thu hồi một phiên đăng nhập đang hoạt động của chính người dùng."""
+    values = await _parse_form(request)
+    await _verify_form_csrf(request, values)
+    try:
+        revoked = await _auth_service(request).revoke_session(
+            identity.principal,
+            session_id=session_id,
+            reason="Thu hồi từ trang Tài khoản & Bảo mật",
+        )
+    except AuthenticationFailure as error:
+        return await _render_account_page(
+            request,
+            identity,
+            status_code=error.status_code,
+            session_error=error.message,
+        )
+    if identity.principal.session_id == revoked.session_id:
+        response = Response(
+            status_code=303,
+            headers={"Location": "/admin/login", "Cache-Control": "no-store"},
+        )
+        clear_session_cookie(response, request.app.state.settings)
+        return response
+    return Response(
+        status_code=303,
+        headers={
+            "Location": "/admin/account?session_revoked=1",
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 async def _parse_form(
