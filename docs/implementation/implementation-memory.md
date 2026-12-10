@@ -8110,3 +8110,15 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
 - **Kiểm chứng:**
   - `tests/e2e/test_owner_notifications_playwright.py`: bổ sung kiểm chứng cảnh báo `role="alert"` (`TELEGRAM_TIMEOUT` ở trạng thái `DEAD`), touch-target `>= 44px` trên mobile, và `app.state.settings`.
   - `ruff format --check` & `ruff check`: đạt; `uv run pytest tests/unit/*notification* tests/e2e/test_owner_notifications_playwright.py -q`: **46 passed in 3.73s** (0 skipped).
+
+### 2026-12-10 — CRY-273 [WP-04B/remaining-screens]: Màn hình Cấu hình gốc Workspace (`/admin/settings`) & Tham chiếu Khóa bí mật (`/admin/secrets`)
+
+- **Bối cảnh & Quyết định:**
+  - `src/trading_bot/admin/governance_web_router.py` (gắn trong `src/trading_bot/app.py`): hoàn thiện các màn hình quản trị còn thiếu của `WP-04B` (sau khi `/admin/members`, `/admin/incidents`, `/admin/audit`, `/admin/risk` đã có ở các lượt trước):
+    - `GET /admin/settings` (`Permission.SETTINGS_READ`), `POST /admin/settings/drafts`, `/versions/{id}/propose`, `/versions/{id}/publish`, `/versions/{version_number}/rollback` (`Permission.SETTINGS_WRITE`, `CsrfMode.FORM`): bọc `SettingsAdminService` giữ nguyên kiểm tra `approval_id` SEC-21, `Cache-Control: no-store`, `Referrer-Policy: no-referrer`.
+    - `GET/POST /admin/secrets` và `POST /admin/secrets/{id}/rotate` (`Permission.SECRET_WRITE` — chỉ Owner, yêu cầu MFA gần đây): chỉ hiển thị metadata `provider`, `reference_key`, `status`, tuyệt đối không lưu hay render giá trị bí mật; xoay khóa qua `SecretRotationService`.
+  - `src/trading_bot/templates/admin/settings.html`, `src/trading_bot/templates/admin/secrets.html`, `src/trading_bot/templates/admin/base.html`: bổ sung giao diện tiếng Việt + liên kết sidebar phân quyền theo role.
+- **Kiểm chứng cuối:**
+  - `ruff format --check` & `ruff check`: đạt; `mypy src/trading_bot/admin/governance_web_router.py`: `0 errors` trên file mới.
+  - Unit + Playwright E2E (`test_cry273_governance_screens.py`, `test_sec18_route_policy.py`, `test_cry273_governance_playwright.py`): **112 passed in 33.44s** (0 skipped).
+- **Còn mở:** Không; chuyển `CRY-273` sang `Done`.
