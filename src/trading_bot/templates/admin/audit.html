@@ -1,0 +1,81 @@
+{% extends "admin/base.html" %}
+{% block title %}Nhật ký Audit · Crypidian{% endblock %}
+{% block heading %}Nhật ký Audit hệ thống{% endblock %}
+{% block head_extra %}
+  <link rel="stylesheet" href="/static/pages/ops.css">
+{% endblock %}
+
+{% block content %}
+  <div class="ops-page">
+    <section class="glass-card ops-card" aria-labelledby="audit-filter-heading">
+      <h2 id="audit-filter-heading">Tra cứu &amp; Xác minh chuỗi băm</h2>
+      <p class="ops-muted">Theo dõi mọi thao tác thay đổi cấu hình, thành viên, quyền, secret và điều khiển runtime trong không gian làm việc.</p>
+
+      <form method="get" action="/admin/audit" class="ops-form" aria-label="Lọc nhật ký audit">
+        <div class="ops-field">
+          <label for="audit-action">Hành động</label>
+          <input id="audit-action" type="text" name="action" value="{{ action_filter }}" placeholder="vd: settings.published">
+        </div>
+        <div class="ops-field">
+          <label for="audit-target">Đối tượng</label>
+          <input id="audit-target" type="text" name="target_type" value="{{ target_type_filter }}" placeholder="vd: workspace_settings_version">
+        </div>
+        <div class="ops-actions">
+          <button type="submit" class="btn btn-primary">Lọc nhật ký</button>
+          <a class="btn btn-secondary" href="/admin/audit?verify=1{% if action_filter %}&action={{ action_filter | urlencode }}{% endif %}{% if target_type_filter %}&target_type={{ target_type_filter | urlencode }}{% endif %}">Xác minh chuỗi băm</a>
+          {% if action_filter or target_type_filter or verify_result is not none %}
+            <a class="btn btn-outline" href="/admin/audit">Xóa lọc</a>
+          {% endif %}
+        </div>
+      </form>
+
+      {% if verify_result is not none %}
+        {% if verify_result.valid %}
+          <div class="ops-alert ops-alert--success" role="status">
+            <p><strong>Chuỗi băm audit toàn vẹn</strong> ({{ verify_result.checked_count }} bản ghi đã kiểm tra).</p>
+          </div>
+        {% else %}
+          <div class="error-summary" role="alert" tabindex="-1">
+            <p>Phát hiện bất thường chuỗi băm audit tại seq {{ verify_result.broken_seq or "?" }}: {{ verify_result.reason or "Sai lệch chữ ký chuỗi" }}.</p>
+          </div>
+        {% endif %}
+      {% endif %}
+    </section>
+
+    <section class="glass-card ops-card" aria-labelledby="audit-list-heading">
+      <h2 id="audit-list-heading">Sự kiện audit ({{ events | length }})</h2>
+      {% if not events %}
+        <div class="ops-empty" role="status"><p>Chưa có dữ liệu audit phù hợp.</p></div>
+      {% else %}
+        <div class="table-responsive">
+          <table class="ops-table" aria-label="Bảng nhật ký audit">
+            <thead>
+              <tr>
+                <th scope="col">Thời điểm</th>
+                <th scope="col">Actor</th>
+                <th scope="col">Hành động</th>
+                <th scope="col">Đối tượng</th>
+                <th scope="col">Hash trước / sau</th>
+                <th scope="col">Lý do</th>
+                <th scope="col">Correlation</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for ev in events %}
+              <tr>
+                <td>{{ ev.occurred_at }}</td>
+                <td><code>{{ ev.actor_membership_id or "system" }}</code></td>
+                <td><code>{{ ev.action }}</code></td>
+                <td><code>{{ ev.target_type }}</code>{% if ev.target_id %}<br><small><code>{{ ev.target_id }}</code></small>{% endif %}</td>
+                <td><small><code>{{ ev.before_hash[:12] if ev.before_hash else "—" }}</code> → <code>{{ ev.after_hash[:12] if ev.after_hash else "—" }}</code></small></td>
+                <td>{{ ev.reason or "—" }}</td>
+                <td><code>{{ ev.request_id }}</code></td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% endif %}
+    </section>
+  </div>
+{% endblock %}

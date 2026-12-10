@@ -13,9 +13,15 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from trading_bot.adapters.database.models import AuditEvent
-from trading_bot.admin.web_router import _templates
+from trading_bot.admin.web_router import (
+    AdminHTMLRoute,
+    _templates,
+    issue_admin_csrf_token,
+)
 from trading_bot.application.outbox import UnitOfWork
-from trading_bot.auth.action_challenge import ACTION_SECRET_WRITE
+from trading_bot.auth.action_challenge import (
+    ACTION_SECRET_WRITE,
+)
 from trading_bot.auth.policy import Permission, authorize
 from trading_bot.auth.route_policy import CsrfMode, owner_route, permission_route
 from trading_bot.auth.router import current_identity, enforce_endpoint_step_up
@@ -27,7 +33,7 @@ from trading_bot.observability.security_audit import (
 )
 
 router = APIRouter(tags=["nhật ký audit"])
-_html_router = APIRouter(tags=["admin web"])
+_html_router = APIRouter(tags=["admin web"], route_class=AdminHTMLRoute)
 
 
 def _get_sessions(request: Request) -> async_sessionmaker[AsyncSession]:
@@ -254,6 +260,7 @@ async def admin_audit_page(
     identity: Annotated[AuthIdentity, Depends(current_identity)],
     action: Annotated[str | None, Query()] = None,
     target_type: Annotated[str | None, Query()] = None,
+    verify: int = 0,
     limit: Annotated[int, Query(ge=1, le=200)] = 100,
 ) -> HTMLResponse:
     _require_audit_read(identity)
@@ -265,14 +272,22 @@ async def admin_audit_page(
         target_type=target_type,
         limit=limit,
     )
+    verify_result: dict[str, Any] | None = None
+    if verify:
+        verify_result = (
+            await verify_audit_chain(sessions, workspace_id=identity.principal.workspace_id)
+        ).to_dict()
     templates = _templates(request)
     response = templates.TemplateResponse(
         request,
-        "admin_audit.html",
+        "admin/audit.html",
         {
+            "identity": identity,
+            "csrf_token": await issue_admin_csrf_token(request),
             "events": events,
             "action_filter": action or "",
             "target_type_filter": target_type or "",
+            "verify_result": verify_result,
             "active_nav": "audit",
         },
     )
