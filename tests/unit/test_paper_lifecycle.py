@@ -391,10 +391,18 @@ def test_every_checkpoint_append_in_coordinator_passes_fencing_token() -> None:
         and node.func.attr == "append"
         and "checkpoints" in ast.unparse(node.func.value)
     ]
-    # submit/entry/monitor + control pause/resume + flatten close + funding (FX-3) đều có fence.
-    assert len(appends) == 6
+    # submit/entry/monitor + pause/resume + flatten + funding (FX-3) + RL9 đều có fence.
+    assert len(appends) == 10
     assert all(any(k.arg == "fencing_token" for k in node.keywords) for node in appends)
-    for name in ("submit_approved", "apply_entry_market_event", "monitor_market_event"):
+    for name in (
+        "submit_approved",
+        "apply_entry_market_event",
+        "monitor_market_event",
+        "cancel_or_expire_entry",
+        "mark_order_unknown",
+        "reconcile_unknown_order",
+        "submit_independent_reduce_only",
+    ):
         parameter = inspect.signature(getattr(PaperLifecycleCoordinator, name)).parameters[
             "fencing_token"
         ]

@@ -222,7 +222,10 @@ ALLOWED_CALLERS = {
     **dict.fromkeys(LEDGER_WRITES, {"application/paper_lifecycle.py"}),
     "transfer_to_open_trade": {"adapters/database/repositories/paper_ledger.py"},
     "release_terminal_no_fill": {"adapters/database/repositories/paper_ledger.py"},
-    "mark_unknown": {"adapters/database/repositories/paper_ledger.py"},
+    "mark_unknown": {
+        "adapters/database/repositories/paper_ledger.py",
+        "application/paper_lifecycle.py",
+    },
     "record_evaluation": {"application/paper_runtime_application.py"},
     # MB-04 + MB-05: runtime chỉ reserve qua `WorkspaceRiskCoordinator.reserve` (một đường duy
     # nhất); `RiskReservationRepository.reserve` không còn được runtime gọi trực tiếp.
