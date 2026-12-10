@@ -117,3 +117,10 @@ Trình tự tích hợp an toàn:
 5. E2E đầu tiên chỉ kiểm tra host allowlist, ký timestamp, đọc account và redaction; tuyệt đối không gửi lệnh. Demo order contract run vẫn bị chặn bởi PAPER/risk readiness và các gate WP-03E hiện có.
 
 Binance cảnh báo giá/market data/khớp lệnh Demo có thể khác môi trường thật; Demo không chứng minh mô hình fill hoặc hiệu suất Live. Việc cấp quyền key và gửi lệnh là hai gate tách biệt.
+
+
+## CRY-462 — Secret Live và ranh giới gateway
+
+`src/trading_bot/adapters/secrets/live_credentials.py` định nghĩa `SecretProvider` contract, `CredentialReference` và `CredentialLease` gắn venue + environment + account + REST/WebSocket host + thời hạn. Resolver chỉ cấp lease Binance USDⓈ-M LIVE cho process role `execution-gateway`; adapter gateway LIVE bắt buộc nhận lease đã kiểm tra. Chưa triển khai provider production vì Owner chưa chọn nền tảng/manager.
+
+Compose production yêu cầu network ingress/source/exchange external do Owner provision; `admin-web` chỉ ở backend nội bộ, `execution-gateway` là service duy nhất gắn network exchange và nhận secret Binance. Docker Compose không áp destination firewall cho external network; cần bằng chứng host firewall/network policy và static egress IP trước khi gỡ `TRADING_BOT_LIVE_DISPATCH_LOCKED`.

@@ -25,6 +25,12 @@ from trading_bot.adapters.binance_usdm.gateway_boundary import (
     validate_recv_window,
     validate_ws_route,
 )
+from trading_bot.adapters.secrets.live_credentials import (
+    EXECUTION_GATEWAY_ROLE,
+    CredentialLease,
+    LiveSecretBoundaryError,
+    validate_live_credential_lease,
+)
 from trading_bot.ports.exchange_gateway import (
     ExchangeGateway,
     GatewayEndpoints,
@@ -47,6 +53,8 @@ class BinanceUsdMExchangeGateway(ExchangeGateway):
         ws_base_url: str,
         credentials: ApiKeyCredentials,
         transport: SignedHttpTransport,
+        process_role: str | None = None,
+        credential_lease: CredentialLease | None = None,
         clock_ms: Callable[[], int] | None = None,
         recv_window_ms: int = 5000,
         max_drift_tolerance_ms: int = 1000,
@@ -63,11 +71,27 @@ class BinanceUsdMExchangeGateway(ExchangeGateway):
             allow_local_mock=allow_local_mock,
         )
 
+        execution_mode = BinanceExecutionMode(mode)
+        if execution_mode is BinanceExecutionMode.LIVE:
+            if process_role != EXECUTION_GATEWAY_ROLE or credential_lease is None:
+                raise LiveSecretBoundaryError(
+                    "Gateway LIVE cần lease đã phân giải trong execution-gateway."
+                )
+            validate_live_credential_lease(
+                credential_lease,
+                account_id=account_id,
+                rest_base_url=rest_base_url,
+                ws_base_url=ws_base_url,
+                credentials=credentials,
+            )
+        elif credential_lease is not None:
+            raise LiveSecretBoundaryError("Không dùng lease LIVE trong chế độ PAPER hoặc DEMO.")
+
         # 2. Xác thực recvWindow
         validate_recv_window(recv_window_ms)
 
         self._account_id = account_id
-        self._mode = BinanceExecutionMode(mode)
+        self._mode = execution_mode
         self._rest_base_url = rest_base_url.rstrip("/")
         self._ws_base_url = ws_base_url.rstrip("/")
         self._credentials = credentials

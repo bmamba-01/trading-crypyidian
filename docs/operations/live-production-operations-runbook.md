@@ -281,3 +281,10 @@ Toàn bộ các ca diễn tập dưới đây được thực thi tự động b
 | **DR-03** | Key bật quyền `WITHDRAW` / thu hồi quyền `READ` (RB-03) | `WITHDRAW` trong `api_permissions` / thiếu `READ` | `owner-drill` | Đóng entry ngay (`PREFLIGHT_API_WITHDRAWAL_ENABLED` / `PREFLIGHT_API_PERMISSIONS_INSUFFICIENT`), không lộ raw key | `test_drill_unknown_stream_gap_and_key_revoke_fail_closed` |
 | **DR-04** | Resume chỉ khi reconcile sạch + maker-checker hợp lệ (RB-10) | Tự duyệt hoặc còn lỗi preflight | `operator-drill` + `risk-approver-drill` | Bị từ chối nếu tự duyệt (`LIVE_RISK_MAKER_CHECKER_VIOLATION`) hoặc preflight lỗi; chỉ pass khi preflight sạch + 2 actor khác nhau | `test_drill_pause_kill_preserves_protection_and_resume_requires_clean_reconcile` |
 | **DR-05** | PostgreSQL Compose: Alert Escalation + Isolated Backup/Restore (RB-09, RB-11) | Sự cố ghi `bot_runtime_state` + backup mã hóa & restore cô lập | `owner-drill` | Denial lưu bền trong PostgreSQL, backup mã hóa xóa plaintext, wrong passphrase fail-closed, restore DB cô lập khớp row count & đo RTO thực tế | `test_drill_postgres_denial_and_isolated_backup_restore` |
+
+
+## Ranh giới secret và egress trước khi mở Live
+
+- Chọn provider secret và nền tảng triển khai là quyết định của Owner; contract trong ứng dụng chưa phải provider production. Không đưa key thật vào `.secrets`, image, biến môi trường, ticket hoặc log production.
+- Owner phải cấp ba external networks đã được firewall cấu hình: ingress chỉ cho luồng web đã duyệt, source chỉ cho host dữ liệu cần thiết, exchange chỉ cho Binance USDⓈ-M REST/WebSocket. `admin-web`, trainer/research/signal workers và migrator chỉ ở `backend_prod`; `execution-gateway` là service duy nhất gắn exchange egress.
+- Xác nhận public egress IP thực tế rồi cấu hình IP restriction trên key. Nếu provider, IP hoặc luật firewall chưa xác nhận, giữ `TRADING_BOT_LIVE_DISPATCH_LOCKED=true` và không cấp credential.

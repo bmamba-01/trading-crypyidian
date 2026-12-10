@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import tempfile
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -28,22 +29,39 @@ def _render_compose_json(
     *,
     profile: str | None = None,
 ) -> dict:
-    env = os.environ.copy()
-    env.update(extra_env)
-    cmd = ["docker", "compose"]
-    if profile:
-        cmd.extend(["--profile", profile])
-    for f in files:
-        cmd.extend(["-f", f])
-    cmd.extend(["config", "--format", "json"])
-    result = subprocess.run(
-        cmd,
-        cwd=REPO_ROOT,
-        env=env,
-        capture_output=True,
-        text=True,
-        check=True,
+    env = {
+        key: os.environ[key]
+        for key in ("PATH", "HOME", "DOCKER_CONFIG", "DOCKER_HOST", "DOCKER_CONTEXT")
+        if os.environ.get(key)
+    }
+    env.update(
+        {
+            "CRYPIDIAN_WEB_INGRESS_NETWORK": "synthetic-web-ingress",
+            "CRYPIDIAN_EXCHANGE_EGRESS_NETWORK": "synthetic-binance-egress",
+            "CRYPIDIAN_SOURCE_EGRESS_NETWORK": "synthetic-source-egress",
+            **extra_env,
+        }
     )
+    with tempfile.TemporaryDirectory() as temp_dir:
+        project_dir = Path(temp_dir)
+        (project_dir / ".secrets").mkdir()
+        (project_dir / ".secrets" / "garage.env").write_text(
+            "GARAGE_ADMIN_TOKEN=synthetic-only\n", encoding="utf-8"
+        )
+        cmd = ["docker", "compose", "--project-directory", str(project_dir)]
+        if profile:
+            cmd.extend(["--profile", profile])
+        for f in files:
+            cmd.extend(["-f", f])
+        cmd.extend(["config", "--format", "json"])
+        result = subprocess.run(
+            cmd,
+            cwd=REPO_ROOT,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
     return json.loads(result.stdout)
 
 
@@ -75,6 +93,9 @@ def test_production_compose_overlay_enforces_gateway_only_egress_and_secret_boun
     services = cfg["services"]
     networks = cfg["networks"]
     assert networks["backend_prod"]["internal"] is True
+    assert networks["exchange_egress_prod"]["external"] is True
+    assert networks["web_ingress_prod"]["external"] is True
+    assert networks["source_egress_prod"]["external"] is True
 
     # 1. Chỉ duy nhất execution-gateway được nối vào exchange_egress_prod và có secret Live
     egress_services = [
@@ -136,20 +157,32 @@ def test_default_local_compose_cannot_accidentally_enable_live_or_live_secrets()
 
 def test_production_compose_fails_closed_without_pinned_image(tmp_path: Path) -> None:
     """Thiếu CRYPIDIAN_PRODUCTION_IMAGE phải fail-closed ngay khi render config."""
-    env = os.environ.copy()
-    env.pop("CRYPIDIAN_PRODUCTION_IMAGE", None)
+    env = {
+        key: os.environ[key]
+        for key in ("PATH", "HOME", "DOCKER_CONFIG", "DOCKER_HOST", "DOCKER_CONTEXT")
+        if os.environ.get(key)
+    }
     env.update(
         {
             "CRYPIDIAN_PUBLIC_HOST": "admin.crypidian.example",
             "TRADING_BOT_ALLOWED_HOSTS": "admin.crypidian.example",
             "TRADING_BOT_TRUSTED_PROXY_IPS": "172.28.0.0/16",
             "CRYPIDIAN_LIVE_SECRET_DIR": str(tmp_path),
+            "CRYPIDIAN_WEB_INGRESS_NETWORK": "synthetic-web-ingress",
+            "CRYPIDIAN_EXCHANGE_EGRESS_NETWORK": "synthetic-binance-egress",
+            "CRYPIDIAN_SOURCE_EGRESS_NETWORK": "synthetic-source-egress",
         }
+    )
+    (tmp_path / ".secrets").mkdir()
+    (tmp_path / ".secrets" / "garage.env").write_text(
+        "GARAGE_ADMIN_TOKEN=synthetic-only\n", encoding="utf-8"
     )
     res = subprocess.run(
         [
             "docker",
             "compose",
+            "--project-directory",
+            str(tmp_path),
             "-f",
             "compose.yaml",
             "-f",
