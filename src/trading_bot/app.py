@@ -55,6 +55,7 @@ from trading_bot.admin.bot_grants_router import router as bot_grants_router
 from trading_bot.admin.bot_reports_router import router as bot_reports_router
 from trading_bot.admin.bot_service import BotConfigAdminService
 from trading_bot.admin.bots_router import router as bots_router
+from trading_bot.admin.governance_web_router import router as governance_web_router
 from trading_bot.admin.incidents_router import router as incidents_router
 from trading_bot.admin.learning_incident_entry_hold_router import (
     router as learning_incident_entry_hold_router,
@@ -1271,6 +1272,7 @@ def create_app(
         app.include_router(approval_html_router)
         app.include_router(members_router)
         app.include_router(members_web_router)
+        app.include_router(governance_web_router)
         app.include_router(watchlist_router)
         app.include_router(incidents_router)
         app.include_router(audit_router)

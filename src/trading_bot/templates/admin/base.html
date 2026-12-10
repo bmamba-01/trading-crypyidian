@@ -56,8 +56,12 @@
 
           <p class="nav-group app-sidebar__label">Tài khoản</p>
           <a href="/admin/account" title="Tài khoản & Bảo mật" {% if path.startswith("/admin/account") %}aria-current="page"{% endif %}><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-7 8-7s8 3 8 7"/></svg><span class="app-sidebar__label">Tài khoản &amp; Bảo mật</span></a>
+          {% if identity and (("owner" in (identity.principal.roles | list)) or ("strategy_admin" in (identity.principal.roles | list)) or ("risk_admin" in (identity.principal.roles | list))) %}
+            <a href="/admin/settings" title="Cấu hình gốc" {% if path.startswith("/admin/settings") %}aria-current="page"{% endif %}><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1 7 17M17 7l2.1-2.1"/></svg><span class="app-sidebar__label">Cấu hình gốc</span></a>
+          {% endif %}
           {% if identity and ("owner" in (identity.principal.roles | list)) %}
             <a href="/admin/members" title="Thành viên" {% if path.startswith("/admin/members") %}aria-current="page"{% endif %}><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg><span class="app-sidebar__label">Thành viên</span></a>
+            <a href="/admin/secrets" title="Tham chiếu khóa" {% if path.startswith("/admin/secrets") %}aria-current="page"{% endif %}><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m21 2-9.6 9.6M15.5 7.5l3 3"/></svg><span class="app-sidebar__label">Tham chiếu khóa</span></a>
           {% endif %}
         </nav>
         <button id="sidebar-collapse" class="app-sidebar__collapse" type="button" aria-controls="app-sidebar" aria-pressed="false">

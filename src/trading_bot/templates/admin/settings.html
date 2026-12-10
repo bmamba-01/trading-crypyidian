@@ -1,0 +1,159 @@
+{% extends "admin/base.html" %}
+
+{% block title %}Cấu hình gốc Workspace · Crypidian{% endblock %}
+{% block heading %}Cấu hình gốc Workspace{% endblock %}
+
+{% block content %}
+  <div class="ops-stack">
+    {% if error %}
+      <div class="ops-alert ops-alert--danger" role="alert" tabindex="-1">{{ error }}</div>
+    {% endif %}
+    {% if notice %}
+      <div class="ops-alert ops-alert--success" role="status">{{ notice }}</div>
+    {% endif %}
+
+    <section class="glass-card ops-card" aria-labelledby="settings-current-heading">
+      <div class="ops-card-head">
+        <div>
+          <h2 id="settings-current-heading">Phiên bản cấu hình đang hiệu lực</h2>
+          <p class="ops-muted">
+            Mọi thay đổi rủi ro hoặc chế độ đều đi qua quy trình Bản nháp → Đề xuất → Phê duyệt (SEC-21) → Phát hành.
+          </p>
+        </div>
+        <div class="ops-actions">
+          <a href="/admin/risk" class="btn btn-secondary btn-sm">Khẩu vị rủi ro</a>
+          <a href="/admin/approvals" class="btn btn-secondary btn-sm">Hộp thư phê duyệt</a>
+        </div>
+      </div>
+
+      {% if current %}
+        <div class="ops-grid-2">
+          <div class="ops-field">
+            <span class="ops-muted">Phiên bản hiệu lực</span>
+            <strong id="current-settings-version">v{{ current.version }} ({{ current.status }})</strong>
+          </div>
+          <div class="ops-field">
+            <span class="ops-muted">Revision / ID</span>
+            <span>rev {{ current.revision }} · <code>{{ current.id }}</code></span>
+          </div>
+        </div>
+        {% if current.settings %}
+          <details class="account-perms-details">
+            <summary class="account-perms-summary">Xem chi tiết JSON cấu hình hiện hành</summary>
+            <pre class="ops-pre">{{ current.settings | tojson(indent=2) }}</pre>
+          </details>
+        {% endif %}
+      {% else %}
+        <p class="ops-muted">Workspace chưa có phiên bản cấu hình nào được phát hành.</p>
+      {% endif %}
+
+      {% if can_write %}
+        <form method="post" action="/admin/settings/drafts" class="ops-form account-form">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <input type="hidden" name="expected_parent_version_id" value="{{ current.id if current else '' }}">
+          <div class="ops-actions">
+            <button type="submit" class="btn btn-primary">Tạo bản nháp từ cấu hình hiện hành</button>
+          </div>
+        </form>
+      {% endif %}
+    </section>
+
+    <section class="glass-card ops-card" aria-labelledby="settings-versions-heading">
+      <h2 id="settings-versions-heading">Lịch sử phiên bản ({{ versions | length }})</h2>
+      {% if versions %}
+        <div class="table-responsive">
+          <table class="ops-table">
+            <thead>
+              <tr>
+                <th>Phiên bản</th>
+                <th>Trạng thái</th>
+                <th>Revision</th>
+                <th>Tạo lúc</th>
+                <th>Hành động</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for ver in versions %}
+                <tr>
+                  <td>
+                    <strong>v{{ ver.version }}</strong>
+                    <div class="ops-muted"><code>{{ ver.id }}</code></div>
+                  </td>
+                  <td><span class="badge">{{ ver.status }}</span></td>
+                  <td>{{ ver.revision }}</td>
+                  <td>{{ ver.published_at or ver.effective_at or "—" }}</td>
+                  <td>
+                    {% if can_write and ver.status == "DRAFT" %}
+                      <details class="account-perms-details">
+                        <summary class="account-perms-summary">Đề xuất / Phát hành</summary>
+                        <form method="post" action="/admin/settings/versions/{{ ver.id }}/propose" class="ops-form account-form">
+                          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                          <input type="hidden" name="expected_revision" value="{{ ver.revision }}">
+                          <div class="ops-field">
+                            <label for="propose-reason-{{ ver.id }}">Lý do đề xuất</label>
+                            <input id="propose-reason-{{ ver.id }}" name="reason" minlength="3" required placeholder="Đề xuất rà soát cấu hình">
+                          </div>
+                          <button type="submit" class="btn btn-secondary btn-sm">Gửi đề xuất</button>
+                        </form>
+                        <form method="post" action="/admin/settings/versions/{{ ver.id }}/publish" class="ops-form account-form">
+                          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                          <input type="hidden" name="expected_revision" value="{{ ver.revision }}">
+                          <div class="ops-field">
+                            <label for="pub-app-{{ ver.id }}">Mã phê duyệt (nếu tăng rủi ro)</label>
+                            <input id="pub-app-{{ ver.id }}" name="approval_id" placeholder="UUID approval_id">
+                          </div>
+                          <div class="ops-field">
+                            <label for="pub-reason-{{ ver.id }}">Lý do phát hành</label>
+                            <input id="pub-reason-{{ ver.id }}" name="reason" minlength="3" required placeholder="Áp dụng cấu hình đã duyệt">
+                          </div>
+                          <button type="submit" class="btn btn-primary btn-sm">Phát hành</button>
+                        </form>
+                      </details>
+                    {% elif can_write and ver.status == "PROPOSED" %}
+                      <details class="account-perms-details">
+                        <summary class="account-perms-summary">Phát hành bản đề xuất</summary>
+                        <form method="post" action="/admin/settings/versions/{{ ver.id }}/publish" class="ops-form account-form">
+                          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                          <input type="hidden" name="expected_revision" value="{{ ver.revision }}">
+                          <div class="ops-field">
+                            <label for="pubp-app-{{ ver.id }}">Mã phê duyệt (approval_id)</label>
+                            <input id="pubp-app-{{ ver.id }}" name="approval_id" placeholder="UUID approval_id">
+                          </div>
+                          <div class="ops-field">
+                            <label for="pubp-reason-{{ ver.id }}">Lý do phát hành</label>
+                            <input id="pubp-reason-{{ ver.id }}" name="reason" minlength="3" required placeholder="Phát hành sau phê duyệt">
+                          </div>
+                          <button type="submit" class="btn btn-primary btn-sm">Phát hành</button>
+                        </form>
+                      </details>
+                    {% elif can_write and current and ver.id != current.id and ver.status in ["SUPERSEDED", "PUBLISHED"] %}
+                      <details class="account-perms-details">
+                        <summary class="account-perms-summary">Khôi phục phiên bản này</summary>
+                        <form method="post" action="/admin/settings/versions/{{ ver.version }}/rollback" class="ops-form account-form">
+                          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                          <div class="ops-field">
+                            <label for="rb-app-{{ ver.id }}">Mã phê duyệt (nếu cần)</label>
+                            <input id="rb-app-{{ ver.id }}" name="approval_id" placeholder="UUID approval_id">
+                          </div>
+                          <div class="ops-field">
+                            <label for="rb-reason-{{ ver.id }}">Lý do khôi phục</label>
+                            <input id="rb-reason-{{ ver.id }}" name="reason" minlength="3" required placeholder="Khôi phục về bản ổn định trước">
+                          </div>
+                          <button type="submit" class="btn btn-warning btn-sm">Khôi phục</button>
+                        </form>
+                      </details>
+                    {% else %}
+                      <span class="ops-muted">—</span>
+                    {% endif %}
+                  </td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% else %}
+        <p class="ops-muted">Chưa có lịch sử phiên bản cấu hình.</p>
+      {% endif %}
+    </section>
+  </div>
+{% endblock %}
