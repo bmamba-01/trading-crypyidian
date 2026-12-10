@@ -560,3 +560,7 @@ Bổ sung cấu hình SMTP vào `AppSettings` (`smtp.gmail.com:587` STARTTLS), `
 ### Rà soát UI & Playwright E2E nhóm Learning / Scorer (`observations`, `splits`, `training`, `models`, `scoring`, `model-card`) — 10/12/2026
 
 Chuẩn hóa `role="status"` cho trạng thái rỗng/đã duyệt trên 5 template `learning_*.html` và bổ sung `tests/e2e/test_wp06_learning_pipeline_pages_playwright.py` + `tests/e2e/test_wp06_learning_registry_scoring_playwright.py` (desktop 1280px + mobile 360px, phân quyền tab, sao chép hash, `<details>`, ma trận nhầm lẫn, chọn bot/window độ trễ). Kiểm chứng: `ruff` đạt, unit + Playwright E2E **31 passed in 8.09s** (và **9 passed in 4.72s** cho pipeline).
+
+### Rà soát UI & Playwright E2E Chi tiết & Lỗi thông báo (`notification_detail`, `notification_error`) — 10/12/2026
+
+Bổ sung callout `role="alert"` cho thông báo gửi Telegram lỗi/`DEAD` trong `notification_detail.html`, nâng cấp `notification_error.html` sang `role="alert"`, chuẩn hóa nút `>= 44px` trong `notifications.css`, sửa `issue_admin_csrf_token` trong `web_router.py` tránh `AttributeError` khi thiếu `app.state.settings`, và mở rộng `test_owner_notifications_playwright.py`. Kiểm chứng: `ruff` đạt, `tests/unit/*notification*` + `test_owner_notifications_playwright.py` **46 passed in 3.73s**.

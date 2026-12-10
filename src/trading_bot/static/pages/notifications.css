@@ -109,6 +109,25 @@
   align-items: center;
 }
 
+.notif-actions .btn,
+.notification-error .btn {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+}
+
+.notif-alert {
+  padding: 0.75rem 0.9rem;
+  border-radius: 0.6rem;
+  border: 1px solid var(--danger, #c7354b);
+  background: var(--danger-bg, rgba(199, 53, 75, 0.08));
+}
+
+.notif-alert p {
+  margin: 0;
+  font-size: 0.875rem;
+}
+
 @media (max-width: 640px) {
   .notif-field {
     flex: 1 1 100%;
