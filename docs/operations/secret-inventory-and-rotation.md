@@ -50,8 +50,8 @@ Danh mục mã nguồn chuẩn nằm tại `src/trading_bot/common/secret_invent
 | `mfa_encryption_key` | Mã hóa MFA | `admin-web`, `qa-seed` | `.secrets/mfa_encryption_key` (`0600`) / KMS | **365 ngày** | AES-256-GCM kèm `key_id` & `version` trong ciphertext |
 | `telegram_bot_token` | Telegram | `admin-web`, `telegram-signal-worker` | `.secrets/telegram_bot_token` (`0600`) / Vault lease | **365 ngày** | Nạp qua `SecretProvider` (`300s` lease), fail-closed ở prod |
 | `telegram_webhook_secret` | Telegram | `admin-web` | `.secrets/telegram_webhook_secret` (`0600`) / Vault | **90 ngày** | Header `X-Telegram-Bot-Api-Secret-Token` (32–256 ký tự) |
-| `binance_api_key` | Sàn giao dịch | Chỉ `execution-gateway` | `.secrets/binance_api_key` (`0600`) / Vault lease | **90 ngày** | Ed25519/RSA, IP restriction, tắt rút/chuyển tiền |
-| `binance_api_secret` | Sàn giao dịch | Chỉ `execution-gateway` | `.secrets/binance_api_secret` (`0600`) / Vault lease | **90 ngày** | Đọc qua `SecretProvider` gateway, không nạp ở PAPER |
+| `binance_api_key` | Sàn giao dịch | Chỉ `execution-gateway` | `.secrets/*` chỉ dùng local / provider do Owner chọn (chưa chọn) | **90 ngày** | Futures trade/read tối thiểu cần thiết, IP restriction; tắt withdrawal/transfer/Spot/Margin |
+| `binance_api_secret` | Sàn giao dịch | Chỉ `execution-gateway` | `.secrets/*` chỉ dùng local / provider do Owner chọn (chưa chọn) | **90 ngày** | Chỉ contract `SecretProvider` hiện có; chưa có production adapter, không nạp ở PAPER |
 | `bootstrap_token` | Khởi tạo | `admin-web` | `.secrets/bootstrap_token` (`0600`) / Vault một lần | **1 ngày** | Dùng một lần tạo Owner đầu tiên rồi xóa tệp/gỡ mount |
 | `garage_rpc_secret`, `garage_s3_access_key`, `garage_s3_secret_key`, `garage.env` | Object Store | `object-store` | `.secrets/*` (`0600`) / IAM Role + Vault | **90 ngày** | Lưu trữ cục bộ S3-compatible |
 | Phiên / CSRF / Step-up / `listenKey` | Runtime bộ nhớ & DB | `admin-web`, `execution-gateway` | Hash trong DB / bộ nhớ (`SEC-10`, `SEC-42`) | **Theo phiên / ≤ 60 phút** | Tự xoay khi login/reauth/step-up; `listenKey` keepalive < 60 phút |
@@ -131,10 +131,13 @@ print('rotation_warnings=', report.rotation_warnings)
   3. Recreate `admin-web` để nạp webhook secret mới.
 
 ### 4.4. Xoay cặp Binance API Key / Secret (chu kỳ ≤ 90 ngày hoặc khi đổi IP egress)
-1. Trên Binance Futures API Management, tạo key **Ed25519** (hoặc RSA nếu REST yêu cầu), chỉ bật **Futures + Reading**, tắt hoàn toàn withdrawal/transfer/spot/margin, và gắn **IP Access Restriction** đúng IP egress cố định của `execution-gateway`.
-2. Đưa cặp key/secret mới vào Secret Vault của `execution-gateway` (trong môi trường `DEMO`/`LIVE`; **không** tạo key thật ở profile `PAPER`).
-3. Xác nhận `execution-gateway` vượt qua self-check `GET /sapi/v1/account/apiRestrictions` (`ipRestrict=true`, `enableFutures=true`, các quyền rút/chuyển = `false`).
-4. Theo dõi giao dịch/đối soát ổn định rồi thu hồi và xóa key cũ trên Binance.
+1. Owner tạo key trong Binance API Management. Chỉ bật quyền **Futures** cần cho endpoint `TRADE` và `USER_DATA` được duyệt; tắt withdrawal, internal/universal transfer, Spot, Margin và mọi quyền không dùng. Gắn IP restriction vào IP egress cố định do Owner xác nhận.
+2. Lưu key qua provider do Owner chọn sau khi chốt nền tảng triển khai. Repo hiện chỉ có contract `SecretProvider`, chưa chọn Vault/KMS/nhà cung cấp và chưa có production adapter; không dùng `.secrets`/host bind mount làm mặc định production.
+3. Trước khi mở gate, đối soát bằng `GET /sapi/v1/account/apiRestrictions`: `ipRestrict=true`, `enableFutures=true`; `enableWithdrawals`, `enableInternalTransfer`, `permitsUniversalTransfer` và `enableSpotAndMarginTrading` đều `false`. Nếu bất kỳ quyền hoặc IP nào sai, thu hồi key và giữ Live khóa.
+4. Profile Compose yêu cầu Owner cấp các network external. Chỉ `execution-gateway` được gắn `exchange_egress_prod`; host firewall/network policy phải giới hạn Binance REST/WebSocket và IP egress. Compose không chứng minh policy firewall đã được cài; chưa có IP/policy Owner thì không triển khai hoặc mở Live.
+5. Sau khi Owner duyệt và đối soát, theo dõi hoạt động ổn định rồi thu hồi/xóa key cũ trên Binance.
+
+Nguồn Binance kiểm tra **10/12/2026**: [USDⓈ-M Futures General Info](https://developers.binance.com/en/docs/products/derivatives-trading-usds-futures/general-info) (phân loại `TRADE`/`USER_DATA` và quyền API key), [Get API Key Permission](https://developers.binance.com/en/docs/catalog/core-trading-wallet/api/rest-api/account#get-api-key-permission) (trường quyền/IP), [hướng dẫn API key](https://www.binance.com/en/support/faq/detail/360002502072) (IP restriction là điều kiện bật withdrawal). Quyền sàn và host/IP có thể thay đổi; kiểm tra lại trước khi Owner tạo key.
 
 ### 4.5. Vô hiệu hóa Bootstrap Token sau khởi tạo hệ thống
 1. Ngay sau khi tạo tài khoản `Owner` đầu tiên thành công:

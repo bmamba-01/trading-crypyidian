@@ -48,3 +48,6 @@
   - Tự duyệt (`actor_id == executor_actor_id` hoặc `code_approver == risk_approver`).
   - Bất kỳ `AI_AGENT` nào tạo chữ ký, nới cap hoặc chuyển trạng thái gate (`AI_APPROVAL_FORBIDDEN`).
   - Dùng role đã bị thu hồi (`role_revoked = true`).
+
+
+> **Bổ sung CRY-462:** G1 phải đính kèm bằng chứng provider secret được Owner chọn, kết quả `GET /sapi/v1/account/apiRestrictions`, IP egress cố định và firewall policy của các external network. `docker compose config` chỉ kiểm tra cấu hình gắn network/secret, không chứng minh luật firewall; nếu thiếu một bằng chứng thì G1 vẫn OPEN và Live vẫn khóa.

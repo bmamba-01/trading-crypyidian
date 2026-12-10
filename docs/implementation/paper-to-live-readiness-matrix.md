@@ -38,3 +38,10 @@
 - `POST /api/v1/bot-grants/revoke` (`BotGrantAdminService.revoke`): thu hồi quyền tức thời.
 - `PATCH /api/v1/members/{id}/role` giảm hoặc giữ nguyên tập quyền: áp dụng tức thời.
 - `SettingsAdminService` / `BotConfigAdminService` khi `RiskClassification` là `REDUCTION` hoặc `NEUTRAL`: áp dụng tức thời sau bước kiểm tra hợp lệ.
+
+
+## CRY-462 — Secret và egress còn chờ Owner
+
+- Contract fail-closed trong code chỉ là một phần; chưa có provider production adapter và chưa chọn Vault/KMS/nhà cung cấp.
+- Profile production khóa Live và yêu cầu Owner provision external networks. Quyền kết nối Binance phải được firewall allowlist theo IP/host; chỉ nhìn thấy `exchange_egress_prod` trong Compose không chứng minh firewall đã chặn đường khác.
+- G1 chỉ đạt sau khi Owner cung cấp nền tảng/provider, key Futures tối thiểu quyền, xác nhận withdrawal/internal/universal transfer bị tắt, IP egress cố định, cùng bằng chứng policy mạng.

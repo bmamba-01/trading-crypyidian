@@ -1,4 +1,6 @@
 # Overlay Compose production cách ly hoàn toàn khỏi local/PAPER/Demo (OPS07F / Task 7 / CRY-465).
+# Compose chỉ kiểm tra network external và gắn service vào network; host firewall vẫn phải
+# giới hạn đích/IP cho từng network. Không xem tên `exchange_egress_prod` là firewall policy.
 #
 # Nguyên tắc bảo mật bắt buộc:
 # 1. Không tự bật Live qua profile mặc định hay env đơn lẻ: mọi service production gắn profile
@@ -48,6 +50,7 @@ services:
   reverse-proxy:
     profiles: ["production-locked"]
     networks: !override
+      backend_prod: {}
       web_ingress_prod: {}
 
   admin-web:
@@ -60,7 +63,6 @@ services:
       - mfa_production_secrets:/var/lib/crypidian/mfa:ro
     networks: !override
       backend_prod: {}
-      web_ingress_prod: {}
     secrets: !override
       - database_admin_web_password
       - database_admin_report_reader_password
@@ -190,8 +192,14 @@ networks:
   backend_prod:
     internal: true
   web_ingress_prod:
+    external: true
+    name: ${CRYPIDIAN_WEB_INGRESS_NETWORK:?Can dat mang ingress da duoc Owner phe duyet}
   exchange_egress_prod:
+    external: true
+    name: ${CRYPIDIAN_EXCHANGE_EGRESS_NETWORK:?Can dat mang egress Binance co firewall allowlist da duoc Owner phe duyet}
   source_egress_prod:
+    external: true
+    name: ${CRYPIDIAN_SOURCE_EGRESS_NETWORK:?Can dat mang egress nguon du lieu da duoc Owner phe duyet}
 
 volumes:
   postgres_production_data:
