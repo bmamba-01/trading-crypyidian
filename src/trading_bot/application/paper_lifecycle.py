@@ -109,6 +109,38 @@ class FundingLifecycleResult:
     applied: bool
 
 
+@dataclass(frozen=True, slots=True)
+class OrderTransitionLifecycleResult:
+    """Kết quả chuyển trạng thái CANCELLED/EXPIRED/UNKNOWN bền vững cho order PAPER (RL9)."""
+
+    order: PaperOrderIntent
+    ledger_intent_id: UUID
+    transitioned: bool
+    reservation_released: bool
+
+
+@dataclass(frozen=True, slots=True)
+class UnknownReconcileResult:
+    """Kết quả đối soát order UNKNOWN có chứng cứ (RL9)."""
+
+    order: PaperOrderIntent
+    ledger_intent_id: UUID
+    resolved: bool
+    reservation_released: bool
+
+
+@dataclass(frozen=True, slots=True)
+class ReduceOnlyLifecycleResult:
+    """Kết quả thực thi lệnh reduce-only độc lập bền vững (RL9)."""
+
+    position_id: str
+    reduced_quantity: Decimal
+    remaining_quantity: Decimal
+    closed: bool
+    fill_key: str | None
+    trade_closed: bool
+
+
 # Làm tròn `FUNDING_AMOUNT_QUANTUM` (scale `trade_cost.amount`) trước khi ghi gateway lẫn ledger để
 # snapshot và ledger giữ cùng một số (recovery so khớp tuyệt đối `funding_cost` ↔ tổng FUNDING).
 __all__ = ["FUNDING_AMOUNT_QUANTUM"]
@@ -831,6 +863,309 @@ class PaperLifecycleCoordinator:
             )
             trade_closed = True
         return PositionLifecycleResult(result.position, fill, appended, trade_closed, result)
+
+    async def cancel_or_expire_entry(
+        self,
+        uow: UnitOfWork,
+        *,
+        account_id: UUID,
+        paper_intent_id: str,
+        target_status: OrderStatus,
+        reason: str,
+        occurred_at: datetime,
+        fencing_token: FencingToken | None = None,
+    ) -> OrderTransitionLifecycleResult:
+        """Hủy hoặc hết hạn phần dư entry có lý do, giải phóng reservation nếu chưa khớp (RL9)."""
+        if target_status not in {OrderStatus.CANCELLED, OrderStatus.EXPIRED}:
+            raise PaperLifecycleConflict("Chỉ hỗ trợ chuyển trạng thái CANCELLED hoặc EXPIRED.")
+        if len(reason.strip()) < 3:
+            raise PaperLifecycleConflict("Hủy/hết hạn order cần lý do tối thiểu 3 ký tự.")
+        if occurred_at.tzinfo is None or occurred_at.utcoffset() is None:
+            raise PaperLifecycleConflict("Thời điểm chuyển trạng thái cần có timezone.")
+        if self._checkpoints is None:
+            raise PaperLifecycleConflict("Chưa cấu hình PAPER checkpoint repository.")
+
+        candidate, _revision = await self._latest_candidate(uow, account_id=account_id)
+        try:
+            current_order = candidate.order(paper_intent_id)
+        except IntentConflict as exc:
+            raise PaperLifecycleConflict(str(exc)) from exc
+        ledger_intent_id = await self._ledger.find_intent_id(
+            uow, account_id=account_id, idempotency_key=current_order.idempotency_key
+        )
+        if ledger_intent_id is None:
+            raise PaperLifecycleConflict("Order PAPER không có intent ledger tương ứng.")
+        if current_order.status is target_status:
+            return OrderTransitionLifecycleResult(current_order, ledger_intent_id, False, False)
+
+        try:
+            updated_order = (
+                candidate.cancel_unfilled(paper_intent_id)
+                if target_status is OrderStatus.CANCELLED
+                else candidate.expire_unfilled(paper_intent_id)
+            )
+        except IntentConflict as exc:
+            raise PaperLifecycleConflict(str(exc)) from exc
+
+        transitioned = await self._ledger.record_order_transition(
+            uow,
+            intent_id=ledger_intent_id,
+            status=target_status.value,
+            occurred_at=occurred_at,
+        )
+        reservation_released = False
+        if transitioned and updated_order.filled_quantity == 0:
+            await self._ledger.release_reservation_for_terminal_no_fill(
+                uow, intent_id=ledger_intent_id
+            )
+            reservation_released = True
+
+        event_key = f"order-terminal:{target_status.value.lower()}:{paper_intent_id}"
+        event_hash = hashlib.sha256(
+            f"{event_key}:{reason.strip()}:{occurred_at.isoformat()}".encode()
+        ).hexdigest()
+        checkpoint = await self._checkpoints.append(
+            uow,
+            account_id=account_id,
+            event_key=event_key,
+            event_hash=event_hash,
+            snapshot=candidate.export_state(),
+            occurred_at=occurred_at,
+            fencing_token=fencing_token,
+        )
+        uow.after_commit(lambda: self._gateway.replace_state(checkpoint.snapshot))
+        return OrderTransitionLifecycleResult(
+            updated_order, ledger_intent_id, transitioned, reservation_released
+        )
+
+    async def mark_order_unknown(
+        self,
+        uow: UnitOfWork,
+        *,
+        account_id: UUID,
+        paper_intent_id: str,
+        reason: str,
+        occurred_at: datetime,
+        fencing_token: FencingToken | None = None,
+    ) -> OrderTransitionLifecycleResult:
+        """Đánh dấu order PAPER ở trạng thái UNKNOWN và giữ nguyên quota cho tới reconcile."""
+        if len(reason.strip()) < 3:
+            raise PaperLifecycleConflict("Đánh dấu UNKNOWN cần lý do tối thiểu 3 ký tự.")
+        if occurred_at.tzinfo is None or occurred_at.utcoffset() is None:
+            raise PaperLifecycleConflict("Thời điểm chuyển UNKNOWN cần có timezone.")
+        if self._checkpoints is None:
+            raise PaperLifecycleConflict("Chưa cấu hình PAPER checkpoint repository.")
+
+        candidate, _revision = await self._latest_candidate(uow, account_id=account_id)
+        try:
+            current_order = candidate.order(paper_intent_id)
+        except IntentConflict as exc:
+            raise PaperLifecycleConflict(str(exc)) from exc
+        ledger_intent_id = await self._ledger.find_intent_id(
+            uow, account_id=account_id, idempotency_key=current_order.idempotency_key
+        )
+        if ledger_intent_id is None:
+            raise PaperLifecycleConflict("Order PAPER không có intent ledger tương ứng.")
+        if current_order.status is OrderStatus.UNKNOWN:
+            return OrderTransitionLifecycleResult(current_order, ledger_intent_id, False, False)
+
+        try:
+            unknown_order = candidate.mark_unknown(paper_intent_id)
+        except IntentConflict as exc:
+            raise PaperLifecycleConflict(str(exc)) from exc
+
+        transitioned = await self._ledger.record_order_transition(
+            uow,
+            intent_id=ledger_intent_id,
+            status=OrderStatus.UNKNOWN.value,
+            occurred_at=occurred_at,
+        )
+        if transitioned:
+            await self._ledger.mark_reservation_unknown(uow, intent_id=ledger_intent_id)
+
+        event_key = f"order-unknown:{paper_intent_id}"
+        event_hash = hashlib.sha256(
+            f"{event_key}:{reason.strip()}:{occurred_at.isoformat()}".encode()
+        ).hexdigest()
+        checkpoint = await self._checkpoints.append(
+            uow,
+            account_id=account_id,
+            event_key=event_key,
+            event_hash=event_hash,
+            snapshot=candidate.export_state(),
+            occurred_at=occurred_at,
+            fencing_token=fencing_token,
+        )
+        uow.after_commit(lambda: self._gateway.replace_state(checkpoint.snapshot))
+        return OrderTransitionLifecycleResult(unknown_order, ledger_intent_id, transitioned, False)
+
+    async def reconcile_unknown_order(
+        self,
+        uow: UnitOfWork,
+        *,
+        account_id: UUID,
+        paper_intent_id: str,
+        order_absent: bool,
+        evidence_id: str,
+        reason: str,
+        occurred_at: datetime,
+        fencing_token: FencingToken | None = None,
+    ) -> UnknownReconcileResult:
+        """Giải phóng order UNKNOWN chỉ khi có chứng cứ đối soát ``evidence_id`` (RL9)."""
+        clean_evidence = evidence_id.strip()
+        if not clean_evidence or len(reason.strip()) < 3:
+            raise PaperLifecycleConflict(
+                "Reconcile UNKNOWN bắt buộc có evidence_id và lý do tối thiểu 3 ký tự."
+            )
+        if occurred_at.tzinfo is None or occurred_at.utcoffset() is None:
+            raise PaperLifecycleConflict("Thời điểm reconcile cần có timezone.")
+        if self._checkpoints is None:
+            raise PaperLifecycleConflict("Chưa cấu hình PAPER checkpoint repository.")
+
+        candidate, _revision = await self._latest_candidate(uow, account_id=account_id)
+        try:
+            current_order = candidate.order(paper_intent_id)
+        except IntentConflict as exc:
+            raise PaperLifecycleConflict(str(exc)) from exc
+        ledger_intent_id = await self._ledger.find_intent_id(
+            uow, account_id=account_id, idempotency_key=current_order.idempotency_key
+        )
+        if ledger_intent_id is None:
+            raise PaperLifecycleConflict("Order PAPER không có intent ledger tương ứng.")
+        if current_order.status in {OrderStatus.CANCELLED, OrderStatus.EXPIRED}:
+            return UnknownReconcileResult(current_order, ledger_intent_id, False, False)
+        if current_order.status is not OrderStatus.UNKNOWN:
+            raise PaperLifecycleConflict("Chỉ intent UNKNOWN mới được reconcile.")
+        if not order_absent:
+            return UnknownReconcileResult(current_order, ledger_intent_id, False, False)
+
+        resolved_order = candidate.resolve_unknown(paper_intent_id, order_absent=True)
+        await self._ledger.cancel_remainder(
+            uow, intent_id=ledger_intent_id, occurred_at=occurred_at
+        )
+        reservation_released = False
+        if resolved_order.filled_quantity == 0:
+            await self._ledger.release_reservation_for_terminal_no_fill(
+                uow, intent_id=ledger_intent_id
+            )
+            reservation_released = True
+
+        event_key = f"reconcile-unknown:{paper_intent_id}:{clean_evidence}"
+        event_hash = hashlib.sha256(
+            f"{event_key}:{reason.strip()}:{occurred_at.isoformat()}".encode()
+        ).hexdigest()
+        checkpoint = await self._checkpoints.append(
+            uow,
+            account_id=account_id,
+            event_key=event_key,
+            event_hash=event_hash,
+            snapshot=candidate.export_state(),
+            occurred_at=occurred_at,
+            fencing_token=fencing_token,
+        )
+        uow.after_commit(lambda: self._gateway.replace_state(checkpoint.snapshot))
+        return UnknownReconcileResult(resolved_order, ledger_intent_id, True, reservation_released)
+
+    async def submit_independent_reduce_only(
+        self,
+        uow: UnitOfWork,
+        *,
+        account_id: UUID,
+        position_id: str,
+        quantity: Decimal,
+        reference_price: Decimal,
+        idempotency_key: str,
+        reason: str,
+        occurred_at: datetime,
+        fencing_token: FencingToken | None = None,
+    ) -> ReduceOnlyLifecycleResult:
+        """Thực thi lệnh reduce-only độc lập (giảm/đóng vị thế mở) kèm ledger & checkpoint."""
+        clean_key = idempotency_key.strip()
+        if not clean_key or len(reason.strip()) < 3:
+            raise PaperLifecycleConflict("Lệnh reduce-only cần idempotency_key và lý do hợp lệ.")
+        if not quantity.is_finite() or quantity <= 0:
+            raise PaperLifecycleConflict("Khối lượng reduce-only phải dương.")
+        if not reference_price.is_finite() or reference_price <= 0:
+            raise PaperLifecycleConflict("Giá tham chiếu reduce-only phải dương.")
+        if occurred_at.tzinfo is None or occurred_at.utcoffset() is None:
+            raise PaperLifecycleConflict("Thời điểm reduce-only cần có timezone.")
+        if self._checkpoints is None:
+            raise PaperLifecycleConflict("Chưa cấu hình PAPER checkpoint repository.")
+
+        candidate, _revision = await self._latest_candidate(uow, account_id=account_id)
+        position = candidate.position(position_id)
+        if position is None:
+            raise PaperLifecycleConflict("Không tìm thấy vị thế PAPER cho lệnh reduce-only.")
+        if position.is_closed:
+            return ReduceOnlyLifecycleResult(position_id, Decimal(0), Decimal(0), True, None, False)
+        if quantity > position.quantity:
+            raise PaperLifecycleConflict("Khối lượng reduce-only vượt quá khối lượng đang mở.")
+
+        order = candidate.order(position_id)
+        intent_id = await self._ledger.find_intent_id(
+            uow, account_id=account_id, idempotency_key=order.idempotency_key
+        )
+        if intent_id is None:
+            raise PaperLifecycleConflict("Vị thế thiếu intent ledger cho reduce-only.")
+        trade_id = await self._ledger.find_open_trade_id(uow, intent_id=intent_id)
+        if trade_id is None:
+            raise PaperLifecycleConflict("Vị thế thiếu trade đang mở cho reduce-only.")
+
+        event_key = f"reduce-only:{clean_key}"
+        receipt = candidate.close_position(
+            position_id,
+            quantity,
+            reference_price=reference_price,
+            closed_at=occurred_at,
+            idempotency_key=event_key,
+        )
+        fill = receipt.fill
+        if fill is None or receipt.filled_quantity <= 0:
+            raise PaperLifecycleConflict("Lệnh reduce-only không tạo exit fill.")
+        appended = await self._ledger.append_exit_fill(
+            uow,
+            intent_id=intent_id,
+            fill_key=fill.fill_id,
+            bar_key=fill.bar_key,
+            fill_policy_version=fill.fill_policy_version,
+            quantity=fill.quantity,
+            price=fill.execution_price,
+            fee_amount=fill.fee_cost,
+            slippage_amount=fill.slippage_cost,
+            occurred_at=fill.filled_at,
+            exit_reason=f"REDUCE_ONLY:{reason.strip()}",
+        )
+        trade_closed = False
+        if appended and receipt.position.is_closed:
+            await self._ledger.close_trade(
+                uow,
+                trade_id=trade_id,
+                gross_pnl=receipt.position.gross_realized_pnl,
+                closed_at=occurred_at,
+            )
+            trade_closed = True
+
+        event_hash = hashlib.sha256(
+            f"{event_key}:{quantity}:{reference_price}:{occurred_at.isoformat()}".encode()
+        ).hexdigest()
+        checkpoint = await self._checkpoints.append(
+            uow,
+            account_id=account_id,
+            event_key=event_key,
+            event_hash=event_hash,
+            snapshot=candidate.export_state(),
+            occurred_at=occurred_at,
+            fencing_token=fencing_token,
+        )
+        uow.after_commit(lambda: self._gateway.replace_state(checkpoint.snapshot))
+        return ReduceOnlyLifecycleResult(
+            position_id=position_id,
+            reduced_quantity=fill.quantity,
+            remaining_quantity=receipt.position.quantity,
+            closed=receipt.position.is_closed,
+            fill_key=fill.fill_id,
+            trade_closed=trade_closed,
+        )
 
 
 def _market_bar_hash(bar: PaperBar) -> str:

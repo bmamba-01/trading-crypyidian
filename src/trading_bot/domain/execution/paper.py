@@ -523,6 +523,17 @@ class PaperExecutionGateway:
         self._orders[intent_id] = updated
         return updated
 
+    def expire_unfilled(self, intent_id: str) -> PaperOrderIntent:
+        """Đánh dấu hết hạn phần dư chưa khớp; giữ nguyên fill/position đã có."""
+        order = self._get_order(intent_id)
+        if order.status is OrderStatus.UNKNOWN:
+            raise IntentConflict("Không thể expire intent UNKNOWN trước khi reconcile.")
+        if order.status in {OrderStatus.CANCELLED, OrderStatus.EXPIRED, OrderStatus.FILLED}:
+            return order
+        updated = replace(order, status=OrderStatus.EXPIRED)
+        self._orders[intent_id] = updated
+        return updated
+
     def mark_unknown(self, intent_id: str) -> PaperOrderIntent:
         """Giữ intent chưa rõ kết quả; không khớp hoặc giải phóng phần còn lại."""
         order = self._get_order(intent_id)

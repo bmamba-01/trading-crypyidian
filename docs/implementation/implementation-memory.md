@@ -8122,3 +8122,19 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - `ruff format --check` & `ruff check`: đạt; `mypy src/trading_bot/admin/governance_web_router.py`: `0 errors` trên file mới.
   - Unit + Playwright E2E (`test_cry273_governance_screens.py`, `test_sec18_route_policy.py`, `test_cry273_governance_playwright.py`): **112 passed in 33.44s** (0 skipped).
 - **Còn mở:** Không; chuyển `CRY-273` sang `Done`.
+
+### 2026-12-10 — CRY-246 [WP-02E/RL9]: Lifecycle PAPER ngoài coordinator bền vững (`cancel/expire`, `UNKNOWN` reconcile có chứng cứ, `reduce-only`)
+
+- **Bối cảnh & Quyết định:**
+  - `src/trading_bot/domain/execution/paper.py`: bổ sung `PaperExecutionGateway.expire_unfilled(intent_id)` (từ chối `UNKNOWN`, idempotent nếu đã terminal/filled).
+  - `src/trading_bot/application/paper_lifecycle.py`: bổ sung các dataclass kết quả (`OrderTransitionLifecycleResult`, `UnknownReconcileResult`, `ReduceOnlyLifecycleResult`) và 4 coordinator API bền vững (đều nhận `fencing_token` và chỉ `replace_state` `after_commit` cùng checkpoint):
+    - `cancel_or_expire_entry`: hủy/hết hạn phần dư có lý do, chặn `UNKNOWN`, gọi `record_order_transition` và giải phóng reservation nếu `filled_quantity == 0`.
+    - `mark_order_unknown`: chuyển sang `UNKNOWN`, giữ quota qua `mark_reservation_unknown` và ghi checkpoint.
+    - `reconcile_unknown_order`: bắt buộc `evidence_id` và `reason`; giữ nguyên `UNKNOWN` nếu `order_absent=False`, chỉ giải phóng reservation + `cancel_remainder` khi `order_absent=True`.
+    - `submit_independent_reduce_only`: giảm/đóng vị thế mở độc lập (`quantity <= position.quantity`), ghi `EXIT` fill (`REDUCE_ONLY:...`), đóng trade khi hết vị thế, idempotent khi retry.
+  - `tests/unit/test_paper_lifecycle.py`, `tests/unit/test_runtime_fencing.py`, `tests/unit/test_cry246_paper_rl9_lifecycle.py`: cập nhật kiểm tra `checkpoints.append` (10 điểm gọi đều có `fencing_token`) và `ALLOWED_CALLERS["mark_unknown"]`.
+- **Kiểm chứng cuối:**
+  - `ruff format --check` & `ruff check`: đạt; `mypy` (`paper.py`, `paper_lifecycle.py`): `0 errors` trên 2 file.
+  - Unit (`test_cry246_paper_rl9_lifecycle.py` + 9 file lifecycle/fencing/recovery/FX3): **79 passed in 3.23s** (0 skipped).
+  - Compose PostgreSQL E2E (`tests/e2e/test_paper_runtime_bootstrap.py`): **1 passed in 39.74s** (`0 skipped`). *(Lưu ý: `test_fx01_paper_exit_e2e.py` đang ghim assertion migration head cũ `a3c7e9f1b5d2` trong khi head hiện hành là `t3c4d5e6f7a8`.)*
+- **Còn mở:** Không cho `CRY-246`; chuyển `CRY-246` sang `Done`.
