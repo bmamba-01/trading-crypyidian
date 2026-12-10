@@ -1073,7 +1073,7 @@ def _create_validation_functions() -> None:
 
 def _create_source_scope_gate() -> None:
     """Đọc đúng MarketBar metadata, khóa từng source và trả về fingerprint duy nhất."""
-    op.execute(f"""
+    op.execute("""
         CREATE FUNCTION public.wp06_check_scorer_job_source_scope(
             target_workspace uuid, target_job uuid, require_feature_snapshot boolean
         ) RETURNS text LANGUAGE plpgsql SECURITY DEFINER
