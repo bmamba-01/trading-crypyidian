@@ -8068,3 +8068,11 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - `ruff format --check` & `ruff check` (7 files): đạt; `mypy` (`email_delivery.py`, `password_reset.py`): đạt (`Success: no issues found in 2 source files`).
   - Unit + Playwright E2E (`test_cry509_email_delivery.py`, `test_cry507_reset_password.py`, `test_cry506_members_ui.py`, `test_observability_redaction.py`, `test_cry509_email_delivery_playwright.py`): **19 passed in 4.32s** (0 skipped).
 - **Còn mở:** Người dùng bổ sung `SMTP_ENABLED=true`, `SMTP_USERNAME=leecris241@gmail.com` và App Password (`SMTP_PASSWORD` hoặc `SMTP_PASSWORD_FILE`) vào `.env` khi kích hoạt gửi mail thật.
+
+### 2026-12-10 — Rà soát UI & Bổ sung Playwright E2E cho nhóm Learning / Scorer (`observations`, `splits`, `training`, `models`, `scoring`, `model-card`)
+
+- **Review UI & cải tiến:**
+  - `src/trading_bot/templates/admin/learning_observations.html`, `learning_splits.html`, `learning_training.html`, `learning_model_registry.html`, `learning_scoring.html`: bổ sung `role="status"` cho các khối trạng thái rỗng `.lx-empty` và thông báo đã phê duyệt `.learning-split-approved-at`, bảo toàn quy tắc 1 nút ở phần quan sát chỉ đọc của `learning_observations.html`.
+- **Kiểm chứng:**
+  - Thêm `tests/e2e/test_wp06_learning_pipeline_pages_playwright.py` (kiểm thử `/admin/learning/observations` với phân quyền tab theo role, `/admin/learning/splits`, `/admin/learning/training`, sao chép hash, `<details>`, mobile `360px` không tràn ngang) và `tests/e2e/test_wp06_learning_registry_scoring_playwright.py` (kiểm thử `/admin/learning/models`, `/admin/learning/scoring`, `/admin/learning/model-card` kèm ma trận nhầm lẫn, ghi chú `INCONCLUSIVE`, chọn bot/window độ trễ PAPER, mobile `360px`).
+  - `ruff format --check` & `ruff check`: đạt; `uv run pytest tests/unit/test_learning_scorer_admin_page.py tests/unit/test_learning_scorer_model_card.py tests/unit/test_learning_model_registry_event_page.py tests/e2e/test_wp06_learning_pipeline_pages_playwright.py tests/e2e/test_wp06_learning_registry_scoring_playwright.py -q`: **31 passed in 8.09s**; `tests/unit/test_learning_observations_admin.py` + `tests/unit/test_learning_training_admin.py` + `test_wp06_learning_pipeline_pages_playwright.py`: **9 passed in 4.72s** (0 skipped, 0 lỗi CSP/console).

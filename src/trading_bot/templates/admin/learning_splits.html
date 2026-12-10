@@ -101,12 +101,12 @@
               <small id="approval-help-{{ candidate.candidate_id }}" class="lx-help">12–500 ký tự có nội dung; cần MFA gần đây. Phê duyệt là bất biến và ghim đúng các hash phía trên.</small>
             </form>
           {% else %}
-            <p class="lx-status learning-split-approved-at">{{ icon("check-circle") }}Đã phê duyệt lúc {{ candidate.approved_at.strftime('%Y-%m-%d %H:%M UTC') }}. Builder có thể niêm phong sau khi kiểm lại quyền hiện hành.</p>
+            <p class="lx-status learning-split-approved-at" role="status">{{ icon("check-circle") }}Đã phê duyệt lúc {{ candidate.approved_at.strftime('%Y-%m-%d %H:%M UTC') }}. Builder có thể niêm phong sau khi kiểm lại quyền hiện hành.</p>
           {% endif %}
         </article>
       {% endfor %}
     {% else %}
-      <p class="lx-empty learning-split-empty">{{ icon("info") }}Chưa có candidate nào. Hãy dùng lệnh builder một lần để tạo preview từ trial đã hoàn tất và có proof quyền TRAINING.</p>
+      <p class="lx-empty learning-split-empty" role="status">{{ icon("info") }}Chưa có candidate nào. Hãy dùng lệnh builder một lần để tạo preview từ trial đã hoàn tất và có proof quyền TRAINING.</p>
     {% endif %}
   </section>
 </div>

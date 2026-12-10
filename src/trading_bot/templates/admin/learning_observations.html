@@ -82,7 +82,7 @@
             {% endfor %}
           </div>
         {% else %}
-          <p class="lx-empty learning-incident-empty">{{ icon("info") }}Không có đề xuất mới nhất nào đủ điều kiện theo mô hình và quyền hiện hành. Bản đánh giá chưa kết luận, mô hình đã đổi hoặc đề xuất đã được xử lý sẽ không có thao tác chặn lệnh vào.</p>
+          <p class="lx-empty learning-incident-empty" role="status">{{ icon("info") }}Không có đề xuất mới nhất nào đủ điều kiện theo mô hình và quyền hiện hành. Bản đánh giá chưa kết luận, mô hình đã đổi hoặc đề xuất đã được xử lý sẽ không có thao tác chặn lệnh vào.</p>
         {% endif %}
       </section>
 
@@ -117,7 +117,7 @@
             {% endfor %}
           </div>
         {% else %}
-          <p class="lx-empty learning-incident-empty">{{ icon("check-circle") }}Không có lệnh vào nào đang bị tạm chặn trong không gian làm việc này.</p>
+          <p class="lx-empty learning-incident-empty" role="status">{{ icon("check-circle") }}Không có lệnh vào nào đang bị tạm chặn trong không gian làm việc này.</p>
         {% endif %}
       </section>
 
@@ -135,7 +135,7 @@
               </li>
             {% endfor %}
           </ol>
-        {% else %}<p class="lx-empty learning-incident-empty">{{ icon("info") }}Chưa có lịch sử sự cố trong không gian làm việc này.</p>{% endif %}
+        {% else %}<p class="lx-empty learning-incident-empty" role="status">{{ icon("info") }}Chưa có lịch sử sự cố trong không gian làm việc này.</p>{% endif %}
       </details>
     </section>
 {%- endmacro -%}
@@ -163,7 +163,7 @@
             {% endfor %}
           </div>
         {% else %}
-          <p class="lx-empty learning-observations-empty">{{ icon("info") }}Chưa có {{ group.title|lower }} trong không gian làm việc này.</p>
+          <p class="lx-empty learning-observations-empty" role="status">{{ icon("info") }}Chưa có {{ group.title|lower }} trong không gian làm việc này.</p>
         {% endif %}
       </section>
     {% endfor %}

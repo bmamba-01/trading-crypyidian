@@ -128,7 +128,7 @@
                   {% endfor %}
                 </ol>
               {% else %}
-                <p class="lx-empty">{{ icon("info") }}Chưa có sự kiện trong lịch sử.</p>
+                <p class="lx-empty" role="status">{{ icon("info") }}Chưa có sự kiện trong lịch sử.</p>
               {% endif %}
             </section>
 
@@ -169,7 +169,7 @@
         {% endfor %}
       </div>
     {% else %}
-      <p class="lx-empty learning-registry-empty">{{ icon("info") }}Chưa có artifact nào trong registry của workspace này.</p>
+      <p class="lx-empty learning-registry-empty" role="status">{{ icon("info") }}Chưa có artifact nào trong registry của workspace này.</p>
     {% endif %}
   </section>
 </div>

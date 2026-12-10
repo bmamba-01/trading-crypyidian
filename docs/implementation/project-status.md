@@ -550,3 +550,7 @@ Thêm same-origin `fetch` cho form recovery codes trong `static/account.js`; tha
 ### CRY-509 [WP-04G/Task7] — Gửi email lời mời, đặt lại mật khẩu & cảnh báo bảo mật (SMTP / Gmail) — 03/12/2026
 
 Bổ sung cấu hình SMTP vào `AppSettings` (`smtp.gmail.com:587` STARTTLS), `SmtpEmailSender` + `AuthEmailService` (`src/trading_bot/auth/email_delivery.py`, stdlib `smtplib` + `asyncio.to_thread`, không thêm dependency), và tích hợp vào `/admin/members` cho lời mời, token đặt lại mật khẩu và cảnh báo đặt lại MFA (giữ fallback link 1 lần trên UI khi chưa bật SMTP hoặc lỗi). Kiểm chứng: `ruff` & `mypy` đạt, unit + Playwright E2E (`test_cry509_email_delivery.py`, `test_cry507_reset_password.py`, `test_cry506_members_ui.py`, `test_observability_redaction.py`, `test_cry509_email_delivery_playwright.py`) **19 passed in 4.32s** (0 skipped).
+
+### Rà soát UI & Playwright E2E nhóm Learning / Scorer (`observations`, `splits`, `training`, `models`, `scoring`, `model-card`) — 10/12/2026
+
+Chuẩn hóa `role="status"` cho trạng thái rỗng/đã duyệt trên 5 template `learning_*.html` và bổ sung `tests/e2e/test_wp06_learning_pipeline_pages_playwright.py` + `tests/e2e/test_wp06_learning_registry_scoring_playwright.py` (desktop 1280px + mobile 360px, phân quyền tab, sao chép hash, `<details>`, ma trận nhầm lẫn, chọn bot/window độ trễ). Kiểm chứng: `ruff` đạt, unit + Playwright E2E **31 passed in 8.09s** (và **9 passed in 4.72s** cho pipeline).
