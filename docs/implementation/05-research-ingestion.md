@@ -38,7 +38,7 @@
 
 **Nghiệm thu:** connector disabled cho tới policy pass; pending/blocked/expired/revoked không fetch, không ghi body, không extract và không vào evidence/training; mỗi mục đích sử dụng có quyền riêng; quota 429 có backoff; mọi item có source/policy provenance và đường takedown. Expiry/revoke phải được đọc từ policy repository bằng DB clock ở operation boundary; cursor không được tiếp tục chỉ vì worker đã nạp policy cũ.
 
-## WP-05B — Normalize, deduplicate và sửa nội dung
+## WP-05B — Connector, normalize, deduplicate và sửa nội dung
 
 1. Tạo `SourceItem` với canonical URL, hash, publisher, language, `published_at`, `edited_at`, `observed_at`, `available_at`, `expires_at`, source group và revision. `SourceItemRevision` hiện chưa có `expires_at`, source group hay policy identity; domain/schema tương lai phải bổ sung và băm policy sequence lúc ingest trước khi persistence được dùng.
 2. Phân biệt bài gốc, repost, quote, correction và deleted/updated item; tránh đếm bản sao thành nhiều ý kiến.
@@ -48,7 +48,15 @@
 
 **Nghiệm thu:** canonical duplicates liên kết cùng nhóm; revision không ghi đè nội dung lịch sử; truy vấn as-of chỉ trả phiên bản đã khả dụng; takedown loại nội dung khỏi truy vấn hiện hành và áp dụng retention lên blob/artifact dẫn xuất. Item revision phải ghim policy sequence lúc ingest; gate kiểm cả grant đã gắn với revision lẫn rights hiện hành để policy mới không tự tái hợp thức hóa dữ liệu cũ. Domain hiện chưa có trường lineage đó.
 
-## WP-05C — News và macro catalyst
+## WP-05C — Rights gate, item revision và outbox
+
+1. Mọi fetch/read dùng policy repository authoritative tại operation boundary; kiểm `purpose`, `valid_until` theo DB clock, revoke và takedown ngay trước thao tác. Timestamp/retention do caller gửi không tạo quyền.
+2. Lưu metadata-only revision/tombstone có lineage và policy sequence đã dùng; takedown item và revoke source có phạm vi khác nhau.
+3. Ghi rights-change/expiry outbox append-only trong transaction; consumer lag không mở quyền vì synchronous gate vẫn deny.
+
+**Nghiệm thu:** thiếu policy/revision/takedown authority thì fail closed; replay không thấy revision tới sau `as_of`; outbox retry idempotent và không chứa body/secret.
+
+## WP-05D — News và macro catalyst
 
 1. Ưu tiên nguồn chính thức/được cấp quyền: lịch công bố, cơ quan thống kê, ngân hàng trung ương, sàn, project/company announcement và RSS/API đã duyệt.
 2. Extract loại catalyst, entity/ticker, vùng ảnh hưởng, thời hạn, polarity/stance nếu phù hợp, evidence offsets, confidence, model/version và trạng thái human review.
@@ -58,17 +66,17 @@
 
 **Nghiệm thu:** event truy ngược tới source revision/policy/evidence; late event không xuất hiện trong replay trước lúc bot nhận; takedown cập nhật eligibility; extractor lỗi thì đánh `unknown/review`, không bịa giá trị.
 
-## WP-05D — Trending/attention
+## WP-05E — Attention/trending
 
-1. Định nghĩa input được phép: volume/price/OI/funding (exchange), query interest nếu API chính thức khả dụng, public social metrics nếu điều khoản cho phép.
-2. Chuẩn hóa theo symbol, nguồn, seasonality, time window và baseline; tạo score kèm source coverage, freshness, missingness và formula version.
-3. Deduplicate nội dung theo canonical item/source cluster; hạn chế bot/repost hoặc burst giả nếu có tín hiệu đủ.
-4. Với nguồn thiếu hoặc down, đánh dấu `degraded/unknown`; không diễn giải số 0 là không có attention.
-5. Tách “đang được chú ý” khỏi “hướng giá” và “chất lượng tín hiệu”; không gửi order từ trending score.
+1. Lát đầu chỉ tính từ snapshot quote volume, độ lớn thay đổi OI 24h và độ lớn funding rate đã được caller lọc quyền; chưa có social/query connector.
+2. `domain/research/attention.py` chuẩn hóa theo symbol, source, window và seasonality bucket; `attention-v1` dùng percentile mid-rank theo từng metric rồi lấy trung bình các metric hợp lệ bằng Decimal precision 28/`ROUND_HALF_EVEN`, độc lập context của caller.
+3. Score kèm coverage, freshness hiện tại, baseline count, missingness và formula version. Cần ít nhất 20 mẫu baseline/metric; 2/3 metric là `DEGRADED`, đủ 3 là `AVAILABLE`, dưới 2 là `UNKNOWN` và không có score. Giá trị thiếu không thay bằng 0.
+4. Input phải có `available_at <= as_of`, baseline cùng scope và `observed_at` trước mẫu hiện tại. Calculator không tự kiểm tra quyền; adapter caller phải qua source-purpose gate trước khi tạo input.
+5. Đây là mô tả mức hoạt động tương đối, không phải hướng giá/chất lượng tín hiệu và không được nối vào `DecisionSnapshot`, PAPER hay order path trong lát này.
 
-**Nghiệm thu:** score tái lập từ snapshot/version; low coverage bị gắn cờ; source outage không tạo false negative/positive mặc định.
+**Nghiệm thu lát calculator:** cùng snapshot/version cho cùng kết quả; scope/as-of/freshness sai bị loại; low coverage là degraded/unknown, không thành zero; công thức được kiểm tra bằng unit test và Compose E2E khóa đường runtime. Connector/rights adapter, social metrics và đánh giá hiệu quả là việc riêng.
 
-## WP-05E — Trader profile/opinion và reviewer feedback
+## WP-05F — Trader profile/opinion và reviewer feedback
 
 1. Nạp registry hiện có nhưng giữ nhãn `verified_channel` khác `verified_performance`; không gọi danh sách candidate là top trader có lợi nhuận.
 2. Ghi public channel URL, nội dung tham chiếu, stance, asset, horizon, thời điểm dự báo, thời gian công bố/thu thập và evidence.
@@ -78,7 +86,7 @@
 
 **Nghiệm thu:** mỗi opinion có attribution/link, policy/source revision và timestamp; chưa audited performance luôn hiển thị cảnh báo; reviewer correction không xóa source extraction ban đầu; thu hồi quyền làm opinion và các đánh giá phụ thuộc bị loại/xử lý theo policy.
 
-## WP-05F — Rights, privacy và kiểm soát dữ liệu
+## WP-05G — Metadata-only operations, quyền riêng tư và kiểm soát dữ liệu
 
 Làm theo lát metadata-only trước; không tạo body/blob table. Source-item/takedown storage phải ghi policy sequence tại ingest, tombstone/takedown event, thời gian DB, actor/evidence ref và retention deadline nếu retention được định lượng. Policy `valid_until` được kiểm trực tiếp theo DB clock; expiry worker/outbox chỉ phát sự kiện propagation, không phải lớp duy nhất chặn fetch/read.
 
@@ -95,6 +103,10 @@ Không mở lưu body/excerpt/embedding nếu chưa có schema artifact, storage
 3. WP-06 sở hữu reverse index từ manifest tới từng source revision và append-only eligibility/invalidation events. Manifest canonical giữ nguyên; invalidation chặn manifest/sample khi đọc/build/train. Rebuild được phép tạo manifest mới có exclusion rõ ràng, không sửa bản cũ.
 4. WP-06 kiểm tra live rights khi build và ngay trước mọi trainer/evaluator/model consumer. Event consumer tăng tốc và ghi audit; event bị trễ hoặc thiếu không mở quyền. Thiếu lookup/lineage/event state thì fail closed.
 5. Hiện `source_rights_hashes` và `source_revision_refs` là hai mảng chuỗi opaque, được chuẩn hóa riêng, không ghép từng revision với policy hash/purpose; canonical JSONB không có reverse index/trainer check. Chưa thể xác định manifest/sample/model nào bị ảnh hưởng hoặc xác nhận propagation. WP-06 cần manifest version có lineage tuple cho từng source revision trước khi lập index. WP-06 chưa có trainer/model registry, nên chưa có model deletion/unlearning.
+
+## WP-05H — As-of provider và evidence adapter
+
+WP-05H là giai đoạn tích hợp tương lai, không phải phần của calculator WP-05E. Chỉ adapter đã qua rights gate mới có thể tạo research context; context phải giữ `available_at`, source/policy/revision provenance, coverage, freshness, formula version và missingness. Replay không được thấy revision sau `as_of`; nguồn revoked/takedown hoặc thiếu/stale phải trả unknown/degraded. Chỉ nối `SharedSignalEvidence`/`DecisionSnapshot` hoặc MB-05 khi provider, rights, freshness và coverage gates đã được cấu hình/kiểm thử; tới lúc đó `market_dispatch` tiếp tục `not_configured`, PAPER/Live không đổi.
 
 ## Quan hệ với WP-06 và MB-08
 
