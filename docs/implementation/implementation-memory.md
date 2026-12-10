@@ -8101,6 +8101,16 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - Thêm `tests/e2e/test_wp06_learning_pipeline_pages_playwright.py` (kiểm thử `/admin/learning/observations` với phân quyền tab theo role, `/admin/learning/splits`, `/admin/learning/training`, sao chép hash, `<details>`, mobile `360px` không tràn ngang) và `tests/e2e/test_wp06_learning_registry_scoring_playwright.py` (kiểm thử `/admin/learning/models`, `/admin/learning/scoring`, `/admin/learning/model-card` kèm ma trận nhầm lẫn, ghi chú `INCONCLUSIVE`, chọn bot/window độ trễ PAPER, mobile `360px`).
   - `ruff format --check` & `ruff check`: đạt; `uv run pytest tests/unit/test_learning_scorer_admin_page.py tests/unit/test_learning_scorer_model_card.py tests/unit/test_learning_model_registry_event_page.py tests/e2e/test_wp06_learning_pipeline_pages_playwright.py tests/e2e/test_wp06_learning_registry_scoring_playwright.py -q`: **31 passed in 8.09s**; `tests/unit/test_learning_observations_admin.py` + `tests/unit/test_learning_training_admin.py` + `test_wp06_learning_pipeline_pages_playwright.py`: **9 passed in 4.72s** (0 skipped, 0 lỗi CSP/console).
 
+### 2026-12-10 — Rà soát UI & Bổ sung Playwright E2E cho Chi tiết & Lỗi thông báo (`notification_detail`, `notification_error`) và sửa `issue_admin_csrf_token`
+
+- **Review UI & sửa lỗi:**
+  - `src/trading_bot/templates/admin/notification_detail.html` & `src/trading_bot/static/pages/notifications.css`: bổ sung callout cảnh báo `role="alert"` khi trạng thái gửi Telegram là `DEAD` hoặc có `delivery_last_error_code`, chuẩn hóa nút `.notif-actions .btn` đạt `min-height: 44px`.
+  - `src/trading_bot/templates/admin/notification_error.html`: chuyển sang `role="alert"` (`aria-live="assertive"`) cho trang gián đoạn tải lịch sử và nút `Thử tải lại` đạt `min-height: 44px`.
+  - `src/trading_bot/admin/web_router.py`: sửa `issue_admin_csrf_token` kiểm tra `auth_service` và `request.app.state.settings` trước khi gọi `read_session_cookie(request)` (khắc phục lỗi `AttributeError: 'State' object has no attribute 'settings'` ở các test/app tối giản).
+- **Kiểm chứng:**
+  - `tests/e2e/test_owner_notifications_playwright.py`: bổ sung kiểm chứng cảnh báo `role="alert"` (`TELEGRAM_TIMEOUT` ở trạng thái `DEAD`), touch-target `>= 44px` trên mobile, và `app.state.settings`.
+  - `ruff format --check` & `ruff check`: đạt; `uv run pytest tests/unit/*notification* tests/e2e/test_owner_notifications_playwright.py -q`: **46 passed in 3.73s** (0 skipped).
+
 ### 2026-12-10 — CRY-273 [WP-04B/remaining-screens]: Màn hình Cấu hình gốc Workspace (`/admin/settings`) & Tham chiếu Khóa bí mật (`/admin/secrets`)
 
 - **Bối cảnh & Quyết định:**

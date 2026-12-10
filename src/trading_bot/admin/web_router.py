@@ -645,8 +645,14 @@ async def submit_login(request: Request) -> Response:
 async def issue_admin_csrf_token(request: Request) -> str:
     """Cấp CSRF token cho form HTML Admin Web; trả chuỗi rỗng nếu stub test không gắn auth."""
     auth_service = getattr(request.app.state, "auth_service", None)
+    if (
+        auth_service is None
+        or not hasattr(auth_service, "issue_csrf_token")
+        or getattr(request.app.state, "settings", None) is None
+    ):
+        return ""
     cookie_value = read_session_cookie(request)
-    if auth_service is None or not cookie_value or not hasattr(auth_service, "issue_csrf_token"):
+    if not cookie_value:
         return ""
     return str(await auth_service.issue_csrf_token(cookie_value))
 

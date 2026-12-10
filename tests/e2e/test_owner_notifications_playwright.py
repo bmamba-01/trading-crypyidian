@@ -39,6 +39,7 @@ from trading_bot.application.owner_notifications import (
 from trading_bot.auth.policy import MfaMethod, Principal, Role
 from trading_bot.auth.router import current_identity
 from trading_bot.auth.service import AuthenticationFailure, AuthIdentity
+from trading_bot.config.settings import AppSettings
 
 pytestmark = pytest.mark.usefixtures("browser_violations")
 
@@ -89,7 +90,7 @@ def _make_items() -> list[OwnerNotificationItem]:
                 delivery_mode="TELEGRAM_PUSH",
                 delivery_status=status,
                 delivery_attempts=1,
-                delivery_last_error_code=None,
+                delivery_last_error_code="TELEGRAM_TIMEOUT" if i == 1 else None,
                 delivery_completed_at=t0 - timedelta(seconds=i),
                 summary_fields={"entry_state": "PAUSED"},
             )
@@ -186,6 +187,7 @@ def notif_server(
     )
     app.state.templates = templates
     app.state.session_factory = object()
+    app.state.settings = AppSettings(app_env="local", session_idle_timeout_minutes=30)
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
     app.include_router(owner_notifications_html_router)
     install_security_headers(app)
@@ -312,6 +314,17 @@ def test_owner_notifications_playwright_desktop_mobile_and_deep_link(
         mob_page.goto(f"{base_url}/admin/notifications")
         assert mob_page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
         mob_page.goto(f"{base_url}/admin/notifications/{target_event.event_id}")
+        assert mob_page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+        back_box = mob_page.get_by_role("link", name="Quay lại danh sách").bounding_box()
+        assert back_box is not None
+        assert back_box["height"] >= 44.0
+
+        # Kiểm tra cảnh báo role="alert" khi thông báo ở trạng thái DEAD có mã lỗi
+        dead_event = items[1]
+        mob_page.goto(f"{base_url}/admin/notifications/{dead_event.event_id}")
+        alert_el = mob_page.locator("#main-content").get_by_role("alert")
+        alert_el.wait_for(state="visible")
+        assert "TELEGRAM_TIMEOUT" in (alert_el.text_content() or "")
         assert mob_page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
         mob_ctx.close()
 

@@ -55,6 +55,14 @@
         {{ status_labels.get(st, st) }}
       </span>
     </div>
+    {% if st == 'DEAD' or item.delivery_last_error_code %}
+    <div class="notif-alert notif-alert--danger" role="alert">
+      <p>
+        {% if st == 'DEAD' %}<strong>Gửi Telegram thất bại sau {{ item.delivery_attempts if item.delivery_attempts is not none else 0 }} lần thử.</strong>{% else %}<strong>Lần thử gửi Telegram gần nhất gặp lỗi.</strong>{% endif %}
+        {% if item.delivery_last_error_code %} Mã lỗi: <code>{{ item.delivery_last_error_code }}</code>.{% endif %}
+      </p>
+    </div>
+    {% endif %}
     <dl class="notif-detail-grid">
       <div>
         <dt>Chế độ</dt>

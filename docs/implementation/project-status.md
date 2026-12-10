@@ -561,6 +561,10 @@ Bổ sung cấu hình SMTP vào `AppSettings` (`smtp.gmail.com:587` STARTTLS), `
 
 Chuẩn hóa `role="status"` cho trạng thái rỗng/đã duyệt trên 5 template `learning_*.html` và bổ sung `tests/e2e/test_wp06_learning_pipeline_pages_playwright.py` + `tests/e2e/test_wp06_learning_registry_scoring_playwright.py` (desktop 1280px + mobile 360px, phân quyền tab, sao chép hash, `<details>`, ma trận nhầm lẫn, chọn bot/window độ trễ). Kiểm chứng: `ruff` đạt, unit + Playwright E2E **31 passed in 8.09s** (và **9 passed in 4.72s** cho pipeline).
 
+### Rà soát UI & Playwright E2E Chi tiết & Lỗi thông báo (`notification_detail`, `notification_error`) — 10/12/2026
+
+Bổ sung callout `role="alert"` cho thông báo gửi Telegram lỗi/`DEAD` trong `notification_detail.html`, nâng cấp `notification_error.html` sang `role="alert"`, chuẩn hóa nút `>= 44px` trong `notifications.css`, sửa `issue_admin_csrf_token` trong `web_router.py` tránh `AttributeError` khi thiếu `app.state.settings`, và mở rộng `test_owner_notifications_playwright.py`. Kiểm chứng: `ruff` đạt, `tests/unit/*notification*` + `test_owner_notifications_playwright.py` **46 passed in 3.73s**.
+
 ### CRY-273 [WP-04B/remaining-screens] — Màn hình Cấu hình gốc Workspace (`/admin/settings`) & Tham chiếu Khóa bí mật (`/admin/secrets`) — 10/12/2026
 
 Hoàn thiện phần màn hình còn lại của `WP-04B`: bổ sung `src/trading_bot/admin/governance_web_router.py`, `settings.html`, `secrets.html` và liên kết sidebar phân quyền trong `base.html` (`Permission.SETTINGS_READ`/`SETTINGS_WRITE` cho `/admin/settings` nối `SettingsAdminService` + `approval_id` SEC-21; `Permission.SECRET_WRITE` + MFA gần đây cho `/admin/secrets` chỉ hiển thị metadata/xoay khóa qua `SecretRotationService`, `no-store`, không lộ secret). Kiểm chứng: `ruff` & `mypy` (`governance_web_router.py`: 0 errors) đạt, unit + Playwright E2E (`test_cry273_governance_screens.py`, `test_sec18_route_policy.py`, `test_cry273_governance_playwright.py`) **112 passed in 33.44s** (0 skipped).
