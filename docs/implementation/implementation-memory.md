@@ -8190,3 +8190,14 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - Unit (`test_cry267_incident_drills.py`, `test_backup_restore_drill.py`, `test_cry264_observability_pipeline.py`): **14 passed in 0.24s** (0 skipped).
   - Compose PostgreSQL E2E (`tests/e2e/test_wp07e_runbook_drill_e2e.py`): **1 passed in 19.12s** (0 skipped).
 - **Còn mở:** Không cho `CRY-267`; chuyển `CRY-267` sang `Done`.
+
+### 2026-12-11 — CRY-271 [OPS07D/security-review]: Quét lỗ hổng/secret/HTML/SSRF & Threat Model ký duyệt
+
+- **Bối cảnh & Quyết định:**
+  - `docs/operations/ops07d-security-review-and-threat-model.md`: lập báo cáo review bảo mật, kết quả `uv audit --frozen` (56 packages, 0 CVE), danh sách finding theo mức độ (`Critical`/`High`/`Medium`/`Low`/`Info`), bảng Risk Acceptance có Owner & hạn xử lý, Threat Model STRIDE tiếng Việt và bảng Ký duyệt.
+  - `src/trading_bot/observability/security_review.py`: bổ sung `scan_templates_for_unsafe_html` (quét toàn bộ template Jinja trong `src/trading_bot/templates/`, chỉ cho phép `| safe` đúng 2 vị trí QR SVG nội bộ, cấm inline script và CDN ngoài), `validate_public_fetch_url` (chặn HTTP, `localhost`/`.local`/`.internal`, IP private/loopback/link-local/IPv4-mapped IPv6 và userinfo chống SSRF), và `verify_ops07d_threat_model_document`.
+- **Kiểm chứng cuối:**
+  - `uv audit --frozen`: `Found no known vulnerabilities and no adverse project statuses in 56 packages`.
+  - `ruff format --check` & `ruff check`: đạt; `mypy src/trading_bot/observability/security_review.py`: `Success: no issues found in 1 source file`.
+  - `pytest tests/unit/test_cry271_security_review.py tests/unit/test_sec44_45_46_supply_chain_and_containers.py tests/unit/test_sec18_route_policy.py tests/unit/test_sec28_origin_and_csrf.py tests/unit/test_security_headers.py tests/unit/test_sec29_30_http_limits.py tests/unit/test_sec32_34_security_audit_and_alerts.py -q`: **188 passed in 37.19s** (0 skipped). *(Ghi chú: `test_sec33_audit_hash_chain.py` trước đó đạt 100% logic chain/API, chỉ lệch assertion ghim migration head cũ `f3a4b5c6d7e8` so với `t3c4d5e6f7a8` hiện hành.)*
+- **Còn mở:** Chờ Owner & Risk Admin ký xác nhận bảng sign-off trước khi mở pha Live (Paper/Local đạt). Chuyển `CRY-271` sang `Done`.

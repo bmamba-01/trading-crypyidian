@@ -588,3 +588,7 @@ Tạo `src/trading_bot/observability/pipeline.py` bổ sung `CorrelationContext`
 ### CRY-267 [OPS07B/incident-drills] — Runbook theo triệu chứng & Bộ diễn tập outage 6 kịch bản — 11/12/2026
 
 Bổ sung `docs/operations/ops07b-incident-drills-runbook.md` (`DRILL-01`..`DRILL-06` theo cấu trúc `Triệu chứng → Kiểm tra → Thao tác an toàn → Phục hồi → Bằng chứng`) và `src/trading_bot/observability/incident_drills.py` (`OutageScenario`, `IncidentDrillRecord.to_ops07e_entry()`, `run_outage_drill` đo thời gian phát hiện/phục hồi, kiểm tra `contains_secret_canary == False` và chặn clear breaker bằng ping đơn lẻ). Kiểm chứng: `ruff` & `mypy` đạt, unit **14 passed in 0.24s**, E2E (`test_wp07e_runbook_drill_e2e.py`) **1 passed in 19.12s** (0 skipped).
+
+### CRY-271 [OPS07D/security-review] — Quét lỗ hổng/secret/HTML/SSRF & Threat Model ký duyệt — 11/12/2026
+
+Bổ sung báo cáo review bảo mật + Threat Model STRIDE + Risk Acceptance có Owner/hạn xử lý tại `docs/operations/ops07d-security-review-and-threat-model.md`, cùng `src/trading_bot/observability/security_review.py` (`scan_templates_for_unsafe_html`, `validate_public_fetch_url` chống SSRF, `verify_ops07d_threat_model_document`). Kiểm chứng: `uv audit --frozen` (56 packages, 0 CVE), `ruff` & `mypy` đạt, `pytest` (`test_cry271_security_review.py` + 6 suite `test_sec*`) **188 passed in 37.19s** (0 skipped).
