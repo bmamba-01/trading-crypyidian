@@ -584,3 +584,7 @@ Tạo `src/trading_bot/application/outbox_consumers.py` với `OUTBOX_CONSUMER_R
 ### CRY-264 [OPS07A/observability-pipeline] — Correlation xuyên chặng, metrics ít nhãn, log có cấu trúc, retention & cảnh báo — 11/12/2026
 
 Tạo `src/trading_bot/observability/pipeline.py` bổ sung `CorrelationContext`/`correlation_scope` (`ContextVar`), `emit_structured_event` (tên sự kiện tiếng Anh, `message_vi` tiếng Việt, che bí mật qua `redact_log_record`), `OperationalMetricsRegistry`/`sanitize_metric_labels` (chặn bùng cardinality), `evaluate_alert_thresholds` cho 10 nhóm metrics OPS07A (truy vết về `correlation_id`/entity), và `DATA_CLASS_RETENTION_DAYS` (không xóa ledger audit/trade). Kiểm chứng: `ruff` & `mypy` đạt, `pytest` (4 file observability/telemetry) **14 passed in 2.79s** (0 skipped).
+
+### CRY-267 [OPS07B/incident-drills] — Runbook theo triệu chứng & Bộ diễn tập outage 6 kịch bản — 11/12/2026
+
+Bổ sung `docs/operations/ops07b-incident-drills-runbook.md` (`DRILL-01`..`DRILL-06` theo cấu trúc `Triệu chứng → Kiểm tra → Thao tác an toàn → Phục hồi → Bằng chứng`) và `src/trading_bot/observability/incident_drills.py` (`OutageScenario`, `IncidentDrillRecord.to_ops07e_entry()`, `run_outage_drill` đo thời gian phát hiện/phục hồi, kiểm tra `contains_secret_canary == False` và chặn clear breaker bằng ping đơn lẻ). Kiểm chứng: `ruff` & `mypy` đạt, unit **14 passed in 0.24s**, E2E (`test_wp07e_runbook_drill_e2e.py`) **1 passed in 19.12s** (0 skipped).

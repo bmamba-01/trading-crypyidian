@@ -8179,3 +8179,14 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - `ruff format --check` & `ruff check`: đạt; `mypy src/trading_bot/observability/pipeline.py`: `Success: no issues found in 1 source file`.
   - `pytest tests/unit/test_cry264_observability_pipeline.py tests/unit/test_observability_health.py tests/unit/test_observability_redaction.py tests/unit/test_admin_operational_telemetry_projection.py -q`: **14 passed in 2.79s** (0 skipped).
 - **Còn mở:** Không; chuyển `CRY-264` sang `Done`.
+
+### 2026-12-11 — CRY-267 [OPS07B/incident-drills]: Runbook theo triệu chứng & Bộ diễn tập outage 6 kịch bản
+
+- **Bối cảnh & Quyết định:**
+  - `docs/operations/ops07b-incident-drills-runbook.md`: viết runbook tiếng Việt theo đúng cấu trúc `Triệu chứng → Kiểm tra → Thao tác an toàn → Phục hồi → Bằng chứng` cho đủ 6 kịch bản (`DRILL-01` DB/Control plane, `DRILL-02` Binance REST/WS, `DRILL-03` Nhà cung cấp dữ liệu, `DRILL-04` Telegram API, `DRILL-05` Model Provider/AI Analyst, `DRILL-06` Xoay vòng Secret), cấm dán secret và cấm clear `CircuitBreaker` bằng health ping đơn lẻ.
+  - `src/trading_bot/observability/incident_drills.py`: xây dựng `OutageScenario`, `IncidentDrillRecord` (`to_ops07e_entry()`), và `run_outage_drill` đo `detection_seconds`/`recovery_seconds`, gắn `correlation_id`, kiểm chứng `contains_secret_canary == False` trên `event_log`, và từ chối nếu `breaker_cleared_by_single_ping=True`.
+- **Kiểm chứng cuối:**
+  - `ruff format --check` & `ruff check`: đạt; `mypy src/trading_bot/observability/incident_drills.py`: `Success: no issues found in 1 source file`.
+  - Unit (`test_cry267_incident_drills.py`, `test_backup_restore_drill.py`, `test_cry264_observability_pipeline.py`): **14 passed in 0.24s** (0 skipped).
+  - Compose PostgreSQL E2E (`tests/e2e/test_wp07e_runbook_drill_e2e.py`): **1 passed in 19.12s** (0 skipped).
+- **Còn mở:** Không cho `CRY-267`; chuyển `CRY-267` sang `Done`.
