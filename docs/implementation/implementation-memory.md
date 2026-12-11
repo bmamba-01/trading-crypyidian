@@ -8165,3 +8165,17 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - Unit (`test_cry238_outbox_consumers.py`, `test_outbox_events.py`, `test_cry274_operational_alert_outbox.py`): **23 passed in 0.85s** (0 skipped).
   - Compose PostgreSQL E2E (`tests/e2e/test_cry274_operational_alert_outbox.py` chạy dưới role `crypidian_signal_worker`): **1 passed in 37.21s** (0 skipped).
 - **Còn mở:** Không; chuyển `CRY-238` sang `Done`.
+
+### 2026-12-11 — CRY-264 [OPS07A/observability-pipeline]: Correlation xuyên chặng, metrics ít nhãn, log có cấu trúc, retention & cảnh báo
+
+- **Bối cảnh & Quyết định:**
+  - `src/trading_bot/observability/pipeline.py`:
+    - `CorrelationContext` + `correlation_scope` (`ContextVar`): lan truyền `correlation_id`, `workspace_id`, `bot_id`, `decision_id`, `candidate_id`, `plan_id`, `intent_id`, `order_id`, `fill_id`, `trade_id` xuyên suốt vòng đời giao dịch và gắn trực tiếp vào mọi alert.
+    - `emit_structured_event`: phát log có cấu trúc (tên sự kiện tiếng Anh cho máy đọc, `message_vi` tiếng Việt, `redact_log_record` che bí mật trước khi log, không thay thế ledger/audit).
+    - `OperationalMetricsRegistry` + `sanitize_metric_labels`: giới hạn chặt nhãn qua `ALLOWED_METRIC_LABELS` (`service`, `environment`, `mode`, `status`, `channel`), loại bỏ ID/symbol thô chống bùng nổ cardinality.
+    - `OperationalMetricsSnapshot` + `evaluate_alert_thresholds`: bao phủ 10 nhóm metrics OPS07A và phát `ObservabilityAlert` (`WARN`/`CRITICAL`) truy vết được về `correlation_id` và entity.
+    - `DATA_CLASS_RETENTION_DAYS`: giữ vĩnh viễn (`None`) cho `SECURITY_AUDIT_LEDGER` và `TRADE_EXECUTION_LEDGER`, 30 ngày cho `OUTBOX_DELIVERED`, 90 ngày cho `RAW_MARKET_CACHE` & `TELEMETRY_METRICS`.
+- **Kiểm chứng cuối:**
+  - `ruff format --check` & `ruff check`: đạt; `mypy src/trading_bot/observability/pipeline.py`: `Success: no issues found in 1 source file`.
+  - `pytest tests/unit/test_cry264_observability_pipeline.py tests/unit/test_observability_health.py tests/unit/test_observability_redaction.py tests/unit/test_admin_operational_telemetry_projection.py -q`: **14 passed in 2.79s** (0 skipped).
+- **Còn mở:** Không; chuyển `CRY-264` sang `Done`.

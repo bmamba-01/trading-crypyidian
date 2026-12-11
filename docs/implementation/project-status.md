@@ -580,3 +580,7 @@ Hoàn thiện 2 màn hình còn lại bên cạnh `/admin/settings` & `/admin/se
 ### CRY-238 [WP-01E/outbox-consumers] — Bảng chủ sở hữu outbox, archiver `paper.*`, retention & health lag — 11/12/2026
 
 Tạo `src/trading_bot/application/outbox_consumers.py` với `OUTBOX_CONSUMER_REGISTRY` (ánh xạ đầy đủ `event_type` → `BUSINESS_CONSUMER` / `ALERT_DISPATCHER` / `ARCHIVE_ONLY`), `OutboxArchiverService` (`paper-ledger-archiver` ghi `ConsumerReceipt` cho `paper.*`), `prune_delivered_outbox_events` (chỉ xóa `DELIVERED` quá hạn không còn tham chiếu FK/receipt nghiệp vụ), và `load_outbox_health_snapshot`; cập nhật `CONSUMED_OUTBOX_EVENT_TYPES` trong `live_monitor.py`. Kiểm chứng: `ruff` & `mypy` đạt, unit **23 passed in 0.85s**, Compose PostgreSQL E2E (`test_cry274_operational_alert_outbox.py`) **1 passed in 37.21s** (0 skipped).
+
+### CRY-264 [OPS07A/observability-pipeline] — Correlation xuyên chặng, metrics ít nhãn, log có cấu trúc, retention & cảnh báo — 11/12/2026
+
+Tạo `src/trading_bot/observability/pipeline.py` bổ sung `CorrelationContext`/`correlation_scope` (`ContextVar`), `emit_structured_event` (tên sự kiện tiếng Anh, `message_vi` tiếng Việt, che bí mật qua `redact_log_record`), `OperationalMetricsRegistry`/`sanitize_metric_labels` (chặn bùng cardinality), `evaluate_alert_thresholds` cho 10 nhóm metrics OPS07A (truy vết về `correlation_id`/entity), và `DATA_CLASS_RETENTION_DAYS` (không xóa ledger audit/trade). Kiểm chứng: `ruff` & `mypy` đạt, `pytest` (4 file observability/telemetry) **14 passed in 2.79s** (0 skipped).
