@@ -21,6 +21,8 @@ from sqlalchemy import Uuid, bindparam, text
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from trading_bot.application.outbox_consumers import ALL_REGISTERED_OUTBOX_EVENT_TYPES
+
 EVENT_SOURCE_LIMIT = 200
 INITIAL_EVENT_LIMIT = 60
 # Lượt đầu chỉ nhìn lại một cửa sổ gần đây để dùng chỉ mục thời gian, không quét toàn lịch sử
@@ -31,9 +33,8 @@ EQUITY_CURVE_LIMIT = 200
 # Feed giá: nguồn live trước, REST backfill sau (cùng thứ tự với chính sách mark của ledger).
 FEED_SOURCES = ("BINANCE_USDM", "BINANCE_USDM_REST_BACKFILL")
 FEED_TIMEFRAME = "1m"
-# Loại sự kiện outbox đang có consumer claim (signal fan-out, rights invalidation). Các loại
-# khác (``paper.*``, ``bot.config.*``) hiện chỉ là bản ghi, không có consumer → không tính lag.
-CONSUMED_OUTBOX_EVENT_TYPES = ("signal.evidence.recorded.v1", "research.rights_changed.v1")
+# Loại sự kiện outbox đã đăng ký consumer/archiver (CRY-238).
+CONSUMED_OUTBOX_EVENT_TYPES = ALL_REGISTERED_OUTBOX_EVENT_TYPES
 
 _BOT_IDS = bindparam("bot_ids", type_=ARRAY(Uuid(as_uuid=True)))
 
