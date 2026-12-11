@@ -8138,3 +8138,18 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - Unit (`test_cry246_paper_rl9_lifecycle.py` + 9 file lifecycle/fencing/recovery/FX3): **79 passed in 3.23s** (0 skipped).
   - Compose PostgreSQL E2E (`tests/e2e/test_paper_runtime_bootstrap.py`): **1 passed in 39.74s** (`0 skipped`). *(Lưu ý: `test_fx01_paper_exit_e2e.py` đang ghim assertion migration head cũ `a3c7e9f1b5d2` trong khi head hiện hành là `t3c4d5e6f7a8`.)*
 - **Còn mở:** Không cho `CRY-246`; chuyển `CRY-246` sang `Done`.
+
+### 2026-12-11 — CRY-238 [WP-01E/outbox-consumers]: Bảng chủ sở hữu outbox, archiver `paper.*`, retention an toàn & health lag
+
+- **Bối cảnh & Quyết định:**
+  - `src/trading_bot/application/outbox_consumers.py`:
+    - Lập `OUTBOX_CONSUMER_REGISTRY` / `OUTBOX_CONSUMER_MAP` phân loại mọi `event_type` đang phát vào 3 nhóm rõ ràng: `BUSINESS_CONSUMER` (`bot-decision-fanout`, `dataset-manifest-eligibility`), `ALERT_DISPATCHER` (`operational-alert-outbox` kế thừa `OPERATIONAL_ALERT_EVENT_TYPES`), và `ARCHIVE_ONLY` (`paper-ledger-archiver` cho 9 event `paper.*` + `ops.circuit_breaker.*`, `learning.incident.entry_hold.*`, `account.foreign_activity.detected`).
+    - `OutboxArchiverService.process_once`: claim event `ARCHIVE_ONLY` qua `OutboxRepository.claim_ready` và xác nhận bằng `ConsumerReceipt` (`paper-ledger-archiver`), tránh tồn đọng `PENDING` vô thời hạn.
+    - `prune_delivered_outbox_events`: xóa event `DELIVERED` quá hạn `retention_days` (mặc định 30 ngày) chỉ khi không còn tham chiếu ở `owner_notification_recipient_manifest`, `owner_notification_delivery`, `dataset_manifest_eligibility_event`, hoặc `consumer_receipt` ngoài archiver.
+    - `load_outbox_health_snapshot`: tổng hợp `pending_count`, `dead_count`, `oldest_pending_lag_seconds`, `max_attempts`.
+  - `src/trading_bot/adapters/database/repositories/live_monitor.py`: cập nhật `CONSUMED_OUTBOX_EVENT_TYPES = ALL_REGISTERED_OUTBOX_EVENT_TYPES` để `operational_telemetry` & `live_monitor` đo lag trên toàn bộ outbox đã đăng ký.
+- **Kiểm chứng cuối:**
+  - `ruff format --check` & `ruff check`: đạt; `mypy src/trading_bot/application/outbox_consumers.py`: `Success: no issues found in 1 source file`.
+  - Unit (`test_cry238_outbox_consumers.py`, `test_outbox_events.py`, `test_cry274_operational_alert_outbox.py`): **23 passed in 0.85s** (0 skipped).
+  - Compose PostgreSQL E2E (`tests/e2e/test_cry274_operational_alert_outbox.py` chạy dưới role `crypidian_signal_worker`): **1 passed in 37.21s** (0 skipped).
+- **Còn mở:** Không; chuyển `CRY-238` sang `Done`.
