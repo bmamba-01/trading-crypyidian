@@ -596,3 +596,7 @@ Bổ sung báo cáo review bảo mật + Threat Model STRIDE + Risk Acceptance c
 ### CRY-275 [WP-04D/https-webhook] — Đăng ký Telegram HTTPS `setWebhook`, IP allowlist & runbook triển khai — 11/12/2026
 
 Bổ sung `src/trading_bot/telegram/webhook_registration.py` (`validate_telegram_webhook_url`, `validate_telegram_secret_token`, `is_telegram_source_ip` cho `149.154.160.0/20` & `91.108.4.0/22`, `register_telegram_webhook` dùng `httpx2` không lộ token), cờ `telegram_webhook_enforce_ip_allowlist` trong `settings.py` + kiểm tra `403 forbidden_ip` trong `telegram/webhook.py`, và runbook `docs/operations/telegram-https-webhook-runbook.md`. Kiểm chứng: `ruff` & `mypy` đạt, `pytest` (`test_cry275_https_webhook.py`, `test_telegram_webhook.py`, `test_sec18_route_policy.py`) **190 passed in 39.51s** (0 skipped).
+
+### CRY-161 [WP-05D] — Schema & Parser tất định cho sự kiện news/macro catalyst nguồn S1 — 11/12/2026
+
+Tạo `src/trading_bot/domain/research/catalyst.py` (`MacroCatalystEvent`, `parse_catalyst_item`, `resolve_conflicting_catalysts`, `is_eligible_for_replay`, `apply_takedown_to_events`, `to_policy_metadata`): tách `event_at` khỏi `published/observed/available_at`, kiểm soát DST/timezone mơ hồ, offset, prompt injection, late correction, mâu thuẫn sự kiện và takedown. Kiểm chứng: `ruff` & `mypy` đạt, `pytest` (`test_cry161_catalyst_parser.py` + `test_*macro*.py`) **22 passed in 1.28s** (0 skipped).
