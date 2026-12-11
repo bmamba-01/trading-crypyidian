@@ -8233,3 +8233,14 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - `ruff format --check` & `ruff check`: đạt; `mypy src/trading_bot/application/research_context_provider.py`: `Success: no issues found in 1 source file`.
   - `pytest tests/unit/test_cry165_research_context_provider.py tests/unit/test_cry161_catalyst_parser.py -v`: **6 passed in 0.11s** (0 skipped).
 - **Còn mở:** Không cho `CRY-165` (`WP-05H`); chuyển `CRY-165` sang `Done`.
+
+### 2026-12-11 — CRY-42 [PF-1]: Phân bổ rủi ro giữa các chiến lược (Risk Parity cổ điển & trần CVaR)
+
+- **Bối cảnh & Quyết định:**
+  - `src/trading_bot/domain/portfolio/strategy_allocation.py`: xây dựng `StrategyReturnSeries`, `AllocationConstraints`, `PortfolioAllocationResult`, `build_return_series_from_walkforward` (tích hợp BT-1 qua structural protocol `_WalkForwardReportLike` để giữ tầng domain độc lập) và `allocate_strategy_risk_parity`.
+  - Tối ưu cổ điển (không nhãn "quantum"): ước lượng ma trận hiệp phương sai mẫu, giải Equal Risk Contribution (Maillard, Roncalli & Teïletche 2010 — https://jpm.pm-research.com/content/36/4/60, kiểm tra 2026-12-11), áp trần nhóm tương quan RISK-1 (`CorrelationGroupPolicy` / `resolve_correlation_group`), và kiểm soát Historical CVaR dưới `max_portfolio_cvar` (dịch chuyển trọng số lồi hoặc giữ dự trữ tiền mặt fail-closed `CVAR_CAP_CASH_RESERVE_APPLIED`).
+  - Bổ sung thuật ngữ `Risk parity (ERC)` vào `docs/research/glossary-vi.md`.
+- **Kiểm chứng cuối:**
+  - `ruff format --check` & `ruff check`: đạt; `mypy src/trading_bot/domain/portfolio/strategy_allocation.py`: `Success: no issues found in 1 source file`.
+  - `pytest tests/unit/test_cry42_strategy_allocation.py tests/unit/test_risk1_correlation_group_cap.py -v`: **17 passed in 0.75s** (0 skipped).
+- **Còn mở:** Không cho `CRY-42` (`PF-1`); chuyển `CRY-42` sang `Done`.
