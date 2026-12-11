@@ -189,6 +189,7 @@ class AppSettings(BaseSettings):
     # chỉ admin-web phục vụ webhook. Secret chỉ đọc từ file, không nhận qua biến môi trường.
     telegram_workspace_id: UUID | None = None
     telegram_webhook_secret_file: Path | None = None
+    telegram_webhook_enforce_ip_allowlist: bool = False
     telegram_bot_username: str | None = None
     telegram_bot_token_file: Path | None = None
     telegram_bot_token_reference: str | None = None

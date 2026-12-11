@@ -592,3 +592,7 @@ Bổ sung `docs/operations/ops07b-incident-drills-runbook.md` (`DRILL-01`..`DRIL
 ### CRY-271 [OPS07D/security-review] — Quét lỗ hổng/secret/HTML/SSRF & Threat Model ký duyệt — 11/12/2026
 
 Bổ sung báo cáo review bảo mật + Threat Model STRIDE + Risk Acceptance có Owner/hạn xử lý tại `docs/operations/ops07d-security-review-and-threat-model.md`, cùng `src/trading_bot/observability/security_review.py` (`scan_templates_for_unsafe_html`, `validate_public_fetch_url` chống SSRF, `verify_ops07d_threat_model_document`). Kiểm chứng: `uv audit --frozen` (56 packages, 0 CVE), `ruff` & `mypy` đạt, `pytest` (`test_cry271_security_review.py` + 6 suite `test_sec*`) **188 passed in 37.19s** (0 skipped).
+
+### CRY-275 [WP-04D/https-webhook] — Đăng ký Telegram HTTPS `setWebhook`, IP allowlist & runbook triển khai — 11/12/2026
+
+Bổ sung `src/trading_bot/telegram/webhook_registration.py` (`validate_telegram_webhook_url`, `validate_telegram_secret_token`, `is_telegram_source_ip` cho `149.154.160.0/20` & `91.108.4.0/22`, `register_telegram_webhook` dùng `httpx2` không lộ token), cờ `telegram_webhook_enforce_ip_allowlist` trong `settings.py` + kiểm tra `403 forbidden_ip` trong `telegram/webhook.py`, và runbook `docs/operations/telegram-https-webhook-runbook.md`. Kiểm chứng: `ruff` & `mypy` đạt, `pytest` (`test_cry275_https_webhook.py`, `test_telegram_webhook.py`, `test_sec18_route_policy.py`) **190 passed in 39.51s** (0 skipped).
