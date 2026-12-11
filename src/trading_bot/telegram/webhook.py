@@ -52,6 +52,7 @@ from trading_bot.telegram.bot_commands import (
     reject,
     telegram_principal,
 )
+from trading_bot.telegram.webhook_registration import is_telegram_source_ip
 
 __all__ = [
     "SECRET_HEADER",
@@ -65,6 +66,7 @@ __all__ = [
 ]
 
 logger = logging.getLogger(__name__)
+
 SECRET_HEADER = "X-Telegram-Bot-Api-Secret-Token"
 MAX_BODY_BYTES = 64 * 1024
 # Cột `update_id` là BIGINT có dấu (fix round 1 minor 5).
@@ -810,6 +812,11 @@ async def telegram_webhook(request: Request) -> JSONResponse:
     )
     if service is None:
         return _status(404, "not_configured")
+    settings = getattr(request.app.state, "settings", None)
+    if bool(getattr(settings, "telegram_webhook_enforce_ip_allowlist", False)):
+        source_ip = request.client.host if request.client is not None else ""
+        if not is_telegram_source_ip(source_ip):
+            return _status(403, "forbidden_ip")
     if not service.verify_secret(request.headers.get(SECRET_HEADER)):
         return _status(401, "unauthorized")
     declared = request.headers.get("content-length")

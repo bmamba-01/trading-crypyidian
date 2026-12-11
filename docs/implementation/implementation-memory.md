@@ -8201,3 +8201,14 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - `ruff format --check` & `ruff check`: đạt; `mypy src/trading_bot/observability/security_review.py`: `Success: no issues found in 1 source file`.
   - `pytest tests/unit/test_cry271_security_review.py tests/unit/test_sec44_45_46_supply_chain_and_containers.py tests/unit/test_sec18_route_policy.py tests/unit/test_sec28_origin_and_csrf.py tests/unit/test_security_headers.py tests/unit/test_sec29_30_http_limits.py tests/unit/test_sec32_34_security_audit_and_alerts.py -q`: **188 passed in 37.19s** (0 skipped). *(Ghi chú: `test_sec33_audit_hash_chain.py` trước đó đạt 100% logic chain/API, chỉ lệch assertion ghim migration head cũ `f3a4b5c6d7e8` so với `t3c4d5e6f7a8` hiện hành.)*
 - **Còn mở:** Chờ Owner & Risk Admin ký xác nhận bảng sign-off trước khi mở pha Live (Paper/Local đạt). Chuyển `CRY-271` sang `Done`.
+
+### 2026-12-11 — CRY-275 [WP-04D/https-webhook]: Đăng ký Telegram HTTPS `setWebhook`, IP allowlist & runbook triển khai
+
+- **Bối cảnh & Quyết định:**
+  - `src/trading_bot/telegram/webhook_registration.py`: bổ sung `validate_telegram_webhook_url` (bắt buộc HTTPS công khai, đúng path `/api/v1/telegram/webhook`, cấm query string/IP nội bộ), `validate_telegram_secret_token` (`32–256` ký tự `[A-Za-z0-9_-]`), `build_set_webhook_payload`, `is_telegram_source_ip` (dải IP chính thức Telegram `149.154.160.0/20`, `91.108.4.0/22`, hỗ trợ IPv4-mapped IPv6), và `register_telegram_webhook` (dùng `httpx2.AsyncClient`, không lộ `bot_token`/`secret_token` ra kết quả hay log).
+  - `src/trading_bot/config/settings.py` & `src/trading_bot/telegram/webhook.py`: thêm `telegram_webhook_enforce_ip_allowlist` và kiểm tra IP nguồn tại `/api/v1/telegram/webhook` (trả `403 forbidden_ip` với IP ngoài dải khi bật allowlist, giữ `401 unauthorized` khi sai `X-Telegram-Bot-Api-Secret-Token`).
+  - `docs/operations/telegram-https-webhook-runbook.md`: runbook tiếng Việt hướng dẫn thu hồi/cấp lại token `@BotFather`, sinh `secret_token`, cấu hình reverse proxy TLS + IP allowlist (`deploy/Caddyfile`, `deploy/nginx/crypidian.conf`), tắt relay `getUpdates`, và kiểm chứng sau triển khai.
+- **Kiểm chứng cuối:**
+  - `ruff format --check` & `ruff check`: đạt; `mypy src/trading_bot/telegram/webhook_registration.py`: `Success: no issues found in 1 source file`.
+  - `pytest tests/unit/test_cry275_https_webhook.py tests/unit/test_telegram_webhook.py tests/unit/test_sec18_route_policy.py -q`: **190 passed in 39.51s** (0 skipped).
+- **Còn mở:** Không cho `CRY-275`; chuyển `CRY-275` sang `Done`.
