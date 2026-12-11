@@ -8212,3 +8212,14 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - `ruff format --check` & `ruff check`: đạt; `mypy src/trading_bot/telegram/webhook_registration.py`: `Success: no issues found in 1 source file`.
   - `pytest tests/unit/test_cry275_https_webhook.py tests/unit/test_telegram_webhook.py tests/unit/test_sec18_route_policy.py -q`: **190 passed in 39.51s** (0 skipped).
 - **Còn mở:** Không cho `CRY-275`; chuyển `CRY-275` sang `Done`.
+
+### 2026-12-11 — CRY-161 [WP-05D]: Schema sự kiện news/macro catalyst từ nguồn S1 (parser deterministic, unknown/review)
+
+- **Bối cảnh & Quyết định:**
+  - `src/trading_bot/domain/research/catalyst.py`: xây dựng `MacroCatalystEvent` (tách biệt `event_at` với `published_at`/`observed_at`/`available_at`, lưu `source_timezone`, `evidence_start_offset`/`end_offset`/`excerpt`, `extractor_version`, `schema_version`, `confidence`, `review_status`, `reason_code`, truy vết `source_revision_id`/`source_policy_id`, không sinh lệnh giao dịch).
+  - `parse_catalyst_item`: parser tất định fail-closed; chặn prompt injection (`UNKNOWN` + `PROMPT_INJECTION_DETECTED`), chặn offset sai (`NEEDS_REVIEW` + `INVALID_OFFSET`), chặn múi giờ viết tắt mơ hồ hoặc DST fold/gap (`UNKNOWN` + `AMBIGUOUS_TIMEZONE_OR_DST`), đánh dấu `is_late_correction` (`NEEDS_REVIEW` + `LATE_CORRECTION`).
+  - `resolve_conflicting_catalysts`, `is_eligible_for_replay`, `apply_takedown_to_events`, `to_policy_metadata`: phát hiện mâu thuẫn `event_at`, chặn late event (`available_at > decision_time`) lọt vào replay và cập nhật `REJECTED_TAKEDOWN` khi revision bị thu hồi.
+- **Kiểm chứng cuối:**
+  - `ruff format --check` & `ruff check`: đạt; `mypy src/trading_bot/domain/research/catalyst.py`: `Success: no issues found in 1 source file`.
+  - `pytest tests/unit/test_cry161_catalyst_parser.py tests/unit/test_*macro*.py -q`: **22 passed in 1.28s** (0 skipped).
+- **Còn mở:** Không cho `CRY-161` (`WP-05D`); chuyển `CRY-161` sang `Done`.
