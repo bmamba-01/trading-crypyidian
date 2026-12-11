@@ -5,10 +5,12 @@ from __future__ import annotations
 from typing import Annotated, Any, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi.responses import HTMLResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from trading_bot.adapters.database.models import AccountActivityIncidentRecord, BacktestRunRecord
+from trading_bot.admin.web_router import AdminHTMLRoute, _templates, issue_admin_csrf_token
 from trading_bot.application.operational_alert_outbox import list_operational_alerts
 from trading_bot.application.outbox import UnitOfWork
 from trading_bot.auth.policy import Permission, authorize
@@ -17,6 +19,7 @@ from trading_bot.auth.router import current_identity
 from trading_bot.auth.service import AuthIdentity
 
 router = APIRouter(prefix="/api/v1", tags=["sự cố và thí nghiệm"])
+html_router = APIRouter(tags=["admin web"], route_class=AdminHTMLRoute)
 
 
 def _get_sessions(request: Request) -> async_sessionmaker[AsyncSession]:
@@ -161,3 +164,57 @@ async def list_experiments(
             for item in records
         ]
     return {"experiments": items}
+
+
+@html_router.get(
+    "/admin/incidents",
+    response_class=HTMLResponse,
+    summary="Trang danh sách sự cố vận hành tài khoản",
+    dependencies=[permission_route(Permission.TRADE_READ)],
+)
+async def admin_incidents_page(
+    request: Request,
+    identity: Annotated[AuthIdentity, Depends(current_identity)],
+    status: Annotated[str | None, Query()] = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 100,
+) -> HTMLResponse:
+    _require_permission(identity, Permission.TRADE_READ)
+    selected_status = (status or "").strip().upper()
+    sessions = _get_sessions(request)
+    async with UnitOfWork(sessions, workspace_id=identity.principal.workspace_id) as unit:
+        stmt = select(AccountActivityIncidentRecord).where(
+            AccountActivityIncidentRecord.workspace_id == identity.principal.workspace_id
+        )
+        if selected_status in {"OPEN", "RESOLVED"}:
+            stmt = stmt.where(AccountActivityIncidentRecord.status == selected_status)
+        records = (
+            await unit.session.scalars(
+                stmt.order_by(AccountActivityIncidentRecord.created_at.desc()).limit(limit)
+            )
+        ).all()
+        incidents = [
+            {
+                "id": str(item.id),
+                "bot_id": str(item.bot_id),
+                "account_id": str(item.account_id),
+                "source": item.source,
+                "status": item.status,
+                "resolution_code": item.resolution_code,
+                "resolution_reason": item.resolution_reason,
+                "detected_at": item.detected_at.isoformat(),
+                "resolved_at": item.resolved_at.isoformat() if item.resolved_at else None,
+            }
+            for item in records
+        ]
+    response = _templates(request).TemplateResponse(
+        request,
+        "admin/incidents.html",
+        {
+            "identity": identity,
+            "csrf_token": await issue_admin_csrf_token(request),
+            "incidents": incidents,
+            "selected_status": selected_status if selected_status in {"OPEN", "RESOLVED"} else "",
+        },
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return response

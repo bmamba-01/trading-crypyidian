@@ -8139,6 +8139,18 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - Compose PostgreSQL E2E (`tests/e2e/test_paper_runtime_bootstrap.py`): **1 passed in 39.74s** (`0 skipped`). *(Lưu ý: `test_fx01_paper_exit_e2e.py` đang ghim assertion migration head cũ `a3c7e9f1b5d2` trong khi head hiện hành là `t3c4d5e6f7a8`.)*
 - **Còn mở:** Không cho `CRY-246`; chuyển `CRY-246` sang `Done`.
 
+### 147. Hoàn tất phần còn lại của CRY-273 (`[WP-04B/remaining-screens]`): Nâng cấp `/admin/audit` & Bổ sung `/admin/incidents` — 10/12/2026
+- **Phạm vi**: Bổ sung 2 màn hình còn thiếu bên cạnh `/admin/settings` & `/admin/secrets` (đã có từ `governance_web_router.py` trên `origin/dev`) và `/admin/members` (`CRY-506`):
+  - `GET /admin/audit` (`src/trading_bot/admin/audit_router.py`, `templates/admin/audit.html`): nâng cấp từ `admin_audit.html` sang `admin/base.html` + `/static/pages/ops.css`, hỗ trợ lọc theo hành động, nút `Xóa lọc`, nút `Xác minh chuỗi băm` (`?verify=1`) với `role="status"` / `role="alert"`.
+  - `GET /admin/incidents` (`src/trading_bot/admin/incidents_router.py`, `templates/admin/incidents.html`): tách `html_router` khỏi `router` có prefix `/api/v1` và gắn trực tiếp vào `src/trading_bot/app.py`, hiển thị bảng `AccountActivityIncidentRecord` cùng bộ lọc `OPEN` / `RESOLVED` + `Xóa lọc`.
+  - Cập nhật sidebar `src/trading_bot/templates/admin/base.html` bổ sung liên kết `Sự cố` (`/admin/incidents`) và `Nhật ký Audit` (`/admin/audit`).
+- **Bài học / bẫy đã xử lý**:
+  - `incidents_router.py` đặt `prefix="/api/v1"` trên `router` chính; nếu lồng `_html_router` vào `router` thì route HTML bị đẩy thành `/api/v1/admin/incidents` (404). Tách `html_router` riêng và include trực tiếp vào `app.py`.
+- **Kiểm chứng (`10/12/2026`)**:
+  - `uv run ruff format --check` & `uv run ruff check` trên 5 file Python sửa/tạo (`audit_router.py`, `incidents_router.py`, `app.py`, `test_cry273_remaining_screens.py`, `test_cry273_remaining_screens_playwright.py`): đạt.
+  - `uv run mypy src/trading_bot/admin/audit_router.py src/trading_bot/admin/incidents_router.py src/trading_bot/app.py`: `Success: no issues found in 3 source files`.
+  - `uv run pytest tests/unit/test_cry273_remaining_screens.py tests/e2e/test_cry273_remaining_screens_playwright.py tests/unit/test_cry273_governance_screens.py tests/e2e/test_cry273_governance_playwright.py tests/unit/test_sec18_route_policy.py -q`: **115 passed in 38.01s** (0 skipped).
+
 ### 2026-12-11 — CRY-238 [WP-01E/outbox-consumers]: Bảng chủ sở hữu outbox, archiver `paper.*`, retention an toàn & health lag
 
 - **Bối cảnh & Quyết định:**

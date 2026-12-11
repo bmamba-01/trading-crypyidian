@@ -1,0 +1,76 @@
+{% extends "admin/base.html" %}
+{% block title %}Sự cố vận hành · Crypidian{% endblock %}
+{% block heading %}Sự cố vận hành tài khoản{% endblock %}
+{% block head_extra %}
+  <link rel="stylesheet" href="/static/pages/ops.css">
+{% endblock %}
+
+{% block content %}
+  <div class="ops-page">
+    <section class="glass-card ops-card" aria-labelledby="incidents-filter-heading">
+      <h2 id="incidents-filter-heading">Bộ lọc sự cố</h2>
+      <p class="ops-muted">Theo dõi các sự cố bất thường về hoạt động tài khoản và đối soát trong không gian làm việc.</p>
+
+      <form method="get" action="/admin/incidents" class="ops-form" aria-label="Lọc sự cố">
+        <div class="ops-field">
+          <label for="incident-status">Trạng thái</label>
+          <select id="incident-status" name="status">
+            <option value="" {% if not selected_status %}selected{% endif %}>Tất cả</option>
+            <option value="OPEN" {% if selected_status == "OPEN" %}selected{% endif %}>Đang mở</option>
+            <option value="RESOLVED" {% if selected_status == "RESOLVED" %}selected{% endif %}>Đã xử lý</option>
+          </select>
+        </div>
+        <div class="ops-actions">
+          <button type="submit" class="btn btn-primary">Lọc sự cố</button>
+          {% if selected_status %}
+            <a class="btn btn-outline" href="/admin/incidents">Xóa lọc</a>
+          {% endif %}
+        </div>
+      </form>
+    </section>
+
+    <section class="glass-card ops-card" aria-labelledby="incidents-list-heading">
+      <h2 id="incidents-list-heading">Danh sách sự cố ({{ incidents | length }})</h2>
+      {% if incidents %}
+        <div class="table-responsive">
+          <table class="ops-table" aria-label="Danh sách sự cố vận hành">
+            <thead>
+              <tr>
+                <th scope="col">Phát hiện lúc</th>
+                <th scope="col">Trạng thái</th>
+                <th scope="col">Nguồn</th>
+                <th scope="col">Bot</th>
+                <th scope="col">Tài khoản</th>
+                <th scope="col">Xử lý</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for inc in incidents %}
+                <tr>
+                  <td>{{ inc.detected_at }}</td>
+                  <td>
+                    {% if inc.status == "OPEN" %}
+                      <span class="badge badge-danger" role="status">Đang mở</span>
+                    {% else %}
+                      <span class="badge badge-success">Đã xử lý</span>
+                    {% endif %}
+                  </td>
+                  <td><code>{{ inc.source }}</code></td>
+                  <td><a href="/admin/bots/{{ inc.bot_id }}"><code>{{ inc.bot_id[:8] }}</code></a></td>
+                  <td><code>{{ inc.account_id[:8] }}</code></td>
+                  <td>
+                    {% if inc.resolution_code %}<code>{{ inc.resolution_code }}</code>{% endif %}
+                    {% if inc.resolution_reason %}<div>{{ inc.resolution_reason }}</div>{% endif %}
+                    {% if not inc.resolution_code and not inc.resolution_reason %}—{% endif %}
+                  </td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% else %}
+        <div class="ops-empty" role="status"><p>Không có sự cố nào{% if selected_status %} khớp trạng thái đã chọn{% endif %}.</p></div>
+      {% endif %}
+    </section>
+  </div>
+{% endblock %}
