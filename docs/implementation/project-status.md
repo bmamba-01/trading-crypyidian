@@ -600,3 +600,7 @@ Bổ sung `src/trading_bot/telegram/webhook_registration.py` (`validate_telegram
 ### CRY-161 [WP-05D] — Schema & Parser tất định cho sự kiện news/macro catalyst nguồn S1 — 11/12/2026
 
 Tạo `src/trading_bot/domain/research/catalyst.py` (`MacroCatalystEvent`, `parse_catalyst_item`, `resolve_conflicting_catalysts`, `is_eligible_for_replay`, `apply_takedown_to_events`, `to_policy_metadata`): tách `event_at` khỏi `published/observed/available_at`, kiểm soát DST/timezone mơ hồ, offset, prompt injection, late correction, mâu thuẫn sự kiện và takedown. Kiểm chứng: `ruff` & `mypy` đạt, `pytest` (`test_cry161_catalyst_parser.py` + `test_*macro*.py`) **22 passed in 1.28s** (0 skipped).
+
+### CRY-165 [WP-05H] — As-of Research Context Provider cho DecisionSnapshot — 11/12/2026
+
+Tạo `src/trading_bot/application/research_context_provider.py` (`ResearchContextStatus`, `ResearchContextSnapshot`, `AsOfResearchContextProvider`, `evaluate_research_context_readiness`): cung cấp ngữ cảnh point-in-time cho `DecisionSnapshot` với lọc `available_at <= decision_time`, kiểm tra blackout window, phát hiện `REVOKED`/`UNKNOWN_LOW_COVERAGE`/`UNKNOWN_STALE` và fail-closed khi nguồn lỗi. Kiểm chứng: `ruff` & `mypy` đạt, `pytest` (`test_cry165_research_context_provider.py`, `test_cry161_catalyst_parser.py`) **6 passed in 0.11s** (0 skipped).

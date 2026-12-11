@@ -8223,3 +8223,13 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - `ruff format --check` & `ruff check`: đạt; `mypy src/trading_bot/domain/research/catalyst.py`: `Success: no issues found in 1 source file`.
   - `pytest tests/unit/test_cry161_catalyst_parser.py tests/unit/test_*macro*.py -q`: **22 passed in 1.28s** (0 skipped).
 - **Còn mở:** Không cho `CRY-161` (`WP-05D`); chuyển `CRY-161` sang `Done`.
+
+### 2026-12-11 — CRY-165 [WP-05H]: As-of Research Context Provider cho DecisionSnapshot (point-in-time)
+
+- **Bối cảnh & Quyết định:**
+  - `src/trading_bot/application/research_context_provider.py`: xây dựng `ResearchContextStatus` (`OK`, `UNKNOWN_LOW_COVERAGE`, `UNKNOWN_STALE`, `REVOKED`), `ResearchContextSnapshot` (chứa `macro_blackout`, `macro_evidence_ids`, `macro_evidence_available_at`, `macro_is_fresh`, `to_decision_snapshot_kwargs()`), `AsOfResearchContextProvider` (lọc `available_at <= decision_time`, loại `REJECTED_TAKEDOWN`, tính blackout window theo bán kính phút quanh `event_at`), và `evaluate_research_context_readiness`.
+  - Fail-closed nhất quán: nguồn research lỗi (`source_available=False`), có event bị takedown (`REVOKED`), độ phủ dưới ngưỡng (`UNKNOWN_LOW_COVERAGE`) hoặc dữ liệu quá hạn (`UNKNOWN_STALE`) đều trả trạng thái fail-closed với `macro_blackout=None`/`macro_is_fresh=False` và không sinh lệnh giao dịch trực tiếp.
+- **Kiểm chứng cuối:**
+  - `ruff format --check` & `ruff check`: đạt; `mypy src/trading_bot/application/research_context_provider.py`: `Success: no issues found in 1 source file`.
+  - `pytest tests/unit/test_cry165_research_context_provider.py tests/unit/test_cry161_catalyst_parser.py -v`: **6 passed in 0.11s** (0 skipped).
+- **Còn mở:** Không cho `CRY-165` (`WP-05H`); chuyển `CRY-165` sang `Done`.
