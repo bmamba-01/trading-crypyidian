@@ -102,6 +102,92 @@
   <span data-stale-text>Dữ liệu trên trang đã cũ.</span> <a href="/admin/bots/{{ bot.id }}">Tải lại trang</a>
 </p>
 
+<!-- Tiêu đề nổi bật + thao tác nhanh 1 chạm -->
+<section class="glass-card bot-hero" aria-label="Tóm tắt nhanh bot">
+  <div class="bot-hero__identity">
+    <div class="bot-hero__title-row">
+      <h1 class="bot-hero__title">{{ bot.name }}</h1>
+      {{ status_badge(bot.status) }}
+      <span class="badge badge-paper bot-badge">{{ bot.account_mode | label_vi }}</span>
+      {% if bot.entry_allowed %}<span class="badge badge-success bot-badge">Vào lệnh: Cho phép</span>{% else %}<span class="badge badge-danger bot-badge">Vào lệnh: Bị chặn</span>{% endif %}
+    </div>
+    <p class="bot-hero__sub">
+      <span>Sẵn sàng: <strong>{{ bot.readiness | label_vi }}</strong></span>
+      <span aria-hidden="true">·</span>
+      <span>Mở vị thế: <strong>{{ bot.entry_state | label_vi }}</strong></span>
+      {% if traded.symbols %}<span aria-hidden="true">·</span><span>{{ traded.symbols | length }} mã đã giao dịch</span>{% endif %}
+    </p>
+  </div>
+  <div class="bot-hero__actions">
+    <a class="btn btn-primary btn-sm" href="/admin/chart?bot_id={{ bot.id }}">{{ ico("chart") }}Mở Biểu đồ</a>
+    <a class="btn btn-secondary btn-sm" href="#bot-control-heading">{{ ico("power") }}Điều khiển</a>
+    <a class="btn btn-secondary btn-sm" href="#bot-config">{{ ico("config") }}Cấu hình</a>
+  </div>
+</section>
+
+<!-- Chỉ số hiệu năng 30 ngày (ưu tiên hiển thị ngay dưới tiêu đề): đọc từ ledger PAPER qua báo cáo bot; thiếu nguồn thì ghi rõ. -->
+<section class="trading-metrics-block bot-kpi" aria-labelledby="bot-kpi-heading">
+  <h2 id="bot-kpi-heading" class="visually-hidden">Chỉ số hiệu năng 30 ngày</h2>
+  {% if not trading_data_available %}
+  <p class="bot-notice" role="status" id="bot-trading-data-unavailable">
+    Chưa tải được số liệu giao dịch PAPER của bot này. Hãy kiểm tra quyền xem báo cáo hoặc thử lại sau.
+  </p>
+  {% endif %}
+  <div class="bot-kpi-grid">
+    <div class="kpi-card kpi-card--h kpi-card--hero">
+      <span class="kpi-icon kpi-icon--green" aria-hidden="true">{{ ico("pnl") }}</span>
+      <div class="kpi-body">
+        <span class="kpi-value" id="kpi-net-pnl">{% if metrics and metrics.net_pnl is not none %}{{ money(metrics.net_pnl, quote, signed=true) }}{% else %}<span class="kpi-value--empty">Chưa có dữ liệu</span>{% endif %}</span>
+        <span class="kpi-label">{{ help_term("net_pnl", "Lãi/lỗ ròng") }}</span>
+      </div>
+    </div>
+    <div class="kpi-card kpi-card--h kpi-card--hero">
+      <span class="kpi-icon kpi-icon--blue" aria-hidden="true">{{ ico("winrate") }}</span>
+      <div class="kpi-body">
+        <span class="kpi-value" id="kpi-win-rate">{% if metrics and metrics.win_rate_percent is not none %}{{ metrics.win_rate_percent | number2_vi }}%{% else %}<span class="kpi-value--empty">Chưa có dữ liệu</span>{% endif %}</span>
+        <span class="kpi-label">{{ help_term("win_rate_percent", "Tỷ lệ thắng") }}</span>
+      </div>
+    </div>
+    <div class="kpi-card kpi-card--h kpi-card--hero">
+      <span class="kpi-icon kpi-icon--violet" aria-hidden="true">{{ ico("factor") }}</span>
+      <div class="kpi-body">
+        <span class="kpi-value" id="kpi-profit-factor">{% if metrics and metrics.profit_factor is not none %}{{ metrics.profit_factor | number2_vi }}{% else %}<span class="kpi-value--empty">Không xác định</span>{% endif %}</span>
+        <span class="kpi-label">{{ help_term("profit_factor", "Profit Factor") }}</span>
+      </div>
+    </div>
+    <div class="kpi-card kpi-card--h kpi-card--hero">
+      <span class="kpi-icon kpi-icon--amber" aria-hidden="true">{{ ico("drawdown") }}</span>
+      <div class="kpi-body">
+        <span class="kpi-value" id="kpi-max-drawdown">{% if metrics and metrics.max_drawdown is not none %}{{ money(metrics.max_drawdown, quote) }}{% else %}<span class="kpi-value--empty">Chưa có dữ liệu</span>{% endif %}</span>
+        <span class="kpi-label">{{ help_term("max_drawdown", "Max Drawdown") }}</span>
+      </div>
+    </div>
+    <div class="kpi-card kpi-card--h">
+      <span class="kpi-icon kpi-icon--blue" aria-hidden="true">{{ ico("open") }}</span>
+      <div class="kpi-body">
+        <span class="kpi-value" id="kpi-open-positions">{% if metrics %}{{ metrics.open_positions_count }}{% else %}—{% endif %}</span>
+        <span class="kpi-label">{{ help_term("open_positions_count", "Vị thế đang mở") }}</span>
+      </div>
+    </div>
+    <div class="kpi-card kpi-card--h">
+      <span class="kpi-icon kpi-icon--green" aria-hidden="true">{{ ico("count") }}</span>
+      <div class="kpi-body">
+        <span class="kpi-value" id="kpi-closed-trades">{% if metrics %}{{ metrics.closed_trade_count }}{% else %}—{% endif %}</span>
+        <span class="kpi-label">Lệnh đã đóng</span>
+      </div>
+    </div>
+  </div>
+  <dl class="kv-grid bot-kpi-extra">
+    <div class="kv"><dt>{{ ico("pnl") }}{{ help_term("expectancy_per_trade", "Kỳ vọng ròng mỗi lệnh") }}</dt><dd id="kpi-expectancy">{% if metrics and metrics.expectancy_per_trade is not none %}{{ money(metrics.expectancy_per_trade, quote, signed=true) }}{% else %}<span class="value-muted">Chưa có dữ liệu</span>{% endif %}</dd></div>
+    <div class="kv"><dt>{{ ico("asset") }}Tài sản định giá</dt><dd>{% if quote %}{{ quote }}{% if metrics.other_quote_assets %} <span class="value-muted">(+{{ metrics.other_quote_assets | length }} tài sản khác trong báo cáo)</span>{% endif %}{% else %}<span class="value-muted">Chưa có dữ liệu</span>{% endif %}</dd></div>
+    <div class="kv"><dt>{{ ico("time") }}Nguồn</dt><dd>Ledger PAPER · 30 ngày</dd></div>
+  </dl>
+  <details class="bot-help-disclosure">
+    <summary>Ghi chú cách tính chỉ số &amp; báo cáo đầy đủ</summary>
+    <p class="bot-footnote">Max Drawdown chỉ tính PnL đã thực hiện. Số tiền làm tròn 2 chữ số để hiển thị; rê chuột lên số để xem giá trị gốc. <a href="/admin/reports">Xem báo cáo đầy đủ</a></p>
+  </details>
+</section>
+
 <!-- Trạng thái vận hành: hàng nhãn–giá trị, đọc từ BotOperationsService. -->
 <section class="glass-card bot-overview" aria-labelledby="bot-overview-heading">
   <div class="bot-overview__head">
@@ -149,66 +235,6 @@
   {% endif %}
 </section>
 {% endif %}
-
-<!-- Chỉ số hiệu năng 30 ngày: đọc từ ledger PAPER qua báo cáo bot; thiếu nguồn thì ghi rõ. -->
-<section class="trading-metrics-block bot-kpi" aria-labelledby="bot-kpi-heading">
-  <h2 id="bot-kpi-heading" class="visually-hidden">Chỉ số hiệu năng 30 ngày</h2>
-  {% if not trading_data_available %}
-  <p class="bot-notice" role="status" id="bot-trading-data-unavailable">
-    Chưa tải được số liệu giao dịch PAPER của bot này. Hãy kiểm tra quyền xem báo cáo hoặc thử lại sau.
-  </p>
-  {% endif %}
-  <div class="bot-kpi-grid">
-    <div class="kpi-card kpi-card--h">
-      <span class="kpi-icon kpi-icon--green" aria-hidden="true">{{ ico("pnl") }}</span>
-      <div class="kpi-body">
-        <span class="kpi-value" id="kpi-net-pnl">{% if metrics and metrics.net_pnl is not none %}{{ money(metrics.net_pnl, quote, signed=true) }}{% else %}<span class="kpi-value--empty">Chưa có dữ liệu</span>{% endif %}</span>
-        <span class="kpi-label">{{ help_term("net_pnl", "Lãi/lỗ ròng") }}</span>
-      </div>
-    </div>
-    <div class="kpi-card kpi-card--h">
-      <span class="kpi-icon kpi-icon--blue" aria-hidden="true">{{ ico("winrate") }}</span>
-      <div class="kpi-body">
-        <span class="kpi-value" id="kpi-win-rate">{% if metrics and metrics.win_rate_percent is not none %}{{ metrics.win_rate_percent | number2_vi }}%{% else %}<span class="kpi-value--empty">Chưa có dữ liệu</span>{% endif %}</span>
-        <span class="kpi-label">{{ help_term("win_rate_percent", "Tỷ lệ thắng") }}</span>
-      </div>
-    </div>
-    <div class="kpi-card kpi-card--h">
-      <span class="kpi-icon kpi-icon--violet" aria-hidden="true">{{ ico("factor") }}</span>
-      <div class="kpi-body">
-        <span class="kpi-value" id="kpi-profit-factor">{% if metrics and metrics.profit_factor is not none %}{{ metrics.profit_factor | number2_vi }}{% else %}<span class="kpi-value--empty">Không xác định</span>{% endif %}</span>
-        <span class="kpi-label">{{ help_term("profit_factor", "Profit Factor") }}</span>
-      </div>
-    </div>
-    <div class="kpi-card kpi-card--h">
-      <span class="kpi-icon kpi-icon--amber" aria-hidden="true">{{ ico("drawdown") }}</span>
-      <div class="kpi-body">
-        <span class="kpi-value" id="kpi-max-drawdown">{% if metrics and metrics.max_drawdown is not none %}{{ money(metrics.max_drawdown, quote) }}{% else %}<span class="kpi-value--empty">Chưa có dữ liệu</span>{% endif %}</span>
-        <span class="kpi-label">{{ help_term("max_drawdown", "Max Drawdown") }}</span>
-      </div>
-    </div>
-    <div class="kpi-card kpi-card--h">
-      <span class="kpi-icon kpi-icon--blue" aria-hidden="true">{{ ico("open") }}</span>
-      <div class="kpi-body">
-        <span class="kpi-value" id="kpi-open-positions">{% if metrics %}{{ metrics.open_positions_count }}{% else %}—{% endif %}</span>
-        <span class="kpi-label">{{ help_term("open_positions_count", "Vị thế đang mở") }}</span>
-      </div>
-    </div>
-    <div class="kpi-card kpi-card--h">
-      <span class="kpi-icon kpi-icon--green" aria-hidden="true">{{ ico("count") }}</span>
-      <div class="kpi-body">
-        <span class="kpi-value" id="kpi-closed-trades">{% if metrics %}{{ metrics.closed_trade_count }}{% else %}—{% endif %}</span>
-        <span class="kpi-label">Lệnh đã đóng</span>
-      </div>
-    </div>
-  </div>
-  <dl class="kv-grid bot-kpi-extra">
-    <div class="kv"><dt>{{ ico("pnl") }}{{ help_term("expectancy_per_trade", "Kỳ vọng ròng mỗi lệnh") }}</dt><dd id="kpi-expectancy">{% if metrics and metrics.expectancy_per_trade is not none %}{{ money(metrics.expectancy_per_trade, quote, signed=true) }}{% else %}<span class="value-muted">Chưa có dữ liệu</span>{% endif %}</dd></div>
-    <div class="kv"><dt>{{ ico("asset") }}Tài sản định giá</dt><dd>{% if quote %}{{ quote }}{% if metrics.other_quote_assets %} <span class="value-muted">(+{{ metrics.other_quote_assets | length }} tài sản khác trong báo cáo)</span>{% endif %}{% else %}<span class="value-muted">Chưa có dữ liệu</span>{% endif %}</dd></div>
-    <div class="kv"><dt>{{ ico("time") }}Nguồn</dt><dd>Ledger PAPER · 30 ngày</dd></div>
-  </dl>
-  <p class="bot-footnote">Max Drawdown chỉ tính PnL đã thực hiện. Số tiền làm tròn 2 chữ số để hiển thị; rê chuột lên số để xem giá trị gốc. <a href="/admin/reports">Xem báo cáo đầy đủ</a></p>
-</section>
 
 <!-- Giao dịch PAPER: biểu đồ, vị thế mở, lịch sử lệnh trong tab để trang gọn. -->
 <section class="bot-trading" aria-labelledby="bot-trading-heading">

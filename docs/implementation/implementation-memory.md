@@ -2,6 +2,16 @@
 
 Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗi vòng phải đọc toàn bộ phần liên quan; sau vòng phải ghi nhật ký, rồi đọc lại mục vừa ghi để xác minh. Lưu quyết định, lỗi và bài học có ích cho vòng sau; không ghi secret, credential, dữ liệu cá nhân hoặc thông tin tài khoản sàn.
 
+## 2026-12-12 — Revamp giao diện `/admin/bots` & `/admin/bots/{id}`: lọc trạng thái, Hero bar & cụm KPI trọng tâm
+
+- **Thay đổi:**
+  - `src/trading_bot/templates/admin/bots.html`: thêm thanh chip lọc trạng thái (`Tất cả`, `Đang bật`, `Đã tắt`) theo `data-bot-status`, cùng viền nhấn trái xanh cho bot `ENABLED`.
+  - `src/trading_bot/templates/admin/bot_detail.html`: thêm Hero bar (`bot-hero`) với tên bot, badge trạng thái và 3 nút thao tác nhanh (`Mở Biểu đồ`, `Điều khiển`, `Cấu hình`); đưa cụm KPI hiệu năng (`bot-kpi`, 4 chỉ số trọng tâm `kpi-card--hero`) lên đầu trang ngay dưới Hero bar; thu gọn chú thích dài vào `<details class="bot-help-disclosure">`; giữ nguyên toàn bộ ID và cấu trúc tab vận hành cũ.
+  - `src/trading_bot/static/pages/bots.css`: bổ sung style `.bot-filter-bar`, `.bot-filter-chip`, `.bot-hero`, `.kpi-card--hero`, `.bot-help-disclosure`.
+  - `tests/unit/test_admin_bot_pages_ui_kit.py`: bổ sung assertion kiểm tra filter chip, Hero bar, liên kết biểu đồ và thứ tự hiển thị KPI trước phần chi tiết vận hành.
+- **Kiểm chứng:** `pytest tests/unit/test_admin_bot_pages_ui_kit.py tests/unit/test_admin_bots_api.py tests/unit/test_dark_mode_theme_sync.py -v` → **37 passed in 7.47s, 0 skipped**; `ruff format --check` và `ruff check` sạch lỗi. Ghi chú: 3 test cũ trong `test_bot_detail_trading_revamp.py` / `test_admin_bot_exit_override_playwright.py` lỗi do mock stub `StubReportingService`/`MockRevampReportingService` trên `dev` chưa cập nhật `count_open_trades`/`get_latest_signal`.
+
+
 ## 2026-12-12 — Revamp giao diện `/admin/chart`: tối giản lớp mặc định & tự động tải lại khi đổi Bot/Mã
 
 - **Thay đổi:**

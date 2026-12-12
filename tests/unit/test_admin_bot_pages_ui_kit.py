@@ -43,6 +43,10 @@ def test_bot_list_renders_scoped_summary_table_and_page_stylesheet() -> None:
     assert f'href="/admin/bots/{BOT_ID}"' in html
     assert f'data-dialog-open="bot-detail-{BOT_ID}"' in html
     assert f'<dialog id="bot-detail-{BOT_ID}"' in html
+    assert "data-bot-status-filter" in html
+    assert 'data-bot-filter="ENABLED"' in html
+    assert 'data-bot-status="ENABLED"' in html
+    assert 'class="bot-table__row is-enabled"' in html
     assert 'href="/admin/bots/new"' in html
     # Bot thật không có trường symbol: không được hiển thị mã cặp mặc định.
     assert "BTCUSDT" not in html
@@ -88,6 +92,16 @@ def test_bot_detail_status_tone_follows_machine_code_and_no_fabricated_symbol() 
     # Danh mục coin trong các ô chọn (bộ lọc, cấu hình) là lựa chọn, không phải mã của bot.
     assert "BTCUSDT" not in re.sub(r"<select\b.*?</select>", "", html, flags=re.S)
     assert 'class="kv kv--wide"' in html
+    assert 'class="glass-card bot-hero"' in html
+    assert f'href="/admin/chart?bot_id={BOT_ID}"' in html
+    assert "kpi-card--hero" in html
+    assert 'class="bot-help-disclosure"' in html
+    assert html.index('class="glass-card bot-hero"') < html.index(
+        'class="trading-metrics-block bot-kpi"'
+    )
+    assert html.index('class="trading-metrics-block bot-kpi"') < html.index(
+        'id="bot-overview-heading"'
+    )
     # Hàng nhãn–giá trị giữ nguyên chữ mà E2E Compose dựa vào.
     assert ">Đã bật / Đang hoạt động / Mô phỏng</dd>" in html
     assert 'id="bot-state-summary"' in html
