@@ -8376,3 +8376,13 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - Thêm `tests/unit/test_admin_all_pages_param_matrix.py` kiểm thử ma trận query rỗng, đầy đủ filter và lỗi `422` cho `/admin/reports/export.csv`, `/admin/chart`, `/admin/scanner`, `/admin/calendar`, `/admin/ai-analyses`, `/admin/signal-outcomes`, `/admin/strategy-cards`, `/admin/strategy-cards/{card_id}/microscope`, `/admin/backtests`, `/admin/learning/models`.
   - `ruff format --check` & `ruff check`: đạt; `mypy` (3 file `learning_model_registry_page_router.py`, `backtest_replay_router.py`, `market_chart.py`): `Success: no issues found in 3 source files`.
   - `uv run pytest -q tests/unit/test_admin_all_pages_param_matrix.py tests/unit/test_admin_reports_page_layout.py tests/unit/test_admin_market_chart.py tests/unit/test_admin_web_views.py tests/unit/test_cry371_report_filters_comparison.py tests/unit/test_sec18_route_policy.py tests/e2e/test_cry371_reports_filters_playwright.py tests/e2e/test_admin_market_chart_playwright.py tests/e2e/test_wp06_learning_registry_scoring_playwright.py`: **196 passed in 104.69s** (0 skipped).
+
+### 2026-12-12 — Tối ưu truy vấn `decision` trên `/admin/live` (từ 35.5s timeout xuống ~133ms)
+
+- **Bối cảnh & Quyết định:**
+  - Trên DB thực tế `crypidian-review-postgres-1` (`~90k` dòng `bot_decision`, `~14k` dòng `shared_signal_evidence`), câu `_EVENT_QUERIES["decision"]` trong `src/trading_bot/adapters/database/repositories/live_monitor.py` thực hiện `LEFT JOIN shared_signal_evidence` trước khi `LIMIT 60`, khiến RLS `SubPlan 1` của `shared_signal_evidence` quét lại `bot_decision` hàng trăm lần (`~35.5s` → `QueryCanceled` / `IdleInTransactionSessionTimeout`) và làm `/admin/live` kẹt ở trạng thái `Đang tải…`.
+  - Đã bọc truy vấn `bot_decision` kèm `{window}` (`LIMIT`) thành subquery trước khi `LEFT JOIN shared_signal_evidence` và bổ sung chỉ mục `ix_bot_decision_ws_evidence` trên `(workspace_id, evidence_id)` trong `crypidian-review-postgres-1`. `EXPLAIN ANALYZE` giảm còn **133.268 ms**.
+- **Kiểm chứng cuối:**
+  - `ruff format --check` & `ruff check`: đạt; `mypy --follow-imports=silent src/trading_bot/adapters/database/repositories/live_monitor.py`: `Success: no issues found in 1 source file`.
+  - `pytest tests/unit/test_admin_live_monitor_router.py tests/unit/test_live_monitor_domain.py tests/unit/test_live_monitor_service.py -v`: **35 passed** (0 skipped).
+- **Còn mở:** Không.
