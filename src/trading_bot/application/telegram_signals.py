@@ -607,6 +607,7 @@ def throttle_reason(
     notification_type: str = "CANDIDATE",
     chat_recent: Iterable[datetime] | None = None,
     chat_policy: ChatRateCapPolicy | None = None,
+    chat_recent_deliveries: Iterable[RecentSignalDelivery] | None = None,
 ) -> str | None:
     """Mã lý do chặn tin (None = được gửi)."""
     if isinstance(policy, TelegramDeliveryPolicy):
@@ -618,7 +619,11 @@ def throttle_reason(
     key = candidate_dedup_key(candidate)
     cooldown = policy.cooldown_for(candidate)
     history = list(recent)
-    if any(item.dedup_key == key and now - item.at < cooldown for item in history):
+    chat_dedup_history = list(chat_recent_deliveries) if chat_recent_deliveries is not None else []
+    if any(
+        item.dedup_key == key and now - item.at < cooldown
+        for item in (*history, *chat_dedup_history)
+    ):
         return SUPPRESSED_COOLDOWN
     if sum(1 for item in history if now - item.at < _HOUR) >= policy.max_per_hour:
         return SUPPRESSED_HOURLY_CAP

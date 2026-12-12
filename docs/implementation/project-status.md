@@ -608,3 +608,7 @@ Tạo `src/trading_bot/application/research_context_provider.py` (`ResearchConte
 ### CRY-42 [PF-1] — Phân bổ rủi ro giữa các chiến lược (Risk Parity / trần CVaR) — 11/12/2026
 
 Tạo `src/trading_bot/domain/portfolio/strategy_allocation.py` (`StrategyReturnSeries`, `AllocationConstraints`, `PortfolioAllocationResult`, `build_return_series_from_walkforward`, `allocate_strategy_risk_parity`) và cập nhật `docs/research/glossary-vi.md`: giải Equal Risk Contribution cổ điển giữa các chiến lược (H01/H03/H06), tích hợp nguồn lợi suất BT-1, trần nhóm tương quan RISK-1 và trần Historical CVaR có dự trữ tiền mặt fail-closed. Kiểm chứng: `ruff` & `mypy` đạt, `pytest` (`test_cry42_strategy_allocation.py`, `test_risk1_correlation_group_cap.py`) **17 passed in 0.75s** (0 skipped).
+
+### Chống gửi trùng tín hiệu Telegram liên-bot — 12/12/2026
+
+Nâng cấp `throttle_reason` (`src/trading_bot/application/telegram_signals.py`) và `_throttle_reason` (`src/trading_bot/adapters/database/repositories/telegram_signals.py`) để chống gửi trùng theo cùng `telegram_chat_id` trên nhiều bot/subscription khác nhau (`SUPPRESSED_COOLDOWN`), khóa advisory theo `(workspace_id, chat_id)` và thêm `tests/unit/test_telegram_signals_cross_bot_dedup.py`. Kiểm chứng: `ruff` & `mypy` đạt, `pytest tests/unit/test_telegram_*.py -q` **349 passed in 26.52s** (0 skipped).
