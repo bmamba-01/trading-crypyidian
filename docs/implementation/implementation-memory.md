@@ -8396,3 +8396,17 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - `uv run alembic heads` → `2a9c4e7f1b03 (head)`; đã chạy `alembic upgrade head` thành công trên `crypidian-review-postgres-1`.
   - `ruff format --check` & `ruff check`: đạt; `mypy` (`bot_reports.py`, `market_entities.py`): `Success: no issues found in 2 source files`.
   - `uv run pytest -q tests/unit/test_bot_reporting.py tests/unit/test_admin_market_chart.py tests/unit/test_admin_all_pages_param_matrix.py tests/e2e/test_admin_market_chart_playwright.py`: **124 passed in 48.81s** (0 skipped).
+
+### 2026-12-12 — Cấp quyền SELECT & tối ưu InitPlan RLS cho `/admin/chart` và các bảng báo cáo (`3b8d5f2a9c14`)
+
+- **Triệu chứng & Nguyên nhân gốc:** Trang `/admin/chart` trả lỗi 500 `InsufficientPrivilege` (`permission denied for table macro_calendar_fetch`) dưới role `crypidian_admin_report_reader`. Rà soát toàn bộ 15 bảng được `BotReportRepository` truy vấn và 21 policy RLS của `crypidian_admin_report_reader` cho thấy:
+  - 2 bảng `macro_calendar_fetch` và `market_liquidation` thiếu `GRANT SELECT` + RLS policy cho `crypidian_admin_report_reader`.
+  - 6 bảng workspace-scoped (`ingestion_gap`, `market_instrument`, `market_live_quote`, `market_mark_price`, `analyst_run`, `run_report`) gọi `wp06_admin_report_reader_can_read_workspace(workspace_id)` / `_can_read_workspace_page(workspace_id)` theo từng dòng thay vì dùng **InitPlan** `(SELECT NULLIF(current_setting('app.workspace_id', true), '')::uuid)`.
+  - 11 bảng bot-scoped (`bot_decision`, `bot_runtime_state`, `fill`, `order_intent`, `paper_account_seed`, `position_event`, `proposal_backtest`, `risk_reservation`, `trade`, `trade_cost`, `trade_plan`) chưa có bộ lọc `workspace_id = _WS_INITPLAN` trước hàm `wp06_admin_report_reader_can_access(workspace_id, bot_id)`.
+- **Thay đổi đã triển khai:**
+  - `migrations/versions/3b8d5f2a9c14_wp06_admin_report_reader_rls_initplan_and_grants.py` (`down_revision = "2a9c4e7f1b03"`): cấp `GRANT SELECT`, bật RLS và tạo policy InitPlan cho `macro_calendar_fetch` & `market_liquidation`; cập nhật policy InitPlan cho 6 bảng workspace-scoped và thêm tiền lọc `workspace_id = _WS_INITPLAN` cho 11 bảng bot-scoped (kèm `downgrade()` hoàn tác đầy đủ).
+  - `tests/e2e/test_admin_report_reader_rls_and_chart_e2e.py`: PostgreSQL Compose E2E kiểm chứng `alembic upgrade head`, `alembic check`, `alembic downgrade -2`, `alembic upgrade head`, `has_any_column_privilege(..., 'SELECT')` đủ 15/15 bảng report, và truy vấn thực tế qua `BotReportRepository` dưới role `crypidian_admin_report_reader`.
+- **Kiểm chứng:**
+  - `uv run ruff format --check` và `uv run ruff check` trên migration và test E2E mới: đạt.
+  - `uv run pytest tests/e2e/test_admin_report_reader_rls_and_chart_e2e.py tests/unit/test_bot_reporting.py tests/unit/test_admin_market_chart.py -q`: **118 passed in 35.18s**, 0 skipped.
+  - Khởi động lại `crypidian-review-admin-web-1` (`docker compose -p crypidian-review up -d --no-deps admin-web`): `http://127.0.0.1:8000/health/live` trả HTTP **200**.
