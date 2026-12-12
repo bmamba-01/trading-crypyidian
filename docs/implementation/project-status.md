@@ -630,3 +630,7 @@ Owner đã chốt `account_id` (lưu ở cấu hình/secret ngoài Git, không l
 ### Đồng bộ Dark Mode (`data-bs-theme` & Bootstrap overrides) — 12/12/2026
 
 Cập nhật `src/trading_bot/static/theme-init.js`, `src/trading_bot/static/theme-toggle.js` và `src/trading_bot/static/admin.css` để đồng bộ `data-bs-theme` và khắc phục tương phản Dark Mode cho trang `/admin/approvals` (SEC-21) cùng mọi thành phần Bootstrap 5. Kiểm chứng: `ruff` đạt, `pytest tests/unit/test_dark_mode_theme_sync.py -v` **2 passed** (0 skipped).
+
+### Sửa giao diện chọn bot & lỗi 503 scope rỗng trên `/admin/live` — 12/12/2026
+
+Sửa `src/trading_bot/static/pages/filters.css`, `src/trading_bot/static/admin.css`, `src/trading_bot/application/live_monitor.py` và mở rộng `tests/e2e/test_admin_live_monitor_playwright.py` cho tất cả lựa chọn và tham số của `/admin/live`. Kiểm chứng: `ruff` & `mypy --follow-imports=silent` đạt, `pytest` (unit + Playwright E2E 3 viewport) **37 passed in 189.89s** (0 skipped).

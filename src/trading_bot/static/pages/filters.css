@@ -15,7 +15,7 @@
   min-width: 0;
 }
 .admin-filter > label { color: var(--text-muted, #94a3b8); font-size: var(--fs-xs, 0.78rem); }
-.admin-filter :is(select, input:not([type="hidden"])) {
+.admin-filter :is(select, input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"])) {
   width: 100%;
   min-width: 0;
   min-height: 44px;
