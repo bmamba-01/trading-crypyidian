@@ -586,14 +586,13 @@ class TelegramSignalRepository:
                 )
             )
         )
-        if chat_rate_cap is not None:
-            await self._session.execute(
-                select(
-                    func.pg_advisory_xact_lock(
-                        func.hashtextextended(f"telegram-chat-throttle:{workspace_id}:{chat_id}", 0)
-                    )
+        await self._session.execute(
+            select(
+                func.pg_advisory_xact_lock(
+                    func.hashtextextended(f"telegram-chat-throttle:{workspace_id}:{chat_id}", 0)
                 )
             )
+        )
         since = now - policy.lookback
         rows = await self._session.execute(
             select(
@@ -633,6 +632,54 @@ class TelegramSignalRepository:
                 continue
             at = sent_at if status == "SENT" and isinstance(sent_at, datetime) else now
             recent.append(RecentSignalDelivery(key, at))
+
+        cooldown_since = now - policy.cooldown_for(candidate)
+        chat_rows = await self._session.execute(
+            select(
+                TelegramSignalDelivery.status,
+                TelegramSignalDelivery.sent_at,
+                BotDecisionRecord.payload,
+            )
+            .join(
+                TelegramSignalSubscription,
+                and_(
+                    TelegramSignalSubscription.workspace_id == TelegramSignalDelivery.workspace_id,
+                    TelegramSignalSubscription.id == TelegramSignalDelivery.subscription_id,
+                ),
+            )
+            .join(
+                BotDecisionRecord,
+                and_(
+                    BotDecisionRecord.workspace_id == TelegramSignalDelivery.workspace_id,
+                    BotDecisionRecord.id == TelegramSignalDelivery.decision_id,
+                    BotDecisionRecord.bot_id == TelegramSignalDelivery.bot_id,
+                ),
+            )
+            .where(
+                TelegramSignalDelivery.workspace_id == workspace_id,
+                TelegramSignalSubscription.telegram_chat_id == chat_id,
+                TelegramSignalDelivery.subscription_id != delivery.subscription_id,
+                TelegramSignalDelivery.id != delivery.id,
+                or_(
+                    and_(
+                        TelegramSignalDelivery.status == "SENT",
+                        TelegramSignalDelivery.sent_at >= cooldown_since,
+                    ),
+                    and_(
+                        TelegramSignalDelivery.status == "PROCESSING",
+                        TelegramSignalDelivery.lease_expires_at > now,
+                    ),
+                ),
+            )
+        )
+        chat_recent_deliveries: list[RecentSignalDelivery] = []
+        for status, sent_at, payload in chat_rows:
+            key = _payload_dedup_key(payload)
+            if key is None:
+                continue
+            at = sent_at if status == "SENT" and isinstance(sent_at, datetime) else now
+            chat_recent_deliveries.append(RecentSignalDelivery(key, at))
+
         chat_recent = (
             list(chat_recent_by_chat.get(chat_id, ()))
             if chat_rate_cap is not None and chat_recent_by_chat is not None
@@ -645,6 +692,7 @@ class TelegramSignalRepository:
             policy=policy,
             chat_recent=chat_recent,
             chat_policy=chat_rate_cap,
+            chat_recent_deliveries=chat_recent_deliveries,
         )
 
     async def mark_sent(

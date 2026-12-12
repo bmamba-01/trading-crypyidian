@@ -8244,3 +8244,13 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - `ruff format --check` & `ruff check`: đạt; `mypy src/trading_bot/domain/portfolio/strategy_allocation.py`: `Success: no issues found in 1 source file`.
   - `pytest tests/unit/test_cry42_strategy_allocation.py tests/unit/test_risk1_correlation_group_cap.py -v`: **17 passed in 0.75s** (0 skipped).
 - **Còn mở:** Không cho `CRY-42` (`PF-1`); chuyển `CRY-42` sang `Done`.
+
+### 2026-12-12 — Chống gửi trùng tín hiệu Telegram liên-bot & rà soát chất lượng PAPER H03
+
+- **Bối cảnh & Quyết định:**
+  - Qua phân tích `signal_outcome` & `telegram_signal_delivery` (10–12/12/2026) trong `crypidian-review-postgres-1`: toàn bộ tín hiệu đến từ một mình `H03` (`h03-v3-*`), trong đó `H03 15m long` (chỉ 2 điều kiện Donchian + volume > median, thiếu HTF/ADX) thua `33/52` (`-12.316R`), và nhiều bot `H03` trùng khung (`T02`, `T06`, `T09`) bắn lặp cùng 1 kèo về cùng `chat_id` vì `throttle_reason` mới chỉ kiểm tra trùng theo từng `subscription_id`.
+  - Cập nhật `src/trading_bot/application/telegram_signals.py` (`throttle_reason` nhận thêm `chat_recent_deliveries`) và `src/trading_bot/adapters/database/repositories/telegram_signals.py` (`_throttle_reason` luôn khóa advisory theo `(workspace_id, chat_id)` và truy vấn `TelegramSignalDelivery` của các subscription khác cùng `telegram_chat_id` trong cửa sổ cooldown để chặn trùng liên-bot bằng `SUPPRESSED_COOLDOWN`).
+- **Kiểm chứng cuối:**
+  - `ruff format` & `ruff check`: đạt; `mypy` trên 2 file sửa: `Success: no issues found in 2 source files`.
+  - `pytest tests/unit/test_telegram_*.py -q`: **349 passed in 26.52s** (0 skipped).
+- **Còn mở:** Dọn trùng các bot `H03 15m` và siết cấu hình watchlist/release trong DB `crypidian-review`.
