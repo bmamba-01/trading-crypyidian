@@ -7,7 +7,7 @@ ghi tạo một ``audit_event`` (before/after hash) trong **cùng** transaction 
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -17,9 +17,23 @@ from trading_bot.adapters.database.repositories.economic_calendar import (
     EconomicCalendarRepository,
     event_dict,
 )
+from trading_bot.application.macro_calendar_state import load_macro_fetches
 from trading_bot.application.outbox import UnitOfWork
 from trading_bot.auth.policy import Permission, Principal, authorize
 from trading_bot.domain.market.economic_calendar import EconomicEventInput
+from trading_bot.domain.research.macro_calendar import (
+    BEA_SOURCE_ID,
+    FOMC_SOURCE_ID,
+    MACRO_SOURCE_IDS,
+    MAX_FETCH_AGE,
+    PFEI_SOURCE_ID,
+)
+
+_MACRO_SOURCE_LABELS = {
+    FOMC_SOURCE_ID: "FED / FOMC (Lãi suất Mỹ)",
+    BEA_SOURCE_ID: "BEA (GDP & PCE Mỹ)",
+    PFEI_SOURCE_ID: "OMB PFEI (CPI, Việc làm, PPI, Bán lẻ)",
+}
 
 
 class EconomicCalendarError(Exception):
@@ -59,6 +73,69 @@ class EconomicCalendarService:
                 workspace_id=principal.workspace_id, start=start, end=end
             )
         return events
+
+    async def list_macro_calendar(
+        self,
+        principal: Principal,
+        *,
+        start: datetime,
+        end: datetime,
+        as_of: datetime | None = None,
+    ) -> dict[str, Any]:
+        """Đọc lịch vĩ mô tự động (FOMC, BEA, PFEI) đã lưu trong ``macro_calendar_fetch``."""
+        self._require(principal, Permission.WORKSPACE_READ)
+        now = as_of or datetime.now(UTC)
+        async with self._unit_of_work(
+            self._sessions,
+            workspace_id=principal.workspace_id,
+            actor_membership_id=principal.membership_id,
+            snapshot_read_only=True,
+        ) as unit:
+            fetches = await load_macro_fetches(
+                unit.session, workspace_id=principal.workspace_id, as_of=now
+            )
+        by_source = {fetch.source_id: fetch for fetch in fetches}
+        sources: list[dict[str, Any]] = []
+        events: list[dict[str, Any]] = []
+        for source_id in MACRO_SOURCE_IDS:
+            fetch = by_source.get(source_id)
+            label = _MACRO_SOURCE_LABELS.get(source_id, source_id)
+            if fetch is None:
+                sources.append(
+                    {
+                        "source_id": source_id,
+                        "label": label,
+                        "status": "missing",
+                        "fetched_at": None,
+                        "event_count": 0,
+                    }
+                )
+                continue
+            is_fresh = (now - fetch.fetched_at) <= MAX_FETCH_AGE
+            sources.append(
+                {
+                    "source_id": source_id,
+                    "label": label,
+                    "status": "fresh" if is_fresh else "stale",
+                    "fetched_at": fetch.fetched_at.astimezone(UTC).isoformat(),
+                    "event_count": len(fetch.events),
+                }
+            )
+            for item in fetch.events:
+                if start <= item.scheduled_at <= end:
+                    events.append(
+                        {
+                            "source_id": source_id,
+                            "source_label": label,
+                            "key": item.key,
+                            "title": item.title,
+                            "region": "US",
+                            "impact": "HIGH" if item.high_impact else "MEDIUM",
+                            "event_at": item.scheduled_at.astimezone(UTC).isoformat(),
+                        }
+                    )
+        events.sort(key=lambda row: row["event_at"])
+        return {"sources": sources, "events": events}
 
     async def around(
         self, principal: Principal, *, now: datetime, days: int = 7

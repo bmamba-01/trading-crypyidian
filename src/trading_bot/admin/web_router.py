@@ -3,6 +3,7 @@
 import csv
 import hashlib
 import hmac
+import inspect
 import io
 import json
 import logging
@@ -5465,10 +5466,22 @@ async def economic_calendar_page(
         except ValueError as error:
             raise HTTPException(status_code=422, detail="edit phải là UUID hợp lệ.") from error
     now = datetime.now(UTC)
+    cal_service = _calendar_service(request)
     try:
-        events = await _calendar_service(request).list_between(
+        events = await cal_service.list_between(
             identity.principal, start=now - timedelta(days=7), end=now + timedelta(days=30)
         )
+        macro_calendar: dict[str, Any] = {"sources": [], "events": []}
+        macro_loader = getattr(cal_service, "list_macro_calendar", None)
+        if inspect.iscoroutinefunction(macro_loader):
+            raw_macro = await macro_loader(
+                identity.principal,
+                start=now - timedelta(days=7),
+                end=now + timedelta(days=90),
+                as_of=now,
+            )
+            if isinstance(raw_macro, Mapping):
+                macro_calendar = dict(raw_macro)
     except EconomicCalendarError as error:
         raise _calendar_http_error(error) from error
     csrf_token = await _auth_service(request).issue_csrf_token(read_session_cookie(request))
@@ -5484,6 +5497,8 @@ async def economic_calendar_page(
             "identity": identity,
             "csrf_token": csrf_token,
             "events": events,
+            "macro_sources": macro_calendar.get("sources", []),
+            "macro_events": macro_calendar.get("events", []),
             "editing": editing,
             "calendar_notice": _CALENDAR_NOTICES.get(notice or ""),
             "can_write": authorize(identity.principal, Permission.SETTINGS_WRITE),

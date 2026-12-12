@@ -175,3 +175,77 @@ def test_migration_creates_rls_table_without_delete_grant() -> None:
     assert "FORCE ROW LEVEL SECURITY" in source
     assert "GRANT SELECT, INSERT, UPDATE ON TABLE economic_event TO crypidian_admin_web" in source
     assert "DELETE" not in source.split("def downgrade")[0]  # không cấp quyền xóa vật lý
+
+
+@pytest.mark.asyncio
+async def test_list_macro_calendar_formats_sources_and_events(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Kiểm tra list_macro_calendar tổng hợp trạng thái nguồn và lọc sự kiện theo cửa sổ."""
+    from trading_bot.application import economic_calendar as cal_mod
+    from trading_bot.auth.policy import Role
+    from trading_bot.domain.research.macro_calendar import (
+        BEA_SOURCE_ID,
+        FOMC_SOURCE_ID,
+        MacroCalendarFetch,
+        MacroEvent,
+    )
+
+    now = datetime(2026, 12, 12, 8, 0, tzinfo=UTC)
+    fetches = [
+        MacroCalendarFetch(
+            fetch_id="macro:1",
+            source_id=FOMC_SOURCE_ID,
+            fetched_at=now - timedelta(hours=2),
+            events=(
+                MacroEvent(
+                    source_id=FOMC_SOURCE_ID,
+                    key="fomc-dec",
+                    title="FOMC Rate Decision",
+                    scheduled_at=now + timedelta(days=5),
+                    high_impact=True,
+                ),
+                MacroEvent(
+                    source_id=FOMC_SOURCE_ID,
+                    key="fomc-old",
+                    title="FOMC Past",
+                    scheduled_at=now - timedelta(days=30),
+                    high_impact=True,
+                ),
+            ),
+        ),
+        MacroCalendarFetch(
+            fetch_id="macro:2",
+            source_id=BEA_SOURCE_ID,
+            fetched_at=now - timedelta(hours=40),
+            events=(
+                MacroEvent(
+                    source_id=BEA_SOURCE_ID,
+                    key="bea-pce",
+                    title="Personal Income and Outlays",
+                    scheduled_at=now + timedelta(days=2),
+                    high_impact=False,
+                ),
+            ),
+        ),
+    ]
+
+    async def _fake_load(session: object, *, workspace_id: object, as_of: datetime) -> list[Any]:
+        del session, workspace_id, as_of
+        return fetches
+
+    monkeypatch.setattr(cal_mod, "load_macro_fetches", _fake_load)
+    service = _service({"rows": {}, "audits": [], "units": []})
+    result = await service.list_macro_calendar(
+        _principal(Role.ANALYST_REVIEWER),
+        start=now - timedelta(days=7),
+        end=now + timedelta(days=90),
+        as_of=now,
+    )
+    by_src = {item["source_id"]: item for item in result["sources"]}
+    assert by_src[FOMC_SOURCE_ID]["status"] == "fresh"
+    assert by_src[BEA_SOURCE_ID]["status"] == "stale"
+    assert by_src["OMB_PFEI_SCHEDULE"]["status"] == "missing"
+    assert [ev["key"] for ev in result["events"]] == ["bea-pce", "fomc-dec"]
+    assert result["events"][0]["impact"] == "MEDIUM"
+    assert result["events"][1]["impact"] == "HIGH"

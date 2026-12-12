@@ -12,8 +12,42 @@
   </div>
   {% endif %}
 
+  <section class="glass-card mc-calendar" aria-labelledby="cal-macro-title">
+    <h2 id="cal-macro-title">Lịch vĩ mô tự động ({{ macro_events | default([]) | length }})</h2>
+    <p class="sc-note">Tổng hợp tự động từ nguồn chính thức (FOMC/FED, BEA GDP/PCE, OMB PFEI CPI/PPI/Việc làm/Bán lẻ) dùng cho blackout H06, AI Analyst và cảnh báo Telegram.</p>
+    {% if macro_sources %}
+    <div class="d-flex flex-wrap gap-2 mb-3">
+      {% for src in macro_sources %}
+      <span class="badge {% if src.status == 'fresh' %}text-bg-success{% elif src.status == 'stale' %}text-bg-warning{% else %}text-bg-secondary{% endif %}">
+        {{ src.label }} ·
+        {% if src.status == 'fresh' %}Tươi ({{ src.event_count }} mốc){% elif src.status == 'stale' %}Cũ ({{ src.event_count }} mốc){% else %}Chưa có dữ liệu{% endif %}
+        {% if src.fetched_at %} · {{ src.fetched_at | local_minute }}{% endif %}
+      </span>
+      {% endfor %}
+    </div>
+    {% endif %}
+    {% if macro_events %}
+    <div class="table-wrapper"><table class="mc-dock__table">
+      <thead><tr><th scope="col">Thời điểm</th><th scope="col">Sự kiện</th><th scope="col">Khu vực</th><th scope="col">Tác động</th><th scope="col">Nguồn</th></tr></thead>
+      <tbody>
+        {% for event in macro_events %}
+        <tr class="mc-calendar__row mc-calendar__row--{{ event.impact | lower }}">
+          <td>{{ event.event_at | local_minute }}</td>
+          <td>{{ event.title }}</td>
+          <td>{{ event.region }}</td>
+          <td><span class="mc-impact mc-impact--{{ event.impact | lower }}">{{ dict(impacts)[event.impact] }}</span></td>
+          <td><code>{{ event.source_id }}</code></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table></div>
+    {% else %}
+    <p class="sc-empty">Chưa có dữ liệu lịch vĩ mô tự động (kiểm tra collector vĩ mô và quyền nguồn trong Source Registry).</p>
+    {% endif %}
+  </section>
+
   <section class="glass-card mc-calendar" aria-labelledby="cal-intro">
-    <h2 id="cal-intro">Lịch nội bộ</h2>
+    <h2 id="cal-intro">Lịch nội bộ (nhập tay)</h2>
     <p class="sc-note">Dùng cho tab "Tin &amp; Lịch" trên biểu đồ và điều kiện cộng điểm "Không có tin tác động cao trong ±30 phút" của bảng Entry. Chưa nối vào rule giao dịch. Giờ hiển thị theo giờ Việt Nam.</p>
   </section>
 

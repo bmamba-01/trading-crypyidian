@@ -8457,3 +8457,16 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
 - **Giải quyết khác biệt giữa nhánh:** Giữ xử lý `artifact_id=""` đã có trên `dev` và thêm pagination registry server-side 20 mục; cập nhật facade mock trong `test_admin_all_pages_param_matrix` theo contract `count_entries` / `list_entries_page` / `list_events_for_entries`. Với market chart, giữ layout full-width và panel ICT duy nhất dưới chart từ `dev`/PR #37, đồng thời giữ tooltip chú giải volume của CRY-115.
 - **Điều tra E2E:** Sau PR #37, `.mc-main` dùng một cột full-width; E2E cũ vẫn đòi panel nhận định ở cột phải tại 1280px. Cập nhật assertion để kiểm tra panel nhận định xếp dưới canvas; không thay CSS giao diện.
 - **Kiểm chứng trên cây merge:** Unit **284 passed in 28.99s** gồm route/auth, registry, query param matrix, bot reporting và market chart. Playwright learning/model registry, training/splits/scoring/observations, strategy/backtest, report filters và market chart: **39 passed in 95.88s**. Ruff check, format (**1977 files**), `git diff --check` và mypy router registry đạt.
+
+### 2026-12-12 — Bật lịch vĩ mô tự động (FOMC, BEA, OMB PFEI) và hợp nhất hiển thị lên `/admin/calendar`
+
+- **Triệu chứng & Nguyên nhân gốc:** Trang `/admin/calendar` chỉ đọc bảng `economic_event` (CK-10 nhập tay, hiện `0` dòng), chưa hiển thị dữ liệu lịch vĩ mô tự động từ `macro_calendar_fetch` (AI-4); đồng thời `TRADING_BOT_MACRO_CALENDAR_ENABLED` trong `compose.yaml` mặc định tắt (`false`).
+- **Thay đổi đã triển khai:**
+  - `src/trading_bot/application/economic_calendar.py`: bổ sung `EconomicCalendarService.list_macro_calendar(...)` đọc `load_macro_fetches(...)`, tính trạng thái từng nguồn (`fresh` / `stale` / `missing` theo `MAX_FETCH_AGE`) và lọc sự kiện trong khoảng `[start, end]`.
+  - `src/trading_bot/admin/web_router.py` & `src/trading_bot/templates/admin/economic_calendar.html`: nạp và hiển thị khối **Lịch vĩ mô tự động** (badge trạng thái 3 nguồn `BEA_RELEASE_SCHEDULE`, `FED_FOMC_CALENDAR`, `OMB_PFEI_SCHEDULE` + bảng sự kiện trong 7 ngày qua đến 90 ngày tới) ngay trên khối **Lịch nội bộ (nhập tay)**.
+  - `compose.yaml`: đổi mặc định `TRADING_BOT_MACRO_CALENDAR_ENABLED` từ `false` sang `true` cho `ingestion-worker`.
+  - `tests/unit/test_ck10_economic_calendar.py`: bổ sung `test_list_macro_calendar_formats_sources_and_events`.
+- **Kiểm chứng:**
+  - `uv run ruff format --check` và `uv run ruff check` trên các file Python đã sửa: đạt.
+  - `uv run pytest tests/unit/test_ck10_economic_calendar.py tests/unit/test_ai4_macro_calendar.py tests/unit/test_admin_market_chart.py tests/unit/test_admin_all_pages_param_matrix.py tests/e2e/test_ck10_economic_calendar_playwright.py -q`: **46 passed in 8.92s** (0 skipped).
+  - Khởi động lại `admin-web` và `ingestion-worker` trong `crypidian-review`: `ingestion-worker` đã tải mới từ cả 3 nguồn (`BEA_RELEASE_SCHEDULE`: 198, `FED_FOMC_CALENDAR`: 56, `OMB_PFEI_SCHEDULE`: 96 mốc); `list_macro_calendar` trả về **30** sự kiện trong cửa sổ `[−7d, +90d]`; `/health/live` trả HTTP **200**.
