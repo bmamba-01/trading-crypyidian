@@ -8313,3 +8313,19 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - Ruff check/format đạt (15 file), mypy **9 source files, 0 lỗi**, `alembic heads` → `162d9cad5812 (head)`, `git diff --check` đạt.
 - **Self-review:** Dùng review package `origin/dev..HEAD` và tự kiểm tra migration/ACL, scope workspace, vòng đời worker, retry/dead-letter, unknown events và telemetry. Không có finding Critical, Important hoặc Minor; không có hành vi nào bị loại khỏi phạm vi review. Không dùng reviewer phụ.
 - **Trạng thái:** Đã merge fast-forward và push `dev` tại `0f0090fb`; Itsaplan CRY-238 đã chuyển Done.
+
+### 2026-12-12 — CRY-115 [UIKIT/debt]: rà và đóng các khoản nợ UI còn lại
+
+- **Phạm vi / quyết định:** Đối chiếu lại tiêu chí CRY-115 với thay đổi đã có sau ngày tạo ticket; giữ nguyên CSS mật độ desktop của CRY-443, không sửa lại các controls đang cố ý compact. Tài liệu UI kit và E2E responsive được đồng bộ để desktop kiểm 36px nút thường / 32px `.btn-sm` / 40px input-select; mobile hoặc coarse pointer kiểm 44px.
+- **Thay đổi:**
+  - Gom cấu trúc `.kv-grid`/`.kpi-card--h` và clipboard thành tiện ích dùng chung; helper không đưa deep link bí mật vào toast. Tom Select đặt ô tìm lên trước chip đã chọn.
+  - Sáu trang HTML learning dùng `AdminHTMLRoute`; registry dùng tổng số đếm + 20 entry/trang và một truy vấn lấy tối đa 20 event gần nhất mỗi entry trong cùng workspace, thay N+1.
+  - Telegram revoke có flash thành công; lỗi link/revoke chỉ trả thông điệp và mã an toàn. Inspector dùng schema OHLCV/context giới hạn, giữ khả năng gửi nến sai hình học xuống L0 và không mở CSRF cho endpoint mô phỏng chỉ đọc.
+  - Đếm vị thế mở qua quyền `REPORT_READ` và workspace/bot scope trước khi đưa số đếm vào fingerprint realtime. Bổ sung chú giải volume, nền tooltip đặc trong cả hai theme và hợp nhất các hàng glossary trùng.
+- **Điều tra E2E:** bốn lỗi ban đầu ở 1280px do assertion cũ ép 44px cho mọi điều khiển desktop, trong khi CRY-443 đã chốt mật độ compact. Xác minh computed style cho Microscope/Backtest; thay đổi policy assertion và tài liệu, không đổi CSS sản phẩm.
+- **Kiểm chứng cuối:**
+  - Unit liên quan (`test_admin_realtime_api`, `test_admin_web_views`, `test_bot_reporting`, `test_cry115_admin_ui_debt`, `test_microscope_replay`, các test learning model registry): **183 passed**, 0 skipped.
+  - Playwright learning/model registry, training/splits/scoring/observations, Microscope/strategy/backtest và report filters: **33 passed**, 0 skipped.
+  - Ruff check + format, `node --check` cho 9 script đã đổi, `git diff --check`: đạt.
+  - Mypy có 3 lỗi tiền tồn tại ở mã không đổi: `higher_bars` gán tuple/list và lời gọi `get_bot_detail` không có trên `BotReportingService` (2 vị trí trong `bot_reporting.py`), cùng kiểu `**kwargs` step-up tại `web_router.py:3560`; lỗi `Any` ở phương thức mới `count_open_trades` đã sửa bằng chuyển kiểu int.
+- **Còn mở:** Ticket vẫn In Progress cho đến khi thay đổi được commit theo quy trình dự án; không tự tạo commit.

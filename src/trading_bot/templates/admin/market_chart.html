@@ -1,5 +1,6 @@
 {% extends "admin/base.html" %}
 {% import "admin/_admin_icons.html" as icons %}
+{% from "admin/_metric_help.html" import help_icon %}
 {% block title %}Biểu đồ thị trường — Crypidian{% endblock %}
 {% block heading %}Biểu đồ thị trường{% endblock %}
 {% block head_extra %}<link rel="stylesheet" href="/static/pages/chart.css"><link rel="stylesheet" href="/static/pages/filters.css">{% endblock %}
@@ -125,7 +126,7 @@
         {% endfor %}
       </ul>
     </section>
-    <p id="mc-legend" class="chart-ohlc-legend" data-chart-legend>Rê chuột hoặc chạm vào nến để xem Mở / Cao / Thấp / Đóng và khối lượng.</p>
+    <p id="mc-legend" class="chart-ohlc-legend" data-chart-legend>Rê chuột hoặc chạm vào nến để xem Mở / Cao / Thấp / Đóng và khối lượng {{ help_icon("candle_volume") }}.</p>
     {#- CK-7: điều khiển vùng nhìn, cỡ chart và phím tắt (chart nhận phím khi được focus). -#}
     <div class="mc-controls" role="toolbar" aria-label="Điều khiển biểu đồ">
       <button type="button" class="btn btn-secondary mc-control btn--icon" data-chart-action="zoom-out" title="Thu nhỏ biểu đồ (phím −)" aria-label="Thu nhỏ biểu đồ">{{ icons.action("zoom_out") }}</button>

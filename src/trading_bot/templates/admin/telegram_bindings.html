@@ -9,6 +9,7 @@
 {% set my_membership = (identity.principal.membership_id | string) if identity and identity.principal else "" %}
 <div class="ops-page">
   <p class="ops-lead">Liên kết tài khoản Telegram cá nhân với thành viên không gian làm việc để nhận tín hiệu PAPER và dùng lệnh điều khiển trong tin nhắn riêng với bot.</p>
+  {% if telegram_revoked %}<p class="ops-notice ops-notice--success" role="status">Đã thu hồi liên kết Telegram.</p>{% endif %}
 
   <section class="glass-card ops-card" aria-labelledby="owner-notif-history-heading">
     <div class="ops-card__head">

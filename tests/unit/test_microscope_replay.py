@@ -481,6 +481,58 @@ class TestMicroscopeWebRouter:
         assert trace["zones"] is not None
         assert "entry_price" in trace["zones"]
 
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            {"ohlcv": {"open": 100, "high": 102, "low": 90, "close": 101}},
+            {
+                "ohlcv": {
+                    "open": 100,
+                    "high": 102,
+                    "low": 90,
+                    "close": 101,
+                    "volume": 150,
+                    "unexpected": 1,
+                }
+            },
+            {
+                "ohlcv": {
+                    "open": "NaN",
+                    "high": 102,
+                    "low": 90,
+                    "close": 101,
+                    "volume": 150,
+                }
+            },
+            {
+                "ohlcv": {"open": 100, "high": 102, "low": 90, "close": 101, "volume": 150},
+                "context": {"direction": "SIDEWAYS"},
+            },
+        ],
+    )
+    def test_inspect_bar_api_rejects_unbounded_or_malformed_payload(self, payload: dict) -> None:
+        """Inspector từ chối thiếu/trường lạ/số không hữu hạn và context sai kiểu."""
+        client = _create_authenticated_client()
+
+        response = client.post(
+            "/admin/api/strategy-cards/SC-BINANCE-USDM-VOL-BREAKOUT-001/inspect-bar",
+            json=payload,
+        )
+
+        assert response.status_code == 422
+
+    def test_inspect_bar_api_keeps_invalid_candle_geometry_for_l0_trace(self) -> None:
+        """Nến sai hình học vẫn đi qua schema để L0 hiển thị lỗi mô phỏng."""
+        client = _create_authenticated_client()
+
+        response = client.post(
+            "/admin/api/strategy-cards/SC-BINANCE-USDM-VOL-BREAKOUT-001/inspect-bar",
+            json={"ohlcv": {"open": 100, "high": 90, "low": 102, "close": 101, "volume": 150}},
+        )
+
+        assert response.status_code == 200
+        assert response.json()["trace"]["is_short_circuited"] is True
+
     def test_strategy_cards_page_contains_microscope_button(self) -> None:
         """Trang danh sách Strategy Cards chứa nút liên kết Soi kính hiển vi."""
         client = _create_authenticated_client()

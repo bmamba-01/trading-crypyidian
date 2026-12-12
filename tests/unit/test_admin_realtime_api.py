@@ -312,6 +312,23 @@ def test_bot_detail_realtime_api_delta_fingerprint() -> None:
     assert "metrics" not in data2
 
 
+def test_bot_detail_fingerprint_changes_when_open_position_count_changes() -> None:
+    """Delta polling phải nhận ra có thêm vị thế dù runtime control không đổi."""
+    reporting = _OpenPositionReporting()
+    client = _create_authenticated_client(reporting_service=reporting)
+
+    first = client.get(f"/admin/api/bots/{BOT1_ID}/realtime")
+    assert first.status_code == 200
+    first_fingerprint = first.json()["fingerprint"]
+
+    reporting.open_count = 1
+    second = client.get(f"/admin/api/bots/{BOT1_ID}/realtime?fp={first_fingerprint}")
+
+    assert second.status_code == 200
+    assert second.json()["status"] == "updated"
+    assert second.json()["fingerprint"] != first_fingerprint
+
+
 class _LedgerTradeReporting:
     """Báo cáo bot chỉ có một giao dịch đã đóng trong ledger PAPER."""
 
@@ -323,6 +340,19 @@ class _LedgerTradeReporting:
         self.queries.append(query)
         trade = self.trade
         return SimpleNamespace(as_dict=lambda: {"trades": [trade]})
+
+
+class _OpenPositionReporting:
+    def __init__(self) -> None:
+        self.open_count = 0
+
+    async def count_open_trades(self, principal: Principal, bot_id: UUID) -> int:
+        assert principal.workspace_id == WORKSPACE
+        assert bot_id == BOT1_ID
+        return self.open_count
+
+    async def get_bot_report(self, _query: Any, _principal: Principal) -> Any:
+        return SimpleNamespace(as_dict=lambda: {"trades": [], "open_trades": []})
 
 
 def _ledger_trade(trade_id: Any) -> dict[str, Any]:

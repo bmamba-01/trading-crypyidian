@@ -5,7 +5,7 @@ Chuẩn giao diện chung cho mọi trang Admin Web sau đợt revamp. Trang m�
 ## 1. Ràng buộc bắt buộc
 
 - **CSP** `default-src 'self'`: không `<script>` nội tuyến, không thuộc tính `on*=`, không `style="…"`, không `data:` URI, không tài nguyên ngoài (font, ảnh, CDN). Đặt style qua CSSOM (`el.style.setProperty`) thì được. Test chặn: `tests/unit/test_admin_templates_csp_compliance.py`.
-- **Vùng chạm**: mọi `button`, `input` (trừ checkbox/radio), `select`, `textarea` hiển thị phải cao ≥ 44px (E2E `assert_responsive` kiểm ở 360/390/768/1024/1280px). Nút nhỏ về thị giác thì dùng `min-height: 44px` + `margin-block` âm.
+- **Kích thước điều khiển**: trang Admin dùng mật độ desktop theo CRY-443: nút thường cao tối thiểu 36px, `.btn-sm` tối thiểu 32px, input/select/textarea tối thiểu 40px; trên màn hình ≤899px hoặc thiết bị trỏ cảm ứng, tất cả điều khiển tương tác cao tối thiểu 44px. E2E cần kiểm đúng ngưỡng theo kiểu viewport thay vì ép ngưỡng cảm ứng cho desktop.
 - **Focus** nhìn thấy bằng `outline` thật (không chỉ `box-shadow`).
 - **Không tràn ngang** ở mọi viewport; bảng rộng đặt trong khung `overflow-x: auto`.
 - **Tiếng Việt** cho chữ hiển thị, comment, docstring; định danh tiếng Anh. Thuật ngữ mới → `docs/research/glossary-vi.md`.

@@ -28,24 +28,12 @@
     if (!button) return;
     const value = copyValue(button).trim();
     if (!value) return;
-    const secret = button.hasAttribute("data-copy-secret");
-    try {
-      await navigator.clipboard.writeText(value);
-      toast({
-        tone: "success",
-        title: button.dataset.copyDone || "Đã sao chép",
-        message: secret ? "Chỉ dán vào Telegram của chính bạn; liên kết dùng được một lần." : value,
-        timeout: 3000,
-      });
-    } catch {
-      toast({
-        tone: "warning",
-        title: "Không sao chép được",
-        message: secret
-          ? "Trình duyệt chặn bộ nhớ tạm; hãy bấm “Mở Telegram” trên thiết bị này."
-          : "Trình duyệt chặn bộ nhớ tạm; chọn mã và sao chép thủ công.",
-      });
-    }
+    await window.CrypidianClipboard?.copy(value, {
+      button,
+      successTitle: button.dataset.copyDone || "Đã sao chép",
+      secretMessage: "Chỉ dán vào Telegram của chính bạn; liên kết dùng được một lần.",
+      secretFailureMessage: "Trình duyệt chặn bộ nhớ tạm; hãy bấm “Mở Telegram” trên thiết bị này.",
+    });
   });
 
   // ---- Đếm ngược hết hạn --------------------------------------------------------------------

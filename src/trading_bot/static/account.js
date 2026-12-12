@@ -51,17 +51,13 @@
       if (!target) return;
       const text = (target.dataset.copyValue || target.textContent || "").trim();
       if (!text) return;
-      try {
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-          await navigator.clipboard.writeText(text);
-        }
+      const copied = await window.CrypidianClipboard?.copy(text, { secret: true });
+      if (copied) {
         const original = copyButton.textContent;
         copyButton.textContent = "Đã sao chép";
         window.setTimeout(() => {
           copyButton.textContent = original;
         }, 2000);
-      } catch {
-        // Trình duyệt không cấp quyền clipboard: giữ nguyên văn bản để người dùng tự sao chép.
       }
       return;
     }

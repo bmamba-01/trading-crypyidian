@@ -5,17 +5,18 @@ from __future__ import annotations
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 
 from trading_bot.admin.learning_model_registry_router import _facade
-from trading_bot.admin.web_router import _auth_service, _templates
+from trading_bot.admin.web_router import AdminHTMLRoute, _auth_service, _templates
 from trading_bot.auth.cookies import read_session_cookie
 from trading_bot.auth.policy import Permission
 from trading_bot.auth.route_policy import permission_route
 from trading_bot.auth.router import current_identity
 from trading_bot.auth.service import AuthIdentity
+from trading_bot.domain.learning.model_registry import LearningModelRegistryState
 
-router = APIRouter(tags=["admin web"])
+router = APIRouter(tags=["admin web"], route_class=AdminHTMLRoute)
 
 _STATE_LABELS = {
     "draft": "Bản nháp",
@@ -51,13 +52,26 @@ async def learning_model_registry_page(
     response: Response,
     identity: Annotated[AuthIdentity, Depends(current_identity)],
     artifact_id: UUID | None = None,
+    page: int = Query(default=1, ge=1, le=100_000),
 ) -> Response:
     """Hiển thị metadata registry và các thao tác đã được API quản trị bảo vệ."""
     response.headers["Cache-Control"] = "no-store"
     try:
         facade = _facade(request, identity, Permission.LEARNING_MODEL_READ)
-        entries = await facade.list_entries()
+        page_size = 20
+        total_count = await facade.count_entries()
+        pending_count = await facade.count_entries(state=LearningModelRegistryState.EVALUATED)
+        page_count = max(1, (total_count + page_size - 1) // page_size)
+        page = min(page, page_count)
+        entries = await facade.list_entries_page(
+            offset=(page - 1) * page_size,
+            limit=page_size,
+        )
         pointer = await facade.get_active_pointer()
+        recent_events = await facade.list_events_for_entries(
+            tuple(entry.id for entry in entries),
+            per_entry_limit=20,
+        )
         events_by_entry = {
             entry.id: tuple(
                 {
@@ -74,7 +88,7 @@ async def learning_model_registry_page(
                         event.to_state.value, "Trạng thái chưa nhận diện"
                     ),
                 }
-                for event in await facade.list_events(entry.id)
+                for event in recent_events.get(entry.id, ())
             )
             for entry in entries
         }
@@ -93,6 +107,11 @@ async def learning_model_registry_page(
             "identity": identity,
             "csrf_token": csrf_token,
             "artifact_id": artifact_id,
+            "page": page,
+            "page_size": page_size,
+            "page_count": page_count,
+            "total_count": total_count,
+            "pending_count": pending_count,
             "events_by_entry": events_by_entry,
             "entries": tuple(
                 {

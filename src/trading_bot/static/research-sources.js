@@ -104,22 +104,16 @@
     button.addEventListener("click", async () => {
       const source = document.getElementById(button.dataset.copyDigest);
       const status = document.getElementById("license-evidence-status");
-      try {
-        await navigator.clipboard.writeText(source.textContent.trim());
-        if (status) status.textContent = "Đã sao chép SHA-256 đầy đủ.";
-        window.crypidianToast?.show({
-          tone: "success",
-          title: "Đã sao chép SHA-256",
-          message: "Mã băm đầy đủ đã được lưu vào bộ nhớ tạm.",
-          timeout: 2500,
-        });
-      } catch {
-        if (status) status.textContent = "Trình duyệt không cho phép sao chép. Hãy chọn và sao chép mã.";
-        window.crypidianToast?.show({
-          tone: "warning",
-          title: "Không sao chép được",
-          message: "Trình duyệt chặn bộ nhớ tạm; hãy chọn và sao chép mã.",
-        });
+      const copied = source
+        ? await window.CrypidianClipboard?.copy(source.textContent.trim(), {
+            successTitle: "Đã sao chép SHA-256",
+            successMessage: "Mã băm đầy đủ đã được lưu vào bộ nhớ tạm.",
+          })
+        : false;
+      if (status) {
+        status.textContent = copied
+          ? "Đã sao chép SHA-256 đầy đủ."
+          : "Trình duyệt không cho phép sao chép. Hãy chọn và sao chép mã.";
       }
     });
   });

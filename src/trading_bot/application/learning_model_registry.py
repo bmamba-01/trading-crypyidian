@@ -18,6 +18,7 @@ from trading_bot.domain.learning.model_registry import (
     LearningModelActivePointer,
     LearningModelRegistryEntry,
     LearningModelRegistryEvent,
+    LearningModelRegistryState,
 )
 
 POLICY_VERSION = "learning-model-governance-v1"
@@ -48,6 +49,25 @@ class PrincipalLearningModelRegistryService:
                 workspace_id=self._principal.workspace_id
             )
 
+    async def list_entries_page(
+        self, *, offset: int, limit: int
+    ) -> tuple[LearningModelRegistryEntry, ...]:
+        self._require(Permission.LEARNING_MODEL_READ)
+        async with self._uow() as unit:
+            return await LearningModelRegistryRepository(unit.session).list_entries_page(
+                workspace_id=self._principal.workspace_id,
+                offset=offset,
+                limit=limit,
+            )
+
+    async def count_entries(self, *, state: LearningModelRegistryState | None = None) -> int:
+        self._require(Permission.LEARNING_MODEL_READ)
+        async with self._uow() as unit:
+            return await LearningModelRegistryRepository(unit.session).count_entries(
+                workspace_id=self._principal.workspace_id,
+                state=state,
+            )
+
     async def get_entry(self, registry_id: UUID) -> LearningModelRegistryEntry:
         self._require(Permission.LEARNING_MODEL_READ)
         async with self._uow() as unit:
@@ -60,6 +80,17 @@ class PrincipalLearningModelRegistryService:
         async with self._uow() as unit:
             return await LearningModelRegistryRepository(unit.session).list_events(
                 workspace_id=self._principal.workspace_id, registry_id=registry_id
+            )
+
+    async def list_events_for_entries(
+        self, registry_ids: tuple[UUID, ...], *, per_entry_limit: int = 20
+    ) -> dict[UUID, tuple[LearningModelRegistryEvent, ...]]:
+        self._require(Permission.LEARNING_MODEL_READ)
+        async with self._uow() as unit:
+            return await LearningModelRegistryRepository(unit.session).list_events_for_entries(
+                workspace_id=self._principal.workspace_id,
+                registry_ids=registry_ids,
+                per_entry_limit=per_entry_limit,
             )
 
     async def get_active_pointer(self) -> LearningModelActivePointer:

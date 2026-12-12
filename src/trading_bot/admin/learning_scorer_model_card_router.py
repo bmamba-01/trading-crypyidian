@@ -17,7 +17,12 @@ from trading_bot.adapters.database.repositories.learning_scoring_deployments imp
     ScorerDeploymentRightsUnavailable,
 )
 from trading_bot.admin.learning_paper_performance_router import paper_bot_options
-from trading_bot.admin.web_router import _admin_service, _templates, issue_admin_csrf_token
+from trading_bot.admin.web_router import (
+    AdminHTMLRoute,
+    _admin_service,
+    _templates,
+    issue_admin_csrf_token,
+)
 from trading_bot.auth.bot_policy import BotPermission
 from trading_bot.auth.policy import Permission, authorize
 from trading_bot.auth.route_policy import BotScopePolicy, permission_route
@@ -31,7 +36,7 @@ from trading_bot.domain.learning.scoring_deployment import (
     ScorerDeploymentMode,
 )
 
-router = APIRouter(tags=["admin web"])
+router = APIRouter(tags=["admin web"], route_class=AdminHTMLRoute)
 
 _WINDOW_LABELS = {"24h": "24 giờ", "7d": "7 ngày", "30d": "30 ngày"}
 _MODE_LABELS = {

@@ -106,6 +106,14 @@ class _StubModelRegistryService:
             ),
         )
 
+    async def count_entries(self, *, state=None) -> int:
+        del state
+        return 1
+
+    async def list_entries_page(self, *, offset: int, limit: int) -> tuple[SimpleNamespace, ...]:
+        del offset, limit
+        return await self.list_entries()
+
     async def get_active_pointer(self) -> SimpleNamespace:
         return SimpleNamespace(registry_id=None, version=0)
 
@@ -124,6 +132,12 @@ class _StubModelRegistryService:
                 created_at=NOW - timedelta(hours=3),
             ),
         )
+
+    async def list_events_for_entries(
+        self, registry_ids: tuple[UUID, ...], *, per_entry_limit: int = 20
+    ) -> dict[UUID, tuple[SimpleNamespace, ...]]:
+        del per_entry_limit
+        return {registry_id: await self.list_events(registry_id) for registry_id in registry_ids}
 
 
 def _report_summary() -> ScorerReportSummary:

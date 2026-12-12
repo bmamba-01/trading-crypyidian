@@ -154,16 +154,11 @@
     else if (isPolling) fetchRealtime().then(schedule);
   });
 
-  // Sao chép mã đầy đủ (bot, giao dịch, bản nháp).
+  // Sao chép mã đầy đủ (bot, giao dịch, bản nháp) qua tiện ích UI dùng chung.
   document.addEventListener("click", async (event) => {
     const button = event.target.closest(".bot-page .copy-btn[data-copy]");
     if (!button) return;
-    try {
-      await navigator.clipboard.writeText(button.dataset.copy || "");
-      window.crypidianToast?.show({ tone: "success", title: "Đã sao chép mã", message: button.dataset.copy, timeout: 2500 });
-    } catch {
-      window.crypidianToast?.show({ tone: "warning", title: "Không sao chép được", message: "Trình duyệt chặn bộ nhớ tạm; chọn mã và sao chép thủ công." });
-    }
+    await window.CrypidianClipboard?.copy(button.dataset.copy || "");
   });
 
   // Gắn nhãn ca sai lệch để rà soát huấn luyện lại (máy chủ yêu cầu CSRF và vai trò phù hợp).
