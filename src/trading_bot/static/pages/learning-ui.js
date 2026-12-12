@@ -6,23 +6,12 @@
 (() => {
   "use strict";
 
-  const notify = (tone, title, message) => {
-    if (window.crypidianToast) {
-      window.crypidianToast.show({ tone, title, message, timeout: 2500 });
-    }
-  };
-
   document.addEventListener("click", async (event) => {
     const button = event.target.closest(".copy-btn[data-copy]");
     if (!button) return;
     event.preventDefault();
     const value = button.dataset.copy || "";
-    try {
-      await navigator.clipboard.writeText(value);
-      notify("success", "Đã sao chép", value);
-    } catch {
-      notify("warning", "Chưa sao chép được", "Trình duyệt chặn bộ nhớ tạm; hãy chọn và sao chép thủ công.");
-    }
+    await window.CrypidianClipboard?.copy(value);
   });
 
   const fill = (root) => {

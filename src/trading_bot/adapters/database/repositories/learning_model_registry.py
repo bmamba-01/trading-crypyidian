@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from trading_bot.adapters.database.models import (
@@ -53,6 +53,44 @@ class LearningModelRegistryRepository:
         ).all()
         return tuple(_entry_snapshot(row) for row in rows)
 
+    async def list_entries_page(
+        self, *, workspace_id: UUID, offset: int, limit: int
+    ) -> tuple[LearningModelRegistryEntry, ...]:
+        """Đọc một lát registry ổn định theo thứ tự mới nhất trong đúng workspace."""
+        if offset < 0 or limit < 1 or limit > 100:
+            raise ValueError("Giới hạn trang registry không hợp lệ.")
+        await self._bind_workspace(workspace_id)
+        rows = (
+            await self._session.scalars(
+                select(LearningModelRegistryRecord)
+                .where(LearningModelRegistryRecord.workspace_id == workspace_id)
+                .order_by(
+                    LearningModelRegistryRecord.created_at.desc(),
+                    LearningModelRegistryRecord.id,
+                )
+                .offset(offset)
+                .limit(limit)
+            )
+        ).all()
+        return tuple(_entry_snapshot(row) for row in rows)
+
+    async def count_entries(
+        self,
+        *,
+        workspace_id: UUID,
+        state: LearningModelRegistryState | None = None,
+    ) -> int:
+        await self._bind_workspace(workspace_id)
+        statement = (
+            select(func.count())
+            .select_from(LearningModelRegistryRecord)
+            .where(LearningModelRegistryRecord.workspace_id == workspace_id)
+        )
+        if state is not None:
+            statement = statement.where(LearningModelRegistryRecord.state == state.value)
+        count = await self._session.scalar(statement)
+        return int(count or 0)
+
     async def get_entry(
         self, *, workspace_id: UUID, registry_id: UUID
     ) -> LearningModelRegistryEntry:
@@ -83,6 +121,59 @@ class LearningModelRegistryRepository:
             )
         ).all()
         return tuple(_event_snapshot(row) for row in rows)
+
+    async def list_events_for_entries(
+        self,
+        *,
+        workspace_id: UUID,
+        registry_ids: tuple[UUID, ...],
+        per_entry_limit: int = 20,
+    ) -> dict[UUID, tuple[LearningModelRegistryEvent, ...]]:
+        """Tải một lát sự kiện gần nhất cho cả trang, không truy vấn N+1 theo entry."""
+        if per_entry_limit < 1 or per_entry_limit > 100:
+            raise ValueError("Giới hạn lịch sử registry không hợp lệ.")
+        result: dict[UUID, list[LearningModelRegistryEvent]] = {
+            registry_id: [] for registry_id in registry_ids
+        }
+        if not registry_ids:
+            return {}
+        await self._bind_workspace(workspace_id)
+        ranked_ids = (
+            select(
+                LearningModelRegistryEventRecord.id.label("event_id"),
+                func.row_number()
+                .over(
+                    partition_by=LearningModelRegistryEventRecord.registry_id,
+                    order_by=LearningModelRegistryEventRecord.sequence.desc(),
+                )
+                .label("event_rank"),
+            )
+            .where(
+                LearningModelRegistryEventRecord.workspace_id == workspace_id,
+                LearningModelRegistryEventRecord.registry_id.in_(registry_ids),
+            )
+            .subquery()
+        )
+        rows = (
+            await self._session.scalars(
+                select(LearningModelRegistryEventRecord)
+                .join(
+                    ranked_ids,
+                    LearningModelRegistryEventRecord.id == ranked_ids.c.event_id,
+                )
+                .where(
+                    LearningModelRegistryEventRecord.workspace_id == workspace_id,
+                    ranked_ids.c.event_rank <= per_entry_limit,
+                )
+                .order_by(
+                    LearningModelRegistryEventRecord.registry_id,
+                    LearningModelRegistryEventRecord.sequence,
+                )
+            )
+        ).all()
+        for row in rows:
+            result[row.registry_id].append(_event_snapshot(row))
+        return {registry_id: tuple(events) for registry_id, events in result.items()}
 
     async def get_active_pointer(self, *, workspace_id: UUID) -> LearningModelActivePointer:
         await self._bind_workspace(workspace_id)

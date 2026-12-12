@@ -8,12 +8,6 @@
 // - `input[data-percent-hint="<id>"]` hiện tỷ lệ thập phân dưới dạng phần trăm cho dễ đọc.
 // - `form[data-submit-guard]` khóa nút gửi sau lần bấm đầu để tránh gửi trùng.
 (() => {
-  const toast = (options) => {
-    if (window.crypidianToast && typeof window.crypidianToast.show === "function") {
-      window.crypidianToast.show(options);
-    }
-  };
-
   document.addEventListener("click", async (event) => {
     const target = event.target instanceof Element ? event.target : null;
     if (!target) return;
@@ -28,16 +22,7 @@
     const copy = target.closest("button.copy-btn[data-copy]");
     if (copy) {
       const value = copy.getAttribute("data-copy") || "";
-      try {
-        await navigator.clipboard.writeText(value);
-        toast({ tone: "success", title: "Đã sao chép", message: value, timeout: 2500 });
-      } catch {
-        toast({
-          tone: "warning",
-          title: "Không sao chép được",
-          message: "Trình duyệt chặn bộ nhớ tạm; hãy chọn mã và sao chép thủ công.",
-        });
-      }
+      await window.CrypidianClipboard?.copy(value);
     }
   });
 

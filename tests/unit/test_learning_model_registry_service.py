@@ -17,6 +17,18 @@ class _FakeRepository:
         self.calls.append(("list_events", kwargs))
         return ()
 
+    async def list_entries_page(self, **kwargs: object) -> tuple[()]:
+        self.calls.append(("list_entries_page", kwargs))
+        return ()
+
+    async def count_entries(self, **kwargs: object) -> int:
+        self.calls.append(("count_entries", kwargs))
+        return 7
+
+    async def list_events_for_entries(self, **kwargs: object) -> dict[object, tuple[()]]:
+        self.calls.append(("list_events_for_entries", kwargs))
+        return {}
+
     async def approve(self, **kwargs: object) -> str:
         self.calls.append(("approve", kwargs))
         return "approved"
@@ -140,3 +152,37 @@ async def test_registry_history_uses_authenticated_workspace_and_read_permission
     with pytest.raises(PermissionError):
         await service.for_principal(operator).list_events(registry_id)
     assert len(repository.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_registry_pages_and_bulk_history_keep_workspace_scope(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    principal = _principal(role=Role.ANALYST_REVIEWER, mfa_verified_at=datetime.now(UTC))
+    repository = _FakeRepository()
+    monkeypatch.setattr(registry_application, "UnitOfWork", _FakeUnitOfWork)
+    monkeypatch.setattr(
+        registry_application, "LearningModelRegistryRepository", lambda _: repository
+    )
+    service = registry_application.LearningModelRegistryService(object()).for_principal(principal)
+    registry_ids = (uuid4(), uuid4())
+
+    assert await service.list_entries_page(offset=20, limit=20) == ()
+    assert await service.count_entries() == 7
+    assert await service.list_events_for_entries(registry_ids, per_entry_limit=20) == {}
+
+    assert repository.calls == [
+        (
+            "list_entries_page",
+            {"workspace_id": principal.workspace_id, "offset": 20, "limit": 20},
+        ),
+        ("count_entries", {"workspace_id": principal.workspace_id, "state": None}),
+        (
+            "list_events_for_entries",
+            {
+                "workspace_id": principal.workspace_id,
+                "registry_ids": registry_ids,
+                "per_entry_limit": 20,
+            },
+        ),
+    ]

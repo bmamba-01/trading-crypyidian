@@ -12,7 +12,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, timezone, tzinfo
 from decimal import Decimal, InvalidOperation
-from typing import Annotated, Any, cast
+from typing import Annotated, Any, Literal, cast
 from urllib.parse import parse_qs, quote, urlencode, urlsplit
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
@@ -22,7 +22,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from fastapi.templating import Jinja2Templates
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -105,7 +105,10 @@ from trading_bot.application.signal_outcome_review import (
     SignalOutcomeReviewService,
 )
 from trading_bot.application.strategy_pipeline.microscope import MicroscopeReplayService
-from trading_bot.application.telegram_binding import TelegramTopicSetupError
+from trading_bot.application.telegram_binding import (
+    TelegramStepUpError,
+    TelegramTopicSetupError,
+)
 from trading_bot.application.telegram_signal_subscription import (
     TelegramSignalSubscriptionError,
 )
@@ -309,7 +312,9 @@ class AdminHTMLRoute(APIRoute):
                 )
                 headers["Cache-Control"] = "no-store"
                 is_api = request.url.path.startswith("/admin/api/")
-                if self.response_class is JSONResponse or is_api:
+                accept = (request.headers.get("accept") or "").lower()
+                requests_json = "application/json" in accept and "text/html" not in accept
+                if self.response_class is JSONResponse or is_api or requests_json:
                     payload: dict[str, Any] = {
                         "detail": messages.get(status, "Không thể xử lý yêu cầu này.")
                     }
@@ -468,12 +473,40 @@ def _microscope_service(request: Request) -> MicroscopeReplayService:
     return service
 
 
+class InspectBarOHLCV(BaseModel):
+    """Năm trường số hữu hạn; hình học nến vẫn để L0 của Microscope đánh giá."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    open: float = Field(ge=-1_000_000_000_000_000, le=1_000_000_000_000_000)
+    high: float = Field(ge=-1_000_000_000_000_000, le=1_000_000_000_000_000)
+    low: float = Field(ge=-1_000_000_000_000_000, le=1_000_000_000_000_000)
+    close: float = Field(ge=-1_000_000_000_000_000, le=1_000_000_000_000_000)
+    volume: float = Field(ge=-1_000_000_000_000_000, le=1_000_000_000_000_000)
+
+
+class InspectBarContext(BaseModel):
+    """Context nhỏ, có kiểu và giới hạn; không nhận dữ liệu tùy ý từ trình duyệt."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    timestamp: str | None = Field(default=None, max_length=64)
+    direction: Literal["LONG", "SHORT"] | None = None
+    macro_blackout: bool | None = None
+    min_atr: float | None = Field(default=None, ge=0, le=1_000_000_000)
+    max_atr: float | None = Field(default=None, ge=0, le=1_000_000_000)
+
+
 class InspectBarRequest(BaseModel):
     """Yêu cầu kiểm định nến tức thời gửi từ giao diện Microscope Replay."""
 
-    ohlcv: dict[str, Any]
-    preset_id: str | None = None
-    context: dict[str, Any] | None = None
+    model_config = ConfigDict(extra="forbid")
+
+    ohlcv: InspectBarOHLCV
+    preset_id: str | None = Field(
+        default=None, min_length=1, max_length=80, pattern=r"^[A-Za-z0-9_.-]+$"
+    )
+    context: InspectBarContext | None = None
 
 
 def _login_csrf_cookie_name(request: Request) -> str:
@@ -2476,6 +2509,17 @@ async def bot_detail_realtime(
 
     bot_view = _bot_view(bot, runtime)
 
+    open_positions_count: int | None = None
+    reporting_service = getattr(request.app.state, "bot_reporting_service", None)
+    if reporting_service is not None:
+        try:
+            open_positions_count = await reporting_service.count_open_trades(
+                identity.principal, bot_id
+            )
+        except BotReportError, SQLAlchemyError, RuntimeError:
+            # Người chỉ có quyền xem trạng thái bot không được suy ra số liệu báo cáo.
+            open_positions_count = None
+
     # Tính toán fingerprint kiểm tra delta fetching
     current_fp_items = [
         str(bot_view.control_revision),
@@ -2483,6 +2527,7 @@ async def bot_detail_realtime(
         str(bot_view.readiness),
         str(bot_view.entry_state),
         str(bot_view.entry_allowed),
+        str(open_positions_count),
     ]
     current_fingerprint = hashlib.sha256(":".join(current_fp_items).encode()).hexdigest()[:16]
 
@@ -3587,6 +3632,7 @@ async def flatten_operation_page(
 async def telegram_bindings_page(
     request: Request,
     identity: Annotated[AuthIdentity, Depends(current_identity)],
+    flash: str | None = None,
 ) -> Response:
     """Liệt kê binding đã xác minh, không đọc hoặc hiển thị Telegram user ID."""
     try:
@@ -3600,7 +3646,12 @@ async def telegram_bindings_page(
     return templates.TemplateResponse(
         request=request,
         name="admin/telegram_bindings.html",
-        context={"identity": identity, "bindings": bindings, "csrf_token": csrf_token},
+        context={
+            "identity": identity,
+            "bindings": bindings,
+            "csrf_token": csrf_token,
+            "telegram_revoked": flash == "telegram-revoked",
+        },
         headers={"Cache-Control": "no-store"},
     )
 
@@ -3624,7 +3675,27 @@ async def telegram_link_form(
             )
         csrf_token = await _auth_service(request).issue_csrf_token(read_session_cookie(request))
     except ActionChallengeError as error:
-        raise HTTPException(status_code=error.status_code, detail=error.message) from error
+        if error.code in SAFE_ERROR_REASONS:
+            raise AdminHTTPException(
+                error.status_code,
+                "Không thể tạo mã liên kết Telegram.",
+                reason_code=error.code,
+            ) from error
+        raise HTTPException(
+            status_code=error.status_code,
+            detail="Không thể tạo mã liên kết Telegram.",
+        ) from error
+    except TelegramStepUpError as error:
+        if error.code in SAFE_ERROR_REASONS:
+            raise AdminHTTPException(
+                error.status_code,
+                "Không thể tạo mã liên kết Telegram.",
+                reason_code=error.code,
+            ) from error
+        raise HTTPException(
+            status_code=error.status_code,
+            detail="Không thể tạo mã liên kết Telegram.",
+        ) from error
     except ValueError as error:
         status = 403 if "owner" in str(error).lower() or "mfa" in str(error).lower() else 422
         raise HTTPException(
@@ -3665,13 +3736,36 @@ async def telegram_revoke_form(
                 identity.principal, membership_id, reason=values.get("reason", "")
             )
     except ActionChallengeError as error:
-        raise HTTPException(status_code=error.status_code, detail=error.message) from error
+        if error.code in SAFE_ERROR_REASONS:
+            raise AdminHTTPException(
+                error.status_code,
+                "Không thể thu hồi liên kết Telegram.",
+                reason_code=error.code,
+            ) from error
+        raise HTTPException(
+            status_code=error.status_code,
+            detail="Không thể thu hồi liên kết Telegram.",
+        ) from error
+    except TelegramStepUpError as error:
+        if error.code in SAFE_ERROR_REASONS:
+            raise AdminHTTPException(
+                error.status_code,
+                "Không thể thu hồi liên kết Telegram.",
+                reason_code=error.code,
+            ) from error
+        raise HTTPException(
+            status_code=error.status_code,
+            detail="Không thể thu hồi liên kết Telegram.",
+        ) from error
     except ValueError as error:
         status = 403 if "owner" in str(error).lower() or "mfa" in str(error).lower() else 422
         raise HTTPException(
             status_code=status, detail="Không thể thu hồi liên kết Telegram."
         ) from error
-    return Response(status_code=303, headers={"Location": "/admin/telegram"})
+    return Response(
+        status_code=303,
+        headers={"Location": "/admin/telegram?flash=telegram-revoked"},
+    )
 
 
 _TOPIC_SETUP_FAILED = (
@@ -5859,8 +5953,8 @@ async def inspect_bar_api(
 
     trace = microscope_service.inspect_bar(
         card=card,
-        ohlcv=payload.ohlcv,
-        context=payload.context,
+        ohlcv=payload.ohlcv.model_dump(),
+        context=payload.context.model_dump(exclude_none=True) if payload.context else None,
     )
 
     return {

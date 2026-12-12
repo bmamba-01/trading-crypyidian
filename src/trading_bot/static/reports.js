@@ -46,20 +46,11 @@
     button.addEventListener("click", () => setQuickRange(button.dataset.quickRange));
   });
 
-  // Nút sao chép mã (ID giao dịch, mã băm báo cáo); mã đầy đủ vẫn có trong văn bản trang.
+  // Nút sao chép mã (ID giao dịch, mã băm báo cáo); dùng tiện ích chung để tránh lộ nội dung.
   document.addEventListener("click", async (event) => {
     const button = event.target.closest(".report-page .copy-btn[data-copy]");
     if (!button) return;
-    try {
-      await navigator.clipboard.writeText(button.dataset.copy || "");
-      toast({ tone: "success", title: "Đã sao chép", message: button.dataset.copy, timeout: 2500 });
-    } catch {
-      toast({
-        tone: "warning",
-        title: "Không sao chép được",
-        message: "Trình duyệt chặn bộ nhớ tạm; chọn mã và sao chép thủ công.",
-      });
-    }
+    await window.CrypidianClipboard?.copy(button.dataset.copy || "");
   });
 
   // Gắn nhãn ca hậu kiểm: số liệu ca do máy chủ đọc từ ledger PAPER, không lấy từ trang.

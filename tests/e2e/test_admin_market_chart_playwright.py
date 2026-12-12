@@ -919,6 +919,8 @@ def test_market_chart_renders_overlays_polls_and_is_responsive(server_url: str) 
         box_chart = chart.bounding_box()
         box_insights = insights.bounding_box()
         assert box_chart["width"] >= 900  # biểu đồ trải rộng trọn chiều ngang ở 1280px
+        assert box_insights["x"] <= box_chart["x"] + 1
+        # Insights nằm dưới canvas khi chart dùng bố cục full-width.
         assert box_insights["y"] >= box_chart["y"] + box_chart["height"] - 1
 
         # Thẻ tín hiệu SIG-3: hướng, SL, checklist và quyết định không vào lệnh gần nhất.

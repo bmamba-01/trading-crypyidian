@@ -190,6 +190,7 @@ def test_idempotency_and_request_headers_are_validated_and_forwarded() -> None:
         "bot_id": BOT_ID,
         "draft_id": DRAFT_ID,
         "expected_revision": 1,
+        "approval_id": None,
         "idempotency_key": "publish-key-0001",
         "request_id": request_id,
     }

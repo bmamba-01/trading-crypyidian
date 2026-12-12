@@ -11,7 +11,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from trading_bot.adapters.database.repositories.learning_observations_admin import (
     LearningObservationAdminItem,
 )
-from trading_bot.admin.web_router import _auth_service, _templates
+from trading_bot.admin.web_router import AdminHTMLRoute, _auth_service, _templates
 from trading_bot.application.learning_observations_admin import (
     LearningObservationsAdminService,
 )
@@ -27,7 +27,7 @@ from trading_bot.auth.route_policy import permission_route
 from trading_bot.auth.router import current_identity
 from trading_bot.auth.service import AuthenticationFailure, AuthIdentity
 
-router = APIRouter(tags=["admin web"])
+router = APIRouter(tags=["admin web"], route_class=AdminHTMLRoute)
 
 _KIND_TITLES = {
     "observation": "Quan sát gần đây",

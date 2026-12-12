@@ -277,9 +277,10 @@ def _build_client() -> TestClient:
 
     # Learning model registry
     registry_facade = AsyncMock()
-    registry_facade.list_entries.return_value = []
+    registry_facade.count_entries.return_value = 0
+    registry_facade.list_entries_page.return_value = []
     registry_facade.get_active_pointer.return_value = None
-    registry_facade.list_events.return_value = []
+    registry_facade.list_events_for_entries.return_value = {}
     app.state.learning_model_registry_service = SimpleNamespace(
         for_principal=lambda p: registry_facade
     )

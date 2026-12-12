@@ -340,6 +340,31 @@ class BotReportingService:
             **scope,
         )
 
+    async def count_open_trades(self, principal: Principal, bot_id: UUID) -> int:
+        """Đếm vị thế mở qua cùng workspace và quyền ``REPORT_READ`` của báo cáo bot."""
+        async with self._read_unit(
+            workspace_id=principal.workspace_id,
+            bot_id=bot_id,
+            actor_membership_id=principal.membership_id,
+            snapshot_read_only=True,
+        ) as unit:
+            repository = self._repository(unit.session)
+            try:
+                await self._grants(unit.authorization_session).require(
+                    principal, bot_id=bot_id, permission=BotPermission.REPORT_READ
+                )
+            except PermissionError as error:
+                raise _not_found() from error
+            bot = await repository.get_bot(workspace_id=principal.workspace_id, bot_id=bot_id)
+            if bot is None:
+                raise _not_found()
+            return int(
+                await repository.count_open_trades(
+                    workspace_id=principal.workspace_id,
+                    bot_id=bot_id,
+                )
+            )
+
     async def get_bot_report(self, query: BotReportQuery, principal: Principal) -> BotReport:
         """Báo cáo một bot; chỉ trade của đúng workspace/bot/account trong ``[start, end)``."""
         if query.scope is not ReportScope.BOT:
