@@ -186,6 +186,59 @@ def test_live_monitor_streams_paper_events_scoped_and_responsive(
         assert browser_page.evaluate(
             "[...document.querySelectorAll('[data-severity=\"muted\"]')].every((e) => e.hidden)"
         )
+        browser_page.get_by_label("Hiện tín hiệu bị bỏ").check()
+        sound_toggle = browser_page.locator("[data-live-sound]")
+        sound_toggle.check()
+        assert sound_toggle.is_checked()
+        sound_toggle.uncheck()
+        assert not sound_toggle.is_checked()
+
+        # Mở hộp chọn bot & kiểm tra layout checkbox/badge không bị kéo giãn hoặc ép dọc
+        picker = browser_page.locator("details.live-mon__picker")
+        picker.locator("summary").click()
+        expect(picker).to_have_attribute("open", "")
+        picker_boxes = picker.evaluate(
+            """(node) => [...node.querySelectorAll('.live-mon__bot-option')].map((opt) => {
+              const cb = opt.querySelector('input[type="checkbox"]');
+              const badge = opt.querySelector('.badge');
+              const cRect = cb ? cb.getBoundingClientRect() : null;
+              const bRect = badge ? badge.getBoundingClientRect() : null;
+              return {
+                cbWidth: cRect ? cRect.width : 0,
+                cbHeight: cRect ? cRect.height : 0,
+                badgeHeight: bRect ? bRect.height : 0,
+              };
+            })"""
+        )
+        assert picker_boxes
+        for item in picker_boxes:
+            assert 10 <= item["cbWidth"] <= 28, item
+            assert 10 <= item["cbHeight"] <= 28, item
+            assert item["badgeHeight"] <= 36, item
+
+        # Kiểm tra tham số since trên /admin/api/live/snapshot
+        since_resp = browser_page.request.get(
+            f"{base_url}/admin/api/live/snapshot?bot={bots['a']}&since={payload['cursor']}"
+        )
+        assert since_resp.status == 200, since_resp.text()
+
+        # Bỏ chọn bot b và nhấn nút lọc -> trang chỉ theo dõi 1 bot a
+        picker.locator(f'input[type="checkbox"][value="{bots["b"]}"]').uncheck()
+        picker.get_by_role("button", name="Áp dụng bộ lọc bot").click()
+        browser_page.wait_for_url(f"**/*bot={bots['a']}*")
+        expect(browser_page.locator("[data-live-connection]")).to_have_attribute(
+            "data-state", "sse", timeout=15_000
+        )
+        expect(browser_page.locator("[data-live-bots] [data-bot-row]")).to_have_count(1)
+        expect(browser_page.locator(f'[data-bot-row="{bots["a"]}"]')).to_be_visible()
+
+        # Mở lại đủ 2 bot để kiểm tra fallback poll phía dưới
+        browser_page.goto(
+            f"{base_url}/admin/live?bot={bots['a']}&bot={bots['b']}", wait_until="domcontentloaded"
+        )
+        expect(browser_page.locator("[data-live-connection]")).to_have_attribute(
+            "data-state", "sse", timeout=15_000
+        )
 
         assert browser_page.evaluate("document.documentElement.scrollWidth <= innerWidth"), (
             browser_page.evaluate(_OVERFLOW_DIAGNOSTIC_JS)

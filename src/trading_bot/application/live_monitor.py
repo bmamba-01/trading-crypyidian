@@ -153,11 +153,24 @@ class LiveMonitorService:
         equity_inputs = await repository.equity_inputs(
             workspace_id=workspace_id, bot_ids=bot_ids, day_start=day_start
         )
-        clock = await repository.feed_clock(workspace_id=workspace_id)
-        sent = self._clock()
-        db_now = await repository.database_now()
-        skew_ms = measure_clock_skew_ms(sent, db_now, self._clock())
-        outbox = await repository.outbox_stats(workspace_id=workspace_id)
+        if bot_ids:
+            clock = await repository.feed_clock(workspace_id=workspace_id)
+            sent = self._clock()
+            db_now = await repository.database_now()
+            skew_ms = measure_clock_skew_ms(sent, db_now, self._clock())
+            outbox = await repository.outbox_stats(workspace_id=workspace_id)
+        else:
+            clock = {"latest_mark_at": None, "latest_bar_close_at": None}
+            db_now = await repository.database_now()
+            skew_ms = 0
+            outbox = {
+                "pending": 0,
+                "oldest": None,
+                "unconsumed_pending": 0,
+                "retrying": 0,
+                "processing": 0,
+                "dead_lettered": 0,
+            }
         heartbeats = await repository.runtime_heartbeats(workspace_id=workspace_id, bot_ids=bot_ids)
 
         seeds = equity_inputs["seeds"]

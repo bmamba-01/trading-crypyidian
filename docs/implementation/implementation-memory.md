@@ -8352,3 +8352,14 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
 - **Kiểm chứng (`12/12/2026`):**
   - `ruff format --check` & `ruff check`: đạt.
   - `uv run pytest -q tests/unit/test_admin_reports_page_layout.py tests/unit/test_cry371_report_filters_comparison.py tests/unit/test_admin_reports_revamp.py tests/unit/test_admin_web_views.py tests/e2e/test_cry371_reports_filters_playwright.py`: **54 passed in 17.36s** (0 skipped).
+
+### 2026-12-12 — Sửa vỡ layout chọn bot & lỗi 503 khi phạm vi bot rỗng trên `/admin/live`
+
+- **Bối cảnh & Quyết định:**
+  - `src/trading_bot/static/pages/filters.css`: quy tắc `.admin-filter :is(select, input:not([type="hidden"]))` ép `width: 100%` và `min-height: 44px` lên cả `input[type="checkbox"]`, làm ô chọn bot trên `/admin/live` bị kéo giãn đè chữ và ép dọc badge trạng thái. Đã loại trừ `:not([type="checkbox"]):not([type="radio"])`, đồng thời bổ sung style gọn cho `.live-mon__bot-option` (`min-width: 0; width: 1.15rem; height: 1.15rem;` cho checkbox và `white-space: nowrap` cho badge) trong `src/trading_bot/static/admin.css`.
+  - `src/trading_bot/application/live_monitor.py`: khi `bot_ids` sau lọc quyền rỗng (ví dụ `analyst_reviewer` chưa có `bot_grant`), `_state` không gọi `outbox_stats`/`feed_clock` (tránh `wp01e_outbox_telemetry` ném `OUTBOX_TELEMETRY_SCOPE_DENIED` → 503) mà trả về trạng thái rỗng an toàn `200 OK`.
+  - Mở rộng `tests/e2e/test_admin_live_monitor_playwright.py` kiểm tra toàn bộ option/tham số trên `/admin/live`: chọn/bỏ chọn bot, kích thước checkbox/badge ở cả 3 viewport, toggle `Hiện tín hiệu bị bỏ` & `Âm thanh`, và tham số `since`.
+- **Kiểm chứng cuối:**
+  - `ruff format --check` & `ruff check`: đạt; `mypy --follow-imports=silent src/trading_bot/application/live_monitor.py`: `Success: no issues found in 1 source file`.
+  - `pytest tests/unit/test_admin_live_monitor_router.py tests/unit/test_live_monitor_domain.py tests/unit/test_live_monitor_service.py tests/e2e/test_admin_live_monitor_playwright.py -v`: **37 passed in 189.89s** (0 skipped).
+- **Còn mở:** Không.

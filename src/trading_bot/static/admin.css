@@ -5458,8 +5458,10 @@ input[type="checkbox"].ios-switch:disabled,
 .live-mon__toggle { display: inline-flex; align-items: center; gap: 0.4rem; min-height: 44px; cursor: pointer; }
 .live-mon__picker { border: 1px solid var(--border-subtle); border-radius: 10px; padding: 0.5rem 0.9rem; background: var(--bg-surface); }
 .live-mon__picker summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-weight: 600; }
-.live-mon__picker-form fieldset { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap: 0.25rem 1rem; margin-bottom: 0.75rem; }
-.live-mon__bot-option { display: flex; align-items: center; gap: 0.5rem; min-height: 44px; }
+.live-mon__picker-form fieldset { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: 0.5rem 0.75rem; margin-bottom: 0.75rem; border: 0; padding: 0; }
+.live-mon__bot-option { display: flex; align-items: center; gap: 0.55rem; min-height: 44px; padding: 0.4rem 0.65rem; border: 1px solid var(--border-subtle); border-radius: 8px; background: var(--bg-surface-subtle); cursor: pointer; min-width: 0; }
+.live-mon__bot-option input[type="checkbox"] { flex: 0 0 auto; width: 1.15rem; height: 1.15rem; min-width: 0; min-height: 0; margin: 0; cursor: pointer; }
+.live-mon__bot-option .badge { flex: 0 0 auto; margin-left: auto; white-space: nowrap; }
 .live-mon__alerts { display: flex; flex-direction: column; gap: 0.4rem; }
 .live-mon__alerts:empty { display: none; }
 .live-mon__alert { margin: 0; padding: 0.5rem 0.75rem; border-radius: 8px; border-left: 4px solid var(--info); background: var(--info-bg); color: var(--text-main); overflow-wrap: anywhere; }
