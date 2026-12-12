@@ -44,10 +44,19 @@ def test_bot_trade_post_mortem_is_available_in_dialog_template() -> None:
 def test_long_card_and_picker_collections_use_shared_pagination() -> None:
     contracts = {
         "dashboard.html": 'data-pagination-label="Bot đang theo dõi"',
-        "learning_model_registry.html": 'data-pagination-label="Phiên bản mô hình"',
         "learning_paper_performance.html": 'data-pagination-label="Báo cáo hiệu năng PAPER"',
     }
     for filename, contract in contracts.items():
         source = (ROOT / "src/trading_bot/templates/admin" / filename).read_text(encoding="utf-8")
         assert "data-admin-pagination-items=" in source
         assert contract in source
+
+    registry_template = (
+        ROOT / "src/trading_bot/templates/admin/learning_model_registry.html"
+    ).read_text(encoding="utf-8")
+    registry_router = (
+        ROOT / "src/trading_bot/admin/learning_model_registry_page_router.py"
+    ).read_text(encoding="utf-8")
+    assert "data-admin-pagination-items=" not in registry_template
+    assert 'class="lx-pagination learning-registry-pagination"' in registry_template
+    assert "page_size = 20" in registry_router

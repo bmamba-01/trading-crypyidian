@@ -16,7 +16,7 @@ from trading_bot.adapters.database.repositories.learning_scoring_deployments imp
     ScorerDeploymentConflict,
     ScorerDeploymentRightsUnavailable,
 )
-from trading_bot.admin.web_router import _auth_service, _templates
+from trading_bot.admin.web_router import AdminHTMLRoute, _auth_service, _templates
 from trading_bot.auth.cookies import read_session_cookie
 from trading_bot.auth.policy import MfaMethod, Permission, Principal, authorize
 from trading_bot.auth.route_policy import permission_route
@@ -36,7 +36,7 @@ from trading_bot.domain.learning.scoring_deployment import (
     ScorerDeploymentMode,
 )
 
-router = APIRouter(tags=["admin web"])
+router = APIRouter(tags=["admin web"], route_class=AdminHTMLRoute)
 
 _MODE_LABELS = {
     ScorerDeploymentMode.DISABLED: "Đang tắt",

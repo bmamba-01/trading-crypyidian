@@ -85,11 +85,20 @@ def _assert_layout(page: Page, width: int) -> None:
     overflow = page.evaluate("document.documentElement.scrollWidth - innerWidth")
     assert overflow <= 0, (width, overflow)
     small = page.evaluate(
-        """[...document.querySelectorAll(
-              'main input:not([type=hidden]), main select, main button')]
-            .filter(e => { const r = e.getBoundingClientRect();
-                           return r.width > 0 && r.height > 0 && r.height < 44; })
-            .map(e => e.outerHTML.slice(0, 80))"""
+        """(viewportWidth) => {
+          const touchLayout = viewportWidth <= 899 || matchMedia('(pointer: coarse)').matches;
+          return [...document.querySelectorAll(
+            'main input:not([type=hidden]), main select, main button')]
+            .filter(e => {
+              const r = e.getBoundingClientRect();
+              if (r.width <= 0 || r.height <= 0) return false;
+              const desktopMinimum = e.matches('input, select') ? 40
+                : e.matches('.btn-sm') ? 32 : 36;
+              return r.height < (touchLayout ? 44 : desktopMinimum);
+            })
+            .map(e => e.outerHTML.slice(0, 80));
+        }""",
+        width,
     )
     assert small == [], (width, small[:3])
 

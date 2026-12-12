@@ -60,6 +60,16 @@ class _RegistryFacade:
     async def list_entries(self) -> tuple[LearningModelRegistryEntry, ...]:
         return (self.entry,)
 
+    async def count_entries(self, *, state=None) -> int:
+        del state
+        return 1
+
+    async def list_entries_page(
+        self, *, offset: int, limit: int
+    ) -> tuple[LearningModelRegistryEntry, ...]:
+        del offset, limit
+        return (self.entry,)
+
     async def get_active_pointer(self) -> LearningModelActivePointer:
         return LearningModelActivePointer(
             workspace_id=WORKSPACE_ID,
@@ -107,6 +117,12 @@ class _RegistryFacade:
                 expected_revision=2,
             ),
         )
+
+    async def list_events_for_entries(
+        self, registry_ids: tuple[UUID, ...], *, per_entry_limit: int = 20
+    ) -> dict[UUID, tuple[LearningModelRegistryEvent, ...]]:
+        del per_entry_limit
+        return {registry_id: await self.list_events(registry_id) for registry_id in registry_ids}
 
     async def approve(
         self,

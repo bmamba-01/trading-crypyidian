@@ -70,6 +70,14 @@ class _WorkspaceRegistry:
     async def list_entries(self):
         return (self.entry,)
 
+    async def count_entries(self, *, state=None):
+        del state
+        return 1
+
+    async def list_entries_page(self, *, offset, limit):
+        del offset, limit
+        return (self.entry,)
+
     async def get_active_pointer(self):
         return LearningModelActivePointer(self.workspace_id, None, 0, None, NOW)
 
@@ -77,6 +85,10 @@ class _WorkspaceRegistry:
         if registry_id != self.entry.id:
             raise LookupError("Không thuộc workspace hiện tại.")
         return self.events
+
+    async def list_events_for_entries(self, registry_ids, *, per_entry_limit=20):
+        del per_entry_limit
+        return dict.fromkeys(registry_ids, self.events)
 
 
 class _AuthService:

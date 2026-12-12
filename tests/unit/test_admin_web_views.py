@@ -798,6 +798,7 @@ class CreateBotStub(BotAdminStub):
 class TelegramBindingsStub:
     def __init__(self) -> None:
         self.actions: list[tuple[object, ...]] = []
+        self.revoke_error: Exception | None = None
 
     async def list_bindings(self, _principal: Principal) -> list[dict[str, str]]:
         return [{"id": "binding-id", "membership_id": str(MEMBERSHIP), "created_at": "now"}]
@@ -810,6 +811,8 @@ class TelegramBindingsStub:
         )
 
     async def revoke(self, principal: Principal, membership_id: UUID, *, reason: str) -> int:
+        if self.revoke_error is not None:
+            raise self.revoke_error
         self.actions.append(("revoke", principal.workspace_id, membership_id, reason))
         return 1
 
@@ -997,8 +1000,36 @@ def test_telegram_revoke_form_checks_csrf_before_service() -> None:
 
     assert denied.status_code == 403
     assert response.status_code == 303
-    assert response.headers["Location"] == "/admin/telegram"
+    assert response.headers["Location"] == "/admin/telegram?flash=telegram-revoked"
     assert service.actions == [("revoke", WORKSPACE, MEMBERSHIP, "thu hồi")]
+
+    page = client.get(response.headers["Location"])
+    assert page.status_code == 200
+    assert "Đã thu hồi liên kết Telegram" in page.text
+
+
+def test_telegram_revoke_form_exposes_typed_step_up_code_safely() -> None:
+    from trading_bot.application.telegram_binding import TelegramStepUpError
+
+    client = _client()
+    service = TelegramBindingsStub()
+    service.revoke_error = TelegramStepUpError(
+        403,
+        "RECENT_MFA_REQUIRED",
+        "Chi tiết nội bộ không được phản chiếu.",
+    )
+    client.app.state.telegram_binding_service = service
+    client.app.state.auth_service = AuthServiceStub()
+
+    response = client.post(
+        f"/admin/telegram/revoke/{MEMBERSHIP}",
+        data={"csrf_token": "csrf-token-test-123", "reason": "thu hồi"},
+    )
+
+    assert response.status_code == 403
+    assert "RECENT_MFA_REQUIRED" in response.text
+    assert "Cần xác thực MFA gần đây" in response.text
+    assert "Chi tiết nội bộ không được phản chiếu" not in response.text
 
 
 class SnapshotReportingStub:

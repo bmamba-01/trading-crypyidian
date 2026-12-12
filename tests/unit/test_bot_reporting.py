@@ -1590,6 +1590,24 @@ async def test_bot_report_runs_in_read_only_bot_scoped_unit() -> None:
 
 
 @pytest.mark.asyncio
+async def test_open_trade_count_requires_report_grant_and_uses_workspace_bot_scope() -> None:
+    assert await service().count_open_trades(ANALYST, BOT_A) == 1
+
+    expected_scope = {
+        "workspace_id": W1,
+        "bot_id": BOT_A,
+        "actor_membership_id": ANALYST.membership_id,
+        "snapshot_read_only": True,
+    }
+    assert STORE.units == [expected_scope, expected_scope]
+    assert STORE.calls.index(f"get_bot:{BOT_A}") < STORE.calls.index(f"open_count:{BOT_A}")
+
+    with pytest.raises(BotReportError) as caught:
+        await service().count_open_trades(OPERATOR, BOT_A)
+    assert caught.value.status_code == 404
+
+
+@pytest.mark.asyncio
 async def test_implicit_bot_omission_is_rejected() -> None:
     with pytest.raises(BotReportError) as caught:
         await service().get_bot_report(bot_query(None), OWNER)

@@ -428,12 +428,7 @@
   panel.addEventListener("click", async (event) => {
     const button = event.target.closest(".copy-btn");
     if (!button) return;
-    try {
-      await navigator.clipboard.writeText(button.dataset.copy || "");
-      window.crypidianToast?.show({ tone: "success", title: "Đã sao chép mã", message: button.dataset.copy, timeout: 2500 });
-    } catch {
-      window.crypidianToast?.show({ tone: "warning", title: "Không sao chép được", message: "Trình duyệt chặn bộ nhớ tạm; chọn mã trong ô và sao chép thủ công." });
-    }
+    await window.CrypidianClipboard?.copy(button.dataset.copy || "");
   });
   const cancel = () => {
     clearTimeout(timer);

@@ -8420,3 +8420,31 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
 - **Kiểm chứng cuối:**
   - `pytest tests/unit/test_admin_market_chart.py tests/unit/test_dark_mode_theme_sync.py -q`: **đạt** (0 skipped).
 - **Còn mở:** Lên phương án revamp giao diện trang Bot (`/admin/bots`, `/admin/bots/{id}`) giảm loãng thông tin.
+
+### 2026-12-12 — CRY-115 [UIKIT/debt]: rà và đóng các khoản nợ UI còn lại
+
+- **Phạm vi / quyết định:** Đối chiếu lại tiêu chí CRY-115 với thay đổi đã có sau ngày tạo ticket; giữ nguyên CSS mật độ desktop của CRY-443, không sửa lại các controls đang cố ý compact. Tài liệu UI kit và E2E responsive được đồng bộ để desktop kiểm 36px nút thường / 32px `.btn-sm` / 40px input-select; mobile hoặc coarse pointer kiểm 44px.
+- **Thay đổi:**
+  - Gom cấu trúc `.kv-grid`/`.kpi-card--h` và clipboard thành tiện ích dùng chung; helper không đưa deep link bí mật vào toast. Tom Select đặt ô tìm lên trước chip đã chọn.
+  - Sáu trang HTML learning dùng `AdminHTMLRoute`; registry dùng tổng số đếm + 20 entry/trang và một truy vấn lấy tối đa 20 event gần nhất mỗi entry trong cùng workspace, thay N+1.
+  - Telegram revoke có flash thành công; lỗi link/revoke chỉ trả thông điệp và mã an toàn. Inspector dùng schema OHLCV/context giới hạn, giữ khả năng gửi nến sai hình học xuống L0 và không mở CSRF cho endpoint mô phỏng chỉ đọc.
+  - Đếm vị thế mở qua quyền `REPORT_READ` và workspace/bot scope trước khi đưa số đếm vào fingerprint realtime. Bổ sung chú giải volume, nền tooltip đặc trong cả hai theme và hợp nhất các hàng glossary trùng.
+- **Điều tra E2E:** bốn lỗi ban đầu ở 1280px do assertion cũ ép 44px cho mọi điều khiển desktop, trong khi CRY-443 đã chốt mật độ compact. Xác minh computed style cho Microscope/Backtest; thay đổi policy assertion và tài liệu, không đổi CSS sản phẩm.
+- **Kiểm chứng cuối:**
+  - Unit liên quan (`test_admin_realtime_api`, `test_admin_web_views`, `test_bot_reporting`, `test_cry115_admin_ui_debt`, `test_microscope_replay`, các test learning model registry): **183 passed**, 0 skipped.
+  - Playwright learning/model registry, training/splits/scoring/observations, Microscope/strategy/backtest và report filters: **33 passed**, 0 skipped.
+  - Ruff check + format, `node --check` cho 9 script đã đổi, `git diff --check`: đạt.
+  - Mypy có 3 lỗi tiền tồn tại ở mã không đổi: `higher_bars` gán tuple/list và lời gọi `get_bot_detail` không có trên `BotReportingService` (2 vị trí trong `bot_reporting.py`), cùng kiểu `**kwargs` step-up tại `web_router.py:3560`; lỗi `Any` ở phương thức mới `count_open_trades` đã sửa bằng chuyển kiểu int.
+- **Trạng thái cuối:** Commit `70026be1` đã push lên `origin/codex/cry115-ui-debt`; Itsaplan CRY-115 chuyển Done và có ghi nhận commit cùng kết quả kiểm thử.
+
+### 2026-12-12 — CRY-115 follow-up khi chuẩn bị merge vào `dev`
+
+- **Phát hiện và sửa:** Khi gắn `AdminHTMLRoute` cho router trang registry, request fetch với `Accept: application/json` vào `/admin/learning/models` bị trả trang HTML ở lỗi 401. `AdminHTMLRoute` hiện giữ JSON error contract khi client ưu tiên JSON và không đồng thời yêu cầu HTML; thêm nữa, contract test bot API bao gồm `approval_id=None`, còn pagination test phản ánh đúng phân trang server-side 20 mục của registry thay vì đòi client-side pagination.
+- **Kiểm chứng liên quan:** `PYTHONPATH=. uv run pytest tests/unit/test_admin_session_redirect.py tests/unit/test_admin_list_pagination.py tests/unit/test_admin_bots_api.py tests/unit/test_cry115_admin_ui_debt.py -q --tb=short`: **95 passed in 12.42s**, 0 skipped. Playwright learning/model registry, training/splits/scoring/observations, strategy/backtest và report filters: **33 passed in 54.11s**, 0 skipped. Ruff check/format và `git diff --check`: đạt.
+- **Full unit suite trên nhánh tính năng trước merge:** `PYTHONPATH=. uv run pytest tests/unit -q --tb=short` in summary **2811 passed, 27 failed in 483.58s**. Các lỗi gồm AI-3 proposal replay, DB composition, replay/backtest, role API và expanded strategy registry; suite không thoát sạch sau summary do bước pytest cleanup tiếp tục dùng CPU và đã được dừng thủ công. Hai lỗi AI-3 (`test_backtest_proposal_runs_both_arms_on_same_bundle_deterministically`, `test_portfolio_change_runs_replay_once_and_compares_on_portfolio`) đã được tái hiện độc lập trên `dev`; các lỗi còn lại chưa được quy kết và cần được phân biệt trên kết quả merge. Không coi full suite này là đạt.
+
+### 2026-12-12 — CRY-115 tích hợp với `dev@41bb0c3e`
+
+- **Giải quyết khác biệt giữa nhánh:** Giữ xử lý `artifact_id=""` đã có trên `dev` và thêm pagination registry server-side 20 mục; cập nhật facade mock trong `test_admin_all_pages_param_matrix` theo contract `count_entries` / `list_entries_page` / `list_events_for_entries`. Với market chart, giữ layout full-width và panel ICT duy nhất dưới chart từ `dev`/PR #37, đồng thời giữ tooltip chú giải volume của CRY-115.
+- **Điều tra E2E:** Sau PR #37, `.mc-main` dùng một cột full-width; E2E cũ vẫn đòi panel nhận định ở cột phải tại 1280px. Cập nhật assertion để kiểm tra panel nhận định xếp dưới canvas; không thay CSS giao diện.
+- **Kiểm chứng trên cây merge:** Unit **284 passed in 28.99s** gồm route/auth, registry, query param matrix, bot reporting và market chart. Playwright learning/model registry, training/splits/scoring/observations, strategy/backtest, report filters và market chart: **39 passed in 95.88s**. Ruff check, format (**1977 files**), `git diff --check` và mypy router registry đạt.
