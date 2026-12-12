@@ -651,7 +651,10 @@ def test_market_chart_renders_overlays_polls_and_is_responsive(server_url: str) 
         )
         assert panel_background == "rgb(5, 10, 24)"
         page.screenshot(path=str(SCREENSHOTS_DIR / "admin-filter-density-panel.png"))
-        expect(page.locator('[data-layer="ict_zones"]')).to_be_checked()
+        # Mặc định gọn gàng: chỉ bật ema/vwap/signal/paper/quote; lớp phân tích sâu mặc định tắt.
+        expect(page.locator('[data-layer="ema"]')).to_be_checked()
+        expect(page.locator('[data-layer="vwap"]')).to_be_checked()
+        expect(page.locator('[data-layer="ict_zones"]')).not_to_be_checked()
         expect(page.locator('[data-layer="killzones"]')).not_to_be_checked()
         page.locator('[data-layer="killzones"]').check()
         expect(strip.locator("[data-ov-killzones]")).not_to_be_empty()
@@ -663,18 +666,18 @@ def test_market_chart_renders_overlays_polls_and_is_responsive(server_url: str) 
         expect(settings_dialog).not_to_be_visible()
         expect(settings_button).to_be_focused()
 
-        # CK-4: TPO mặc định tắt; nPOC/VAH-VAL mặc định bật.
+        # CK-4: TPO và nPOC/VAH-VAL mặc định tắt để biểu đồ thoáng; bật thủ công vẫn hoạt động.
         settings_button.click()
         expect(page.locator('[data-layer="tpo"]')).not_to_be_checked()
-        expect(page.locator('[data-layer="profile_levels"]')).to_be_checked()
+        expect(page.locator('[data-layer="profile_levels"]')).not_to_be_checked()
         page.locator('[data-layer="tpo"]').check()
         page.locator("#market-chart").screenshot(
             path=str(SCREENSHOTS_DIR / "ck4-tpo-npoc-desktop.png")
         )
         page.locator('[data-layer="tpo"]').uncheck()
 
-        # CK-5: ZigZag mặc định bật; VSA tô volume khi bật (mặc định theo delta).
-        expect(page.locator('[data-layer="zigzag"]')).to_be_checked()
+        # CK-5: ZigZag và VSA mặc định tắt; bật thủ công vẫn hoạt động.
+        expect(page.locator('[data-layer="zigzag"]')).not_to_be_checked()
         expect(page.locator('[data-layer="vsa"]')).not_to_be_checked()
         page.locator('[data-layer="vsa"]').check()
         page.locator("#market-chart").screenshot(
@@ -840,8 +843,9 @@ def test_market_chart_renders_overlays_polls_and_is_responsive(server_url: str) 
         expect(page.locator("[data-layer-count]").first).to_have_text(f"4/{total}")
         expect(page.locator("[data-layer-count]").nth(1)).to_have_text(f"Lớp 4/{total}")
         page.locator("[data-layer-preset]").select_option("default")
+        expect(page.locator('[data-layer="ema"]')).to_be_checked()
         expect(page.locator('[data-layer="killzones"]')).not_to_be_checked()
-        expect(page.locator('[data-layer="ict_zones"]')).to_be_checked()
+        expect(page.locator('[data-layer="ict_zones"]')).not_to_be_checked()
         page.keyboard.press("Escape")
 
         # CK-8: nhiều khung — 2 khung → thêm khung 4H, có nến.
@@ -914,7 +918,8 @@ def test_market_chart_renders_overlays_polls_and_is_responsive(server_url: str) 
         page.screenshot(path=str(SCREENSHOTS_DIR / "ck10-insights-desktop.png"))
         box_chart = chart.bounding_box()
         box_insights = insights.bounding_box()
-        assert box_insights["x"] > box_chart["x"] + box_chart["width"] - 1  # cột phải ở 1280px
+        assert box_chart["width"] >= 900  # biểu đồ trải rộng trọn chiều ngang ở 1280px
+        assert box_insights["y"] >= box_chart["y"] + box_chart["height"] - 1
 
         # Thẻ tín hiệu SIG-3: hướng, SL, checklist và quyết định không vào lệnh gần nhất.
         signal = page.locator("[data-signal-card]")
