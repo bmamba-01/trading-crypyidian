@@ -8313,3 +8313,12 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - Ruff check/format đạt (15 file), mypy **9 source files, 0 lỗi**, `alembic heads` → `162d9cad5812 (head)`, `git diff --check` đạt.
 - **Self-review:** Dùng review package `origin/dev..HEAD` và tự kiểm tra migration/ACL, scope workspace, vòng đời worker, retry/dead-letter, unknown events và telemetry. Không có finding Critical, Important hoặc Minor; không có hành vi nào bị loại khỏi phạm vi review. Không dùng reviewer phụ.
 - **Trạng thái:** Đã merge fast-forward và push `dev` tại `0f0090fb`; Itsaplan CRY-238 đã chuyển Done.
+
+### 2026-12-12 — Sửa lỗi tương phản Dark Mode trên trang Hộp thư phê duyệt (SEC-21) & các lớp Bootstrap 5
+
+- **Bối cảnh & Quyết định:**
+  - `src/trading_bot/templates/admin/approvals.html` sử dụng các lớp Bootstrap 5 (`.alert-info`, `.text-muted`, `.card`, `.list-group-item`, `.form-control`, `.form-select`), nhưng `theme-init.js` & `theme-toggle.js` chỉ đặt `data-theme="dark"` mà chưa đồng bộ `data-bs-theme="dark"`, đồng thời `admin.css` chưa có override dark-mode cho các lớp Bootstrap này.
+  - Cập nhật `theme-init.js` và `theme-toggle.js` để đồng bộ cả `data-bs-theme`, bổ sung override `[data-theme="dark"]` trong `src/trading_bot/static/admin.css` và test tại `tests/unit/test_dark_mode_theme_sync.py`.
+- **Kiểm chứng cuối:**
+  - `ruff format --check` & `ruff check`: đạt; `pytest tests/unit/test_dark_mode_theme_sync.py -v`: **2 passed** (0 skipped).
+- **Còn mở:** Không.

@@ -11,6 +11,7 @@
     }
     const theme = saved || (mq && mq.matches ? "dark" : "light");
     document.documentElement.setAttribute("data-theme", theme);
+    document.documentElement.setAttribute("data-bs-theme", theme);
     return theme;
   };
   sync();

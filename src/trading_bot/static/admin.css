@@ -5560,3 +5560,58 @@ input[type="checkbox"].ios-switch:disabled,
   .live-mon__event.is-new { animation: none; outline: 2px solid var(--warning); }
   .live-mon__event--alert.is-new { outline-color: var(--danger); }
 }
+
+/* Đồng bộ lớp Bootstrap 5 (alert, card, list-group, text-muted, form-control) với chế độ tối */
+[data-theme="dark"] .text-muted {
+  color: var(--text-muted) !important;
+}
+[data-theme="dark"] .alert-info {
+  background: rgba(56, 189, 248, 0.12);
+  border-color: rgba(56, 189, 248, 0.35);
+  color: #e0f2fe;
+}
+[data-theme="dark"] .alert-warning {
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(245, 158, 11, 0.35);
+  color: #fef3c7;
+}
+[data-theme="dark"] .alert-danger {
+  background: rgba(239, 68, 68, 0.14);
+  border-color: rgba(239, 68, 68, 0.35);
+  color: #fee2e2;
+}
+[data-theme="dark"] .card {
+  background: var(--bg-surface, #0f172a);
+  border-color: var(--border, rgba(148, 163, 184, 0.22));
+  color: var(--text, #e2e8f0);
+}
+[data-theme="dark"] .card-header,
+[data-theme="dark"] .card-footer {
+  background: rgba(15, 23, 42, 0.72);
+  border-color: var(--border, rgba(148, 163, 184, 0.22));
+  color: var(--text, #e2e8f0);
+}
+[data-theme="dark"] .list-group-item {
+  background: transparent;
+  border-color: var(--border, rgba(148, 163, 184, 0.18));
+  color: var(--text, #e2e8f0);
+}
+[data-theme="dark"] .list-group-item-action:hover,
+[data-theme="dark"] .list-group-item-action:focus {
+  background: rgba(148, 163, 184, 0.12);
+  color: #f8fafc;
+}
+[data-theme="dark"] .form-control,
+[data-theme="dark"] .form-select {
+  background-color: var(--bg-surface, #0f172a);
+  border-color: var(--border, rgba(148, 163, 184, 0.3));
+  color: var(--text, #e2e8f0);
+}
+[data-theme="dark"] .form-control::placeholder {
+  color: var(--text-muted, #94a3b8);
+}
+[data-theme="dark"] pre.border {
+  background: rgba(15, 23, 42, 0.85);
+  border-color: var(--border, rgba(148, 163, 184, 0.25)) !important;
+  color: #e2e8f0;
+}
