@@ -692,7 +692,7 @@
     const input = layerInputs.find((element) => element.dataset.layer === key);
     return input ? input.checked : true;
   };
-  const STORAGE_KEY = "crypidian.marketChart.layers";
+  const STORAGE_KEY = "crypidian.marketChart.layers.v2";
   try {
     const saved = JSON.parse(window.localStorage.getItem(STORAGE_KEY) || "{}");
     for (const input of layerInputs) {
@@ -1480,6 +1480,20 @@
     positionLines: () => positionLineMeta.map((item) => ({ ...item })),
   };
   document.dispatchEvent(new CustomEvent("mc:chart-ready"));
+
+  // Tự động tải lại biểu đồ ngay khi đổi Bot hoặc Mã (không cần bấm nút Tìm).
+  const toolbarForm = document.querySelector(".mc-toolbar__select");
+  if (toolbarForm) {
+    for (const select of toolbarForm.querySelectorAll('select[name="bot_id"], select[name="symbol"]')) {
+      select.dataset.lastValue = select.value;
+      select.addEventListener("change", () => {
+        if (!select.value || select.value === select.dataset.lastValue) return;
+        select.dataset.lastValue = select.value;
+        if (typeof toolbarForm.requestSubmit === "function") toolbarForm.requestSubmit();
+        else toolbarForm.submit();
+      });
+    }
+  }
 
   // Polling 5 giây khi tab hiển thị; dừng hẳn khi mất quyền.
   const botId = container.dataset.botId;

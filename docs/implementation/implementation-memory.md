@@ -2,6 +2,15 @@
 
 Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗi vòng phải đọc toàn bộ phần liên quan; sau vòng phải ghi nhật ký, rồi đọc lại mục vừa ghi để xác minh. Lưu quyết định, lỗi và bài học có ích cho vòng sau; không ghi secret, credential, dữ liệu cá nhân hoặc thông tin tài khoản sàn.
 
+## 2026-12-12 — Revamp giao diện `/admin/chart`: tối giản lớp mặc định & tự động tải lại khi đổi Bot/Mã
+
+- **Thay đổi:**
+  - `src/trading_bot/templates/admin/market_chart.html`: thu gọn `LAYERS` mặc định từ 14/19 xuống 5/19 lớp cốt lõi (`ema`, `vwap`, `signal`, `paper`, `quote`), tắt mặc định các lớp chồng chéo (`sessions`, `levels`, `structure`, `trendlines`, `zigzag`, `profile`, `profile_levels`, `ict_zones`, `equal_levels`) nhưng vẫn giữ đầy đủ công tắc trong hộp thoại "Lớp hiển thị".
+  - `src/trading_bot/static/market-chart.js`: nâng `STORAGE_KEY` lên `crypidian.marketChart.layers.v2` để trình duyệt nhận cấu hình mặc định sạch thay vì giữ cache cũ; tự động submit form `.mc-toolbar__select` ngay khi người dùng đổi `select[name="bot_id"]` hoặc `select[name="symbol"]`.
+  - `tests/e2e/test_admin_market_chart_playwright.py`: đồng bộ assertion preset `default` và bố cục biểu đồ trải rộng full-width (`width >= 900px`, cột nhận định xếp dưới).
+- **Kiểm chứng:** `pytest tests/unit/test_admin_market_chart.py tests/e2e/test_admin_market_chart_playwright.py tests/unit/test_dark_mode_theme_sync.py -v` → **35 passed in 47.54s, 0 skipped**; `ruff format --check` và `ruff check` sạch lỗi.
+
+
 ## 2026-12-10 — CRY-162: attention score thuần `attention-v1`
 
 - **Code:** thêm `domain/research/attention.py` với snapshot có scope/time, metric quote volume/abs OI change 24h/abs funding, percentile mid-rank theo baseline cùng symbol/source/window/seasonality, trung bình các component hợp lệ bằng Decimal precision 28/`ROUND_HALF_EVEN` độc lập context caller. Công thức cố định baseline tối thiểu 20/metric; coverage đủ 3 là `AVAILABLE`, 2 là `DEGRADED`, dưới 2 là `UNKNOWN`/score `None`. Kết quả ghi version, freshness, coverage, baseline count và missing reasons. Giá trị 0 hợp lệ; volume âm/nonfinite, current stale/future/sai scope, duplicate và baseline sai as-of bị fail closed/loại khỏi mẫu.
