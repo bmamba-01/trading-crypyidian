@@ -545,3 +545,106 @@
     margin-block: -0.35rem;
   }
 }
+
+/* Revamp Bot List & Detail: filter chips, hero bar, high-contrast KPIs, disclosure. */
+.bot-page .bot-list-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+.bot-page .bot-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+.bot-page .bot-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: 36px;
+  padding: 0.3rem 0.75rem;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle, rgba(148, 163, 184, 0.25));
+  background: var(--bg-surface-subtle);
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  cursor: pointer;
+}
+.bot-page .bot-filter-chip.is-active {
+  background: var(--accent, #2563eb);
+  border-color: var(--accent, #2563eb);
+  color: #fff;
+}
+.bot-page .bot-filter-chip__count {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
+}
+.bot-page .bot-table--list tr.is-enabled td:first-child {
+  box-shadow: inset 3px 0 0 var(--success, #10b981);
+}
+.bot-page .bot-hero {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+  padding: 0.9rem 1.1rem;
+}
+.bot-page .bot-hero__title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+.bot-page .bot-hero__title {
+  margin: 0;
+  font-size: clamp(1.1rem, 1.5vw, 1.35rem);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.bot-page .bot-hero__sub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  margin: 0.3rem 0 0;
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+}
+.bot-page .bot-hero__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+.bot-page .bot-hero__actions .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 38px;
+}
+.bot-page .kpi-card--hero {
+  border-top: 2px solid color-mix(in srgb, var(--accent, #2563eb) 55%, transparent);
+}
+.bot-page .kpi-card--hero .kpi-value {
+  font-size: clamp(1.15rem, 1.6vw, 1.45rem);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.bot-page .bot-help-disclosure {
+  margin-top: 0.45rem;
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+}
+.bot-page .bot-help-disclosure summary {
+  cursor: pointer;
+  font-weight: 600;
+  user-select: none;
+}
+.bot-page .bot-help-disclosure[open] .bot-footnote {
+  margin-top: 0.35rem;
+}
