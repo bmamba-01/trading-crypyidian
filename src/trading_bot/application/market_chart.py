@@ -268,6 +268,18 @@ def _ict_payload(
     higher_interval: timedelta | None = None,
 ) -> dict[str, Any]:
     """Lớp ICT/SMC (CK-3) đã giới hạn số vùng; OB thêm đúng một khung lớn hơn đã đóng."""
+    if not open_times:
+        return {
+            "timeframes": {"current": timeframe, "higher": higher_timeframe},
+            "mobile_limit": ICT_MOBILE_ZONE_LIMIT,
+            "killzones": [],
+            "zones": [],
+            "panel_zones": [],
+            "mobile_zones": [],
+            "equal_levels": [],
+            "intermediate_swings": [],
+            "counts": {"active": 0, "order_block_higher": 0},
+        }
     last_close_at = open_times[-1] + interval
     last_close = int(last_close_at.timestamp())
     killzones: list[dict[str, Any]] = []
@@ -668,7 +680,7 @@ def build_market_chart_payload(
             }
             for item in structure.breaks
         ],
-        "trend": structure.trend[-1],
+        "trend": structure.trend[-1] if structure.trend else None,
         "state": structure_state(lines),
     }
     last_index = len(times) - 1
@@ -716,7 +728,7 @@ def build_market_chart_payload(
             if zig.pending is not None
             else None
         ),
-        "last": {"time": times[-1], "price": closes[-1]},
+        "last": ({"time": times[-1], "price": closes[-1]} if times else None),
     }
     payload["ict"] = _ict_payload(
         timeframe=timeframe,
@@ -737,7 +749,7 @@ def build_market_chart_payload(
         ),
     )
 
-    if interval_seconds <= SESSION_MAX_INTERVAL_SECONDS:
+    if open_times and interval_seconds <= SESSION_MAX_INTERVAL_SECONDS:
         last_close = int((open_times[-1] + interval).timestamp())
         payload["sessions"] = [
             {
@@ -772,14 +784,14 @@ def build_market_chart_payload(
         payload["notices"].append(NOTICE_SESSIONS_HIDDEN)
 
     # Volume profile: ngày UTC gần nhất đã đóng và ngày hiện tại đang hình thành.
-    day_keys = [moment.date() for moment in open_times]
-    last_day = day_keys[-1]
-    last_bar_close = open_times[-1] + interval
-    day_is_complete = last_bar_close >= datetime.combine(
-        last_day, datetime.min.time(), tzinfo=UTC
-    ) + timedelta(days=1)
     profiles: list[dict[str, Any]] = []
-    if interval_seconds <= SESSION_MAX_INTERVAL_SECONDS:
+    if open_times and interval_seconds <= SESSION_MAX_INTERVAL_SECONDS:
+        day_keys = [moment.date() for moment in open_times]
+        last_day = day_keys[-1]
+        last_bar_close = open_times[-1] + interval
+        day_is_complete = last_bar_close >= datetime.combine(
+            last_day, datetime.min.time(), tzinfo=UTC
+        ) + timedelta(days=1)
         previous_days = sorted({day for day in day_keys if day < last_day})
         selections = []
         if previous_days:

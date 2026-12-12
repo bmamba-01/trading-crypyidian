@@ -8363,3 +8363,16 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - `ruff format --check` & `ruff check`: đạt; `mypy --follow-imports=silent src/trading_bot/application/live_monitor.py`: `Success: no issues found in 1 source file`.
   - `pytest tests/unit/test_admin_live_monitor_router.py tests/unit/test_live_monitor_domain.py tests/unit/test_live_monitor_service.py tests/e2e/test_admin_live_monitor_playwright.py -v`: **37 passed in 189.89s** (0 skipped).
 - **Còn mở:** Không.
+
+### 153. Rà soát & kiểm thử ma trận tham số toàn bộ trang Admin Web (trừ `/admin/live`) — 12/12/2026
+- **Phát hiện & Sửa lỗi:**
+  - `src/trading_bot/admin/web_router.py`:
+    - Chuẩn hóa `timeframe = (timeframe or "").strip() or MARKET_CHART_DEFAULT_TIMEFRAME` cho `/admin/chart` & các `/api/chart/...` để không bị `422` khi nhận `timeframe=""`.
+    - Sửa `_scanner_params` dùng `(values.get(...) or "").strip() or <default>` để `/admin/scanner` không bị `422` khi nhận chuỗi rỗng `timeframe=""`, `min_volume=""`, `range_min=""`, `range_max=""`.
+    - Chuẩn hóa `horizon` (`/admin/signal-outcomes`), `edit` (`/admin/calendar`), `bar_time` (`/admin/strategy-cards/{card_id}/microscope`) chấp nhận chuỗi rỗng từ form GET.
+  - `src/trading_bot/application/market_chart.py`: sửa 4 điểm `IndexError` khi `bars=[]` (`structure.trend[-1]`, `times[-1]`, `_ict_payload` `open_times[-1]`, và `day_keys[-1]` trong `build_market_chart_payload`).
+  - `src/trading_bot/admin/learning_model_registry_page_router.py` (`artifact_id`) & `src/trading_bot/admin/backtest_replay_router.py` (`submitted`): chấp nhận chuỗi rỗng thay vì `422`.
+- **Kiểm chứng (`12/12/2026`):**
+  - Thêm `tests/unit/test_admin_all_pages_param_matrix.py` kiểm thử ma trận query rỗng, đầy đủ filter và lỗi `422` cho `/admin/reports/export.csv`, `/admin/chart`, `/admin/scanner`, `/admin/calendar`, `/admin/ai-analyses`, `/admin/signal-outcomes`, `/admin/strategy-cards`, `/admin/strategy-cards/{card_id}/microscope`, `/admin/backtests`, `/admin/learning/models`.
+  - `ruff format --check` & `ruff check`: đạt; `mypy` (3 file `learning_model_registry_page_router.py`, `backtest_replay_router.py`, `market_chart.py`): `Success: no issues found in 3 source files`.
+  - `uv run pytest -q tests/unit/test_admin_all_pages_param_matrix.py tests/unit/test_admin_reports_page_layout.py tests/unit/test_admin_market_chart.py tests/unit/test_admin_web_views.py tests/unit/test_cry371_report_filters_comparison.py tests/unit/test_sec18_route_policy.py tests/e2e/test_cry371_reports_filters_playwright.py tests/e2e/test_admin_market_chart_playwright.py tests/e2e/test_wp06_learning_registry_scoring_playwright.py`: **196 passed in 104.69s** (0 skipped).

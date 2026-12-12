@@ -219,11 +219,12 @@ async def backtest_replay_page(
     response: Response,
     identity: Annotated[AuthIdentity, Depends(current_identity)],
     error: str | None = None,
-    submitted: bool = False,
+    submitted: str | None = None,
     bundle_hash: str | None = None,
 ) -> Response:
     """Hiển thị form tạo lượt chạy và trạng thái các lượt trong workspace."""
     response.headers["Cache-Control"] = "no-store"
+    is_submitted = (submitted or "").strip().lower() in {"1", "true", "yes", "on"}
     service = _service(request)
     try:
         jobs = tuple(_job_view(item) for item in await service.list(identity.principal))
@@ -278,7 +279,7 @@ async def backtest_replay_page(
                 if error == "invalid"
                 else None
             ),
-            "submitted": submitted,
+            "submitted": is_submitted,
             "default_form": {
                 "starting_equity": "10000",
                 "per_trade_risk_fraction": "0.01",

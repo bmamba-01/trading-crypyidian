@@ -50,10 +50,18 @@ async def learning_model_registry_page(
     request: Request,
     response: Response,
     identity: Annotated[AuthIdentity, Depends(current_identity)],
-    artifact_id: UUID | None = None,
+    artifact_id: str | None = None,
 ) -> Response:
     """Hiển thị metadata registry và các thao tác đã được API quản trị bảo vệ."""
     response.headers["Cache-Control"] = "no-store"
+    parsed_artifact_id: UUID | None = None
+    if artifact_id and artifact_id.strip():
+        try:
+            parsed_artifact_id = UUID(artifact_id.strip())
+        except ValueError as error:
+            raise HTTPException(
+                status_code=422, detail="artifact_id phải là UUID hợp lệ."
+            ) from error
     try:
         facade = _facade(request, identity, Permission.LEARNING_MODEL_READ)
         entries = await facade.list_entries()
@@ -92,7 +100,7 @@ async def learning_model_registry_page(
         context={
             "identity": identity,
             "csrf_token": csrf_token,
-            "artifact_id": artifact_id,
+            "artifact_id": parsed_artifact_id,
             "events_by_entry": events_by_entry,
             "entries": tuple(
                 {

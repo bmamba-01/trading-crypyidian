@@ -4423,6 +4423,7 @@ async def market_chart_page(
     Quyền xem theo bot đang chọn (``REPORT_READ``); danh sách mã/khung là những gì thực sự
     có nến đã đóng trong kho nội bộ của workspace — không liệt kê mã không có dữ liệu.
     """
+    timeframe = (timeframe or "").strip() or MARKET_CHART_DEFAULT_TIMEFRAME
     if timeframe not in MARKET_CHART_INTERVAL_SECONDS:
         raise HTTPException(status_code=422, detail="Khung biểu đồ không được hỗ trợ.")
     requested_symbol = _chart_symbol(symbol)
@@ -4730,6 +4731,7 @@ async def market_chart_api(
 ) -> dict[str, Any]:
     """JSON chart cho polling 5 giây; ``fp`` trùng thì chỉ trả ``status: unchanged``."""
     response.headers["Cache-Control"] = "no-store"
+    timeframe = (timeframe or "").strip() or MARKET_CHART_DEFAULT_TIMEFRAME
     if timeframe not in MARKET_CHART_INTERVAL_SECONDS:
         raise HTTPException(status_code=422, detail="Khung biểu đồ không được hỗ trợ.")
     chart_symbol = _chart_symbol(symbol)
@@ -4786,6 +4788,7 @@ async def market_overview_api(
 ) -> dict[str, Any]:
     """Dải thông số (CK-1) + ma trận đa khung (CK-2) cho polling ~2 giây; chỉ đọc."""
     response.headers["Cache-Control"] = "no-store"
+    timeframe = (timeframe or "").strip() or MARKET_CHART_DEFAULT_TIMEFRAME
     if timeframe not in MARKET_CHART_INTERVAL_SECONDS:
         raise HTTPException(status_code=422, detail="Khung biểu đồ không được hỗ trợ.")
     chart_symbol = _chart_symbol(symbol)
@@ -4812,6 +4815,7 @@ async def market_regime_probabilities_api(
 ) -> dict[str, Any]:
     """Xác suất chế độ thị trường HMM lọc nhân quả và cổng hiệu chuẩn (MI-5 / CRY-79); chỉ đọc."""
     response.headers["Cache-Control"] = "no-store"
+    timeframe = (timeframe or "").strip() or MARKET_CHART_DEFAULT_TIMEFRAME
     if timeframe not in MARKET_CHART_INTERVAL_SECONDS:
         raise HTTPException(status_code=422, detail="Khung biểu đồ không được hỗ trợ.")
     chart_symbol = _chart_symbol(symbol)
@@ -4843,6 +4847,7 @@ async def market_strategy_diagnostics_api(
 ) -> dict[str, Any]:
     """Đèn chế độ thị trường MI-3 (CRY-77) và cảnh báo OOD MI-4 (CRY-78); chỉ đọc."""
     response.headers["Cache-Control"] = "no-store"
+    timeframe = (timeframe or "").strip() or MARKET_CHART_DEFAULT_TIMEFRAME
     if timeframe not in MARKET_CHART_INTERVAL_SECONDS:
         raise HTTPException(status_code=422, detail="Khung biểu đồ không được hỗ trợ.")
     chart_symbol = _chart_symbol(symbol)
@@ -4874,6 +4879,7 @@ async def market_liquidation_heatmap_api(
 ) -> dict[str, Any]:
     """Đọc nhanh bản đồ nhiệt cụm thanh lý ước lượng (IND-4) cho symbol trên chart."""
     response.headers["Cache-Control"] = "no-store"
+    timeframe = (timeframe or "").strip() or MARKET_CHART_DEFAULT_TIMEFRAME
     if timeframe not in MARKET_CHART_INTERVAL_SECONDS:
         raise HTTPException(status_code=422, detail="Khung biểu đồ không được hỗ trợ.")
     chart_symbol = _chart_symbol(symbol)
@@ -4980,6 +4986,7 @@ async def market_bar_decision_api(
 ) -> dict[str, Any]:
     """Phân tích tại nến (CK-7): quyết định của bot được đánh giá khi nến ``time`` đóng."""
     response.headers["Cache-Control"] = "no-store"
+    timeframe = (timeframe or "").strip() or MARKET_CHART_DEFAULT_TIMEFRAME
     if timeframe not in MARKET_CHART_INTERVAL_SECONDS:
         raise HTTPException(status_code=422, detail="Khung biểu đồ không được hỗ trợ.")
     chart_symbol = _chart_symbol(symbol) if symbol is not None else None
@@ -5024,6 +5031,7 @@ async def market_chart_validate_api(
 ) -> dict[str, Any]:
     """Nút "Kiểm dữ liệu" (CK-9): thiếu nến, trùng, OHLC sai, trễ, khoảng trống ingest."""
     response.headers["Cache-Control"] = "no-store"
+    timeframe = (timeframe or "").strip() or MARKET_CHART_DEFAULT_TIMEFRAME
     if timeframe not in MARKET_CHART_INTERVAL_SECONDS:
         raise HTTPException(status_code=422, detail="Khung biểu đồ không được hỗ trợ.")
     chart_symbol = _chart_symbol(symbol)
@@ -5209,14 +5217,20 @@ async def signal_outcomes_page(
     release: str | None = None,
     symbol: str | None = None,
     timeframe: str | None = None,
-    horizon: int = 4,
+    horizon: str | None = "4",
     period: str = "30",
 ) -> Response:
     """CRY-430: kết quả tín hiệu đã chấm (chỉ đọc), lọc theo bot/setup/coin/khung/horizon."""
     try:
-        bot_id = UUID(bot) if bot else None
+        bot_id = UUID(bot.strip()) if bot and bot.strip() else None
     except ValueError:
         bot_id = None
+    parsed_horizon = 4
+    if horizon and horizon.strip():
+        try:
+            parsed_horizon = int(horizon.strip())
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail="horizon phải là số nguyên.") from error
     try:
         data = await _signal_outcome_review(request).overview(
             identity.principal,
@@ -5224,8 +5238,8 @@ async def signal_outcomes_page(
             release=(release or "")[:80] or None,
             symbol=(symbol or "")[:64] or None,
             timeframe=(timeframe or "")[:16] or None,
-            horizon=horizon,
-            period=period,
+            horizon=parsed_horizon,
+            period=(period or "30").strip() or "30",
         )
     except SignalOutcomeReviewError as error:
         raise HTTPException(status_code=error.status_code, detail=error.message) from error
@@ -5346,10 +5360,16 @@ _CALENDAR_NOTICES = {
 async def economic_calendar_page(
     request: Request,
     identity: Annotated[AuthIdentity, Depends(current_identity)],
-    edit: UUID | None = None,
+    edit: str | None = None,
     notice: str | None = None,
 ) -> Response:
     """Lịch sự kiện kinh tế do owner nhập (CK-10): 30 ngày tới và 7 ngày qua."""
+    parsed_edit: UUID | None = None
+    if edit and edit.strip():
+        try:
+            parsed_edit = UUID(edit.strip())
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail="edit phải là UUID hợp lệ.") from error
     now = datetime.now(UTC)
     try:
         events = await _calendar_service(request).list_between(
@@ -5358,7 +5378,11 @@ async def economic_calendar_page(
     except EconomicCalendarError as error:
         raise _calendar_http_error(error) from error
     csrf_token = await _auth_service(request).issue_csrf_token(read_session_cookie(request))
-    editing = next((event for event in events if event["id"] == str(edit)), None) if edit else None
+    editing = (
+        next((event for event in events if event["id"] == str(parsed_edit)), None)
+        if parsed_edit
+        else None
+    )
     return _templates(request).TemplateResponse(
         request=request,
         name="admin/economic_calendar.html",
@@ -5516,11 +5540,11 @@ def _scanner_service(request: Request) -> MarketScannerService:
 
 def _scanner_params(values: Mapping[str, str]) -> tuple[str, ScanCriteria]:
     """Tiêu chí chỉ nhận giá trị trong danh sách chọn (không nhập tự do)."""
-    timeframe = values.get("timeframe", "4h")
+    timeframe = (values.get("timeframe") or "").strip() or "4h"
     try:
-        volume = int(values.get("min_volume", "1000000"))
-        range_min = int(values.get("range_min", "0"))
-        range_max = int(values.get("range_max", "1000"))
+        volume = int((values.get("min_volume") or "").strip() or "1000000")
+        range_min = int((values.get("range_min") or "").strip() or "0")
+        range_max = int((values.get("range_max") or "").strip() or "1000")
     except ValueError as error:
         raise HTTPException(status_code=422, detail="Tiêu chí quét không hợp lệ.") from error
     if (
@@ -5738,10 +5762,16 @@ async def strategy_card_microscope_page(
     symbol: str | None = None,
     timeframe: str | None = None,
     release_id: str | None = None,
-    bar_time: int | None = None,
+    bar_time: str | None = None,
 ) -> Response:
     """Hiển thị không gian làm việc Soi kính hiển vi (Microscope Replay Workspace)."""
     response.headers["Cache-Control"] = "no-store"
+    parsed_bar_time: int | None = None
+    if bar_time and bar_time.strip():
+        try:
+            parsed_bar_time = int(bar_time.strip())
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail="bar_time phải là số nguyên.") from error
     card_service = _strategy_card_service(request)
     microscope_service = _microscope_service(request)
 
@@ -5774,7 +5804,7 @@ async def strategy_card_microscope_page(
             "symbol": chart_params.get("symbol"),
             "timeframe": chart_params.get("timeframe"),
             "release_id": release_id.strip() if release_id and release_id.strip() else None,
-            "bar_time": bar_time,
+            "bar_time": parsed_bar_time,
             "chart_url": f"/admin/chart?{urlencode(chart_params)}",
             "bot_url": f"/admin/bots/{quote(bot_id.strip(), safe='')}",
         }
