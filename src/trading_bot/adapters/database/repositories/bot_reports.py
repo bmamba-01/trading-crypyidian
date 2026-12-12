@@ -13,7 +13,7 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import load_only
 
@@ -552,6 +552,47 @@ class BotReportRepository:
 
     async def list_market_series(self, *, workspace_id: UUID, as_of: datetime) -> list[str]:
         """Các bộ ``SYMBOL|timeframe|source`` có nến đã đóng trong kho nội bộ của workspace."""
+        bind = getattr(self._session, "bind", None)
+        dialect_name = bind.dialect.name if bind is not None else ""
+        if dialect_name == "postgresql":
+            rows = await self._session.execute(
+                text(
+                    """
+                    WITH RECURSIVE series_scan AS (
+                        (
+                            SELECT mb.symbol, mb.timeframe, mb.source
+                            FROM public.market_bar AS mb
+                            WHERE mb.workspace_id = :workspace_id
+                              AND mb.available_at <= :as_of
+                              AND mb.is_closed IS TRUE
+                            ORDER BY mb.symbol, mb.timeframe, mb.source
+                            LIMIT 1
+                        )
+                        UNION ALL
+                        (
+                            SELECT nxt.symbol, nxt.timeframe, nxt.source
+                            FROM series_scan AS cur
+                            CROSS JOIN LATERAL (
+                                SELECT mb.symbol, mb.timeframe, mb.source
+                                FROM public.market_bar AS mb
+                                WHERE mb.workspace_id = :workspace_id
+                                  AND mb.available_at <= :as_of
+                                  AND mb.is_closed IS TRUE
+                                  AND (mb.symbol, mb.timeframe, mb.source)
+                                      > (cur.symbol, cur.timeframe, cur.source)
+                                ORDER BY mb.symbol, mb.timeframe, mb.source
+                                LIMIT 1
+                            ) AS nxt
+                        )
+                    )
+                    SELECT symbol, timeframe, source
+                    FROM series_scan
+                    ORDER BY symbol, timeframe, source
+                    """
+                ),
+                {"workspace_id": workspace_id, "as_of": as_of},
+            )
+            return [f"{symbol}|{timeframe}|{source}" for symbol, timeframe, source in rows.all()]
         rows = await self._session.execute(
             select(MarketBar.symbol, MarketBar.timeframe, MarketBar.source)
             .where(

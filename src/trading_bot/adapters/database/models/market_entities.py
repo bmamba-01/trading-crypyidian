@@ -159,6 +159,15 @@ class MarketBar(UuidPrimaryKey, CreatedAt, Base):
         Index(
             "ix_market_bar_asof", "workspace_id", "symbol", "timeframe", "open_time", "available_at"
         ),
+        Index(
+            "ix_market_bar_closed_series",
+            "workspace_id",
+            "symbol",
+            "timeframe",
+            "source",
+            "available_at",
+            postgresql_where=sql_text("is_closed IS TRUE"),
+        ),
         Index("ix_market_bar_lineage", "workspace_id", "logical_key", "revision"),
     )
 

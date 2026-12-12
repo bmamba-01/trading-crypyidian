@@ -8386,3 +8386,13 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - `ruff format --check` & `ruff check`: đạt; `mypy --follow-imports=silent src/trading_bot/adapters/database/repositories/live_monitor.py`: `Success: no issues found in 1 source file`.
   - `pytest tests/unit/test_admin_live_monitor_router.py tests/unit/test_live_monitor_domain.py tests/unit/test_live_monitor_service.py -v`: **35 passed** (0 skipped).
 - **Còn mở:** Không.
+
+### 154. Sửa lỗi 500 timeout trên `/admin/chart` do `market_bar` RLS gọi theo từng dòng trên 1.53M nến — 12/12/2026
+- **Nguyên nhân gốc:** Khi `market_bar` đạt ~1.53 triệu dòng, `BotReportRepository.list_market_series` chạy `GROUP BY symbol, timeframe, source` qua policy `wp06_admin_report_reader_market_bar_select` gọi `wp06_admin_report_reader_can_read_workspace(workspace_id)` (hàm `SECURITY DEFINER` có `SET search_path`/`SET row_security`) cho **từng dòng**, khiến PostgreSQL vượt quá `statement_timeout` (`QueryCanceled` / `IdleInTransactionSessionTimeout`) và trả 500 trên `/admin/chart`.
+- **Thay đổi:**
+  - `migrations/versions/2a9c4e7f1b03_wp06_market_bar_rls_initplan_and_series_index.py` & `src/trading_bot/adapters/database/models/market_entities.py`: thêm partial index `ix_market_bar_closed_series` trên `(workspace_id, symbol, timeframe, source, available_at) WHERE is_closed IS TRUE` và cập nhật policy `wp06_admin_report_reader_market_bar_select` dùng scalar subquery InitPlan `(SELECT NULLIF(current_setting(...))::uuid)` để đánh giá hàm RLS 1 lần duy nhất cho mỗi query.
+  - `src/trading_bot/adapters/database/repositories/bot_reports.py`: tối ưu `list_market_series` dùng `WITH RECURSIVE series_scan` Skip Scan khi dialect là `postgresql` (giảm thời gian truy vấn trên `1,534,458` nến của workspace xuống `23.210 ms` qua `EXPLAIN ANALYZE` thực tế với role `crypidian_admin_report_reader`).
+- **Kiểm chứng (`12/12/2026`):**
+  - `uv run alembic heads` → `2a9c4e7f1b03 (head)`; đã chạy `alembic upgrade head` thành công trên `crypidian-review-postgres-1`.
+  - `ruff format --check` & `ruff check`: đạt; `mypy` (`bot_reports.py`, `market_entities.py`): `Success: no issues found in 2 source files`.
+  - `uv run pytest -q tests/unit/test_bot_reporting.py tests/unit/test_admin_market_chart.py tests/unit/test_admin_all_pages_param_matrix.py tests/e2e/test_admin_market_chart_playwright.py`: **124 passed in 48.81s** (0 skipped).
