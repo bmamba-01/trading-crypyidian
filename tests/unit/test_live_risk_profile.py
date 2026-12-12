@@ -16,6 +16,7 @@ from trading_bot.domain.risk.live_risk_profile import (
     SignedLiveRiskProfile,
     VenueEquitySnapshot,
     evaluate_live_risk_limits,
+    select_top_volume_usdm_symbols,
     sign_live_risk_profile_digest,
     validate_live_risk_cap_change,
 )
@@ -367,3 +368,26 @@ def test_profile_rejects_non_positive_limits() -> None:
     """Không cho phép khởi tạo profile với ngưỡng <= 0."""
     with pytest.raises(ValueError, match="max_order_notional"):
         _signed_profile(max_order_notional=Decimal("0"))
+
+
+def test_select_top_volume_usdm_symbols_orders_and_caps() -> None:
+    """Lọc hợp đồng PERPETUAL đang TRADING và lấy top 100 theo quoteVolume giảm dần."""
+    tickers = [
+        {"symbol": f"COIN{i}USDT", "quoteVolume": str(1000 + i), "contractType": "PERPETUAL"}
+        for i in range(120)
+    ]
+    tickers.append(
+        {"symbol": "DELISTUSDT", "quoteVolume": "9999999", "status": "BREAK"},
+    )
+    tickers.append(
+        {"symbol": "QUARTERUSDT", "quoteVolume": "9999999", "contractType": "CURRENT_QUARTER"},
+    )
+    tickers.append({"symbol": "ZEROUSDT", "quoteVolume": "0"})
+
+    selected = select_top_volume_usdm_symbols(tickers, limit=100)
+    assert len(selected) == 100
+    assert selected[0] == "COIN119USDT"
+    assert selected[-1] == "COIN20USDT"
+    assert "DELISTUSDT" not in selected
+    assert "QUARTERUSDT" not in selected
+    assert "ZEROUSDT" not in selected

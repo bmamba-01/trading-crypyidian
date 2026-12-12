@@ -76,14 +76,17 @@ def drill_production_network_guard(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_runbook_document_completeness_and_no_secret_or_pii() -> None:
-    """Xác minh tài liệu runbook đủ RB-01..RB-11, ghi rõ blocker và không lộ secret/PII."""
+    """Xác minh tài liệu runbook đủ RB-01..RB-11, đủ cấu hình Owner chốt và không lộ secret/PII."""
     text = RUNBOOK_PATH.read_text(encoding="utf-8")
     for idx in range(1, 12):
         assert f"## RB-{idx:02d}." in text, f"Thiếu mục RB-{idx:02d} trong runbook"
 
-    assert "[BLOCKER-ONCALL]" in text
-    assert "[BLOCKER-ALERT-DEST]" in text
-    assert "[BLOCKER-TOPOLOGY]" in text
+    assert "Primary On-Call:" in text
+    assert "Telegram Bot" in text
+    assert "15 phút" in text
+    assert "Docker Compose" in text
+    assert "Docker Secrets" in text
+    assert "RPO ≤ 15 phút / RTO ≤ 30 phút" in text
     assert "Flatten" in text
     assert "Pause" in text
 

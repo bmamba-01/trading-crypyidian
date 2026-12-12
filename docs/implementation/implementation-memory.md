@@ -8254,3 +8254,19 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - `ruff format` & `ruff check`: đạt; `mypy` trên 2 file sửa: `Success: no issues found in 2 source files`.
   - `pytest tests/unit/test_telegram_*.py -q`: **349 passed in 26.52s** (0 skipped).
 - **Còn mở:** Dọn trùng các bot `H03 15m` và siết cấu hình watchlist/release trong DB `crypidian-review`.
+
+### 148. Chốt thông số Owner cho `CRY-464`, `CRY-465`, `CRY-467`, `CRY-468` (OPS07F Pre-live / Demo-ready) — 12/12/2026
+- **Quyết định của Owner (12/12/2026):**
+  - `CRY-465`: Triển khai bằng **Docker Compose** (`compose.yaml` + `deploy/compose.tls.yaml` + `deploy/compose.production.yaml`, profile `production-locked`), quản lý bí mật qua **Docker Secrets** (`CRYPIDIAN_LIVE_SECRET_DIR`), IP egress outbound lấy theo **IP WAN tĩnh hiện tại** của host (whitelist trực tiếp trên Binance API key, không lưu IP thô trong Git), mục tiêu phục hồi **RPO ≤ 15 phút / RTO ≤ 30 phút**.
+  - `CRY-467`: Kênh nhận cảnh báo dùng **Telegram Bot & Chat ID hiện tại** đã liên kết qua `telegram_binding` trong DB; **Primary On-Call = Owner**; nếu không ACK cảnh báo nghiêm trọng sau **15 phút** hệ thống tự giữ/kích hoạt trạng thái `PAUSED` (đóng `NEW_ENTRY`, giữ nguyên protective orders).
+  - `CRY-464` & `CRY-468`: Đòn bẩy tối đa **`10x`**; danh sách symbol chọn **Top 100 hợp đồng Binance USDⓈ-M Perpetual đang `TRADING` theo `quoteVolume` 24h giảm dần** (`select_top_volume_usdm_symbols` trong `src/trading_bot/domain/risk/live_risk_profile.py`); ngưỡng Demo tối thiểu **`14` ngày / `30` mẫu** (khung 30–50); 1 người vận hành dùng **2 membership tách biệt** cho `CODE_RELEASE` và `RISK_CAPITAL` để giữ nguyên invariant chống tự duyệt (`SELF_APPROVAL_FORBIDDEN` / `MAKER_CHECKER_VIOLATION`); giữ **`live_dispatch_allowed = False`** sau G5 chờ G6 riêng.
+- **Thay đổi:**
+  - `src/trading_bot/domain/risk/live_risk_profile.py` & `tests/unit/test_live_risk_profile.py`: thêm `select_top_volume_usdm_symbols(..., limit=100)` + unit test.
+  - `deploy/compose.production.yaml`: ghi nhận thông số hạ tầng/RPO/RTO và cập nhật lệnh kiểm tra `docker compose --profile production-locked ... config` (kèm 3 biến `CRYPIDIAN_*_NETWORK`).
+  - `docs/operations/live-production-operations-runbook.md` & `tests/e2e/test_live_operations_runbook_drill_e2e.py`: chốt thông số On-Call/Telegram/15 phút/Docker Secrets/RPO-RTO và cập nhật kiểm tra completeness (giữ nguyên kiểm tra không lộ secret/PII).
+  - `docs/operations/live-readiness-dossier-template.md`: cập nhật thông số Demo, top-100 symbol, đòn bẩy 10x và chính sách 2 membership tách biệt.
+- **Kiểm chứng (`12/12/2026`):**
+  - `docker compose --profile production-locked -f compose.yaml -f deploy/compose.tls.yaml -f deploy/compose.production.yaml config > /dev/null`: đạt.
+  - `uv run ruff format --check` & `uv run ruff check`: đạt; `uv run mypy src/trading_bot/domain/risk/live_risk_profile.py src/trading_bot/domain/execution/live_readiness_dossier.py`: `Success: no issues found in 2 source files`.
+  - `uv run pytest -q --tb=short tests/unit/test_live_risk_profile.py tests/unit/test_live_readiness_dossier.py tests/e2e/test_live_production_compose.py tests/e2e/test_live_operations_runbook_drill_e2e.py tests/e2e/test_live_risk_reconciliation_e2e.py tests/e2e/test_live_backup_restore.py tests/e2e/test_live_readiness_gate_e2e.py`: **21 passed in 64.09s** (0 skipped).
+- **Còn mở:** Đóng `CRY-465`, `CRY-467`, `CRY-468` sang `Done`; giữ `CRY-464` ở `In Progress` chờ Owner truyền chuỗi `account_id` cụ thể và mức vốn phân bổ `max_account_equity_usdt` khi ký `SignedLiveRiskProfile` thật.

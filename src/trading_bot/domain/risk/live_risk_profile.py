@@ -14,10 +14,10 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from enum import StrEnum
 
 from trading_bot.domain.risk.risk_windows import (
@@ -473,3 +473,38 @@ def validate_live_risk_cap_change(
     if approver_id.strip() == requester_id.strip():
         return False, "Vi phạm maker-checker: người duyệt tăng cap phải khác người đề xuất."
     return True, "Tăng giới hạn rủi ro hợp lệ theo maker-checker."
+
+
+def select_top_volume_usdm_symbols(
+    tickers: Iterable[Mapping[str, object]],
+    *,
+    limit: int = 100,
+) -> tuple[str, ...]:
+    """Chọn tối đa `limit` hợp đồng USDⓈ-M Perpetual đang TRADING theo quoteVolume giảm dần."""
+    if limit <= 0:
+        raise ValueError("limit phải lớn hơn 0.")
+    ranked: dict[str, Decimal] = {}
+    for row in tickers:
+        symbol = str(row.get("symbol") or "").strip().upper()
+        if not symbol:
+            continue
+        status = row.get("status")
+        if status is not None and str(status).strip().upper() != "TRADING":
+            continue
+        contract_type = row.get("contractType")
+        if contract_type is not None and str(contract_type).strip().upper() != "PERPETUAL":
+            continue
+        raw_volume = row.get("quoteVolume")
+        if raw_volume is None:
+            continue
+        try:
+            volume = Decimal(str(raw_volume))
+        except InvalidOperation, ValueError:
+            continue
+        if not volume.is_finite() or volume <= ZERO:
+            continue
+        prev = ranked.get(symbol)
+        if prev is None or volume > prev:
+            ranked[symbol] = volume
+    ordered = sorted(ranked.items(), key=lambda item: (-item[1], item[0]))
+    return tuple(symbol for symbol, _ in ordered[:limit])

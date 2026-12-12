@@ -12,10 +12,11 @@
    - `Pause` / `Entry Kill` chỉ **đóng cổng mở vị thế mới (`NEW_ENTRY`)**; tuyệt đối **không xóa các protective/Algo order (Stop-Loss / Take-Profit) đã xác nhận** của vị thế đang mở.
    - `Flatten` là hành động đóng vị thế riêng biệt, đòi hỏi phê duyệt độc lập (maker-checker) và xác minh sau thực thi.
 3. **Fail-closed mặc định:** Mọi trạng thái không chắc chắn (`UNKNOWN`, stale snapshot, stream gap, lỗi DB/endpoint, thiếu protection, sai hash profile) đều **đóng entry gate** và **giữ nguyên `risk_reservation`** (không chuyển về 0/flat).
-4. **Blocker cần Owner chốt trước khi áp dụng cho production thật (không tự phát minh):**
-   - `[BLOCKER-ONCALL]` Danh sách trực Primary / Secondary On-Call và thông tin liên hệ chính thức: **Chưa do Owner cung cấp.**
-   - `[BLOCKER-ALERT-DEST]` Kênh nhận cảnh báo production chính thức (PagerDuty / Opsgenie / Telegram Ops group ID / Webhook URL): **Chưa do Owner cung cấp.**
-   - `[BLOCKER-TOPOLOGY]` Host production, IP egress tĩnh của `execution-gateway`, Secret Manager đích và SLA RPO/RTO production chính thức (đồng bộ với `CRY-465`): **Chưa do Owner cung cấp.**
+4. **Cấu hình vận hành & hạ tầng đã được Owner chốt (12/12/2026 — không lưu PII/IP/chat ID thô trong Git):**
+   - **Primary On-Call:** Owner (người vận hành chính).
+   - **Ngưỡng tự bảo vệ khi không ACK:** Sau **15 phút** không ACK cảnh báo nghiêm trọng, hệ thống giữ/kích hoạt trạng thái `PAUSED` (ngăn `NEW_ENTRY`, giữ nguyên protective orders đã biết).
+   - **Kênh nhận cảnh báo chính thức:** **Telegram Bot & Chat ID hiện tại** đã liên kết qua `telegram_binding` trong DB (kèm fallback bền trên Admin Web `/admin/incidents/operational-alerts`).
+   - **Topology & SLA phục hồi (đồng bộ `CRY-465`):** **Docker Compose** (`compose.yaml` + `deploy/compose.tls.yaml` + `deploy/compose.production.yaml`), **Docker Secrets** (`CRYPIDIAN_LIVE_SECRET_DIR`), Egress outbound qua **IP WAN tĩnh hiện tại của host Docker** (whitelist trực tiếp trên Binance API key, không ghi IP thô vào Git), **RPO ≤ 15 phút / RTO ≤ 30 phút**.
 
 ---
 
@@ -256,13 +257,13 @@
 ## RB-11. Alert Routing, On-Call & Escalation
 
 - **Mức độ / Trigger:** Mọi cảnh báo vận hành phát qua `operational_alert_outbox` (`CRY-274`) hoặc health monitor.
-- **Người chịu trách nhiệm:**
-  - **Primary On-Call:** `[BLOCKER-ONCALL — Chờ Owner chỉ định chính thức, không tự phát minh]`
-  - **Secondary On-Call / Escalation:** `[BLOCKER-ONCALL — Chờ Owner chỉ định chính thức]`
-  - **Alert Destinations (Primary / Fallback):** `[BLOCKER-ALERT-DEST — Chờ Owner cấu hình endpoint/kênh chính thức]`
-- **Phân mức độ & SLA phản hồi mục tiêu (đề xuất chờ Owner ký duyệt):**
-  - **SEV-1 (Khẩn cấp — lộ key, `418`, `FOREIGN_POSITION`, `PROTECTION_MISSING`, DB outage):** Đóng entry tức thời; escalate ngay lập tức tới Primary + Owner; nếu không phản hồi sau 5 phút chuyển Secondary.
-  - **SEV-2 (Nghiêm trọng — `429`, stream gap, `UNKNOWN`, stale mark, outbox dead-letter):** Đóng entry tức thời; phản hồi trong 15 phút.
+- **Người chịu trách nhiệm (đã chốt ngày 12/12/2026):**
+  - **Primary On-Call:** Owner (người vận hành chính).
+  - **Auto-Safe Timeout / Escalation:** Nếu chưa có ACK sau **15 phút**, giữ/kích hoạt `PAUSED` (đóng `NEW_ENTRY`, giữ nguyên protective orders đang mở).
+  - **Alert Destinations (Primary / Fallback):** Telegram Bot & Chat ID hiện tại đã liên kết trong `telegram_binding` (không lưu Chat ID cá nhân vào Git) / Fallback bền trên Admin Web (`/admin/incidents/operational-alerts`).
+- **Phân mức độ & SLA phản hồi mục tiêu:**
+  - **SEV-1 (Khẩn cấp — lộ key, `418`, `FOREIGN_POSITION`, `PROTECTION_MISSING`, DB outage):** Đóng entry tức thời; escalate ngay lập tức tới Owner qua Telegram; giữ `PAUSED` nếu không ACK trong **15 phút**.
+  - **SEV-2 (Nghiêm trọng — `429`, stream gap, `UNKNOWN`, stale mark, outbox dead-letter):** Đóng entry tức thời; phản hồi tối đa trong **15 phút** (auto-keep `PAUSED` khi quá hạn ACK).
   - **SEV-3 (Cảnh báo — tiệm cận cap lỗ/exposure, worker degraded):** Kiểm tra và xử lý trong ca trực.
 - **Dự phòng khi kênh Telegram/Chat lỗi:**
   - Cảnh báo được lưu bền trong `operational_alert_outbox` (retry exponential backoff + dead-letter) và luôn hiển thị trên Admin Web (`/admin/incidents/operational-alerts`) — đã kiểm chứng qua `CRY-274`.

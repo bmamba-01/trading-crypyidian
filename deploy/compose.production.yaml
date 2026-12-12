@@ -11,12 +11,20 @@
 #    `binance_live_api_key` / `binance_live_api_secret`. Mọi service khác đều nằm trong mạng
 #    `backend_prod` (internal: true) hoặc `web_ingress_prod`, tuyệt đối không có egress sàn.
 # 5. Không chứa secret/key thật trong file này; đường dẫn secret được cung cấp từ host/secret store
-#    bên ngoài qua `CRYPIDIAN_LIVE_SECRET_DIR`.
+#    bên ngoài qua `CRYPIDIAN_LIVE_SECRET_DIR` (Docker Secrets theo quyết định Owner 12/12/2026).
+# 6. Hạ tầng & SLA đã được Owner chốt (12/12/2026):
+#    - Nền tảng: Docker Compose (`compose.yaml` + `deploy/compose.tls.yaml` + `deploy/compose.production.yaml`).
+#    - Secret store: Docker Secrets qua `CRYPIDIAN_LIVE_SECRET_DIR`.
+#    - Egress outbound: IP WAN tĩnh hiện tại của host Docker (whitelist trực tiếp trên Binance API key; không lưu IP thô trong Git).
+#    - Mục tiêu phục hồi: RPO <= 15 phút, RTO <= 30 phút.
 #
 # Kiểm tra render config mà không khởi động container:
 #   CRYPIDIAN_PUBLIC_HOST=admin.crypidian.example \
 #   TRADING_BOT_ALLOWED_HOSTS=admin.crypidian.example \
 #   TRADING_BOT_TRUSTED_PROXY_IPS=172.28.0.0/16 \
+#   CRYPIDIAN_EXCHANGE_EGRESS_NETWORK=crypidian_exchange_egress \
+#   CRYPIDIAN_SOURCE_EGRESS_NETWORK=crypidian_source_egress \
+#   CRYPIDIAN_WEB_INGRESS_NETWORK=crypidian_web_ingress \
 #   CRYPIDIAN_PRODUCTION_IMAGE=ghcr.io/crypidian/app@sha256:0000000000000000000000000000000000000000000000000000000000000000 \
 #   CRYPIDIAN_LIVE_SECRET_DIR=./.secrets \
 #   docker compose -f compose.yaml -f deploy/compose.tls.yaml -f deploy/compose.production.yaml config
