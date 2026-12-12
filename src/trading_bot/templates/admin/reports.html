@@ -185,6 +185,12 @@
   </form>
 </section>
 
+{% if report_error %}
+<section class="glass-card report-alert" role="alert" aria-live="polite">
+  <p>{{ report_error }}</p>
+</section>
+{% endif %}
+
 {% if not report %}
 <section class="report-empty glass-card" aria-label="Chưa có báo cáo">
   <span class="kpi-icon kpi-icon--blue" aria-hidden="true">{{ ico("filter") }}</span>

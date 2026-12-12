@@ -8322,3 +8322,15 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
 - **Kiểm chứng cuối:**
   - `ruff format --check` & `ruff check`: đạt; `pytest tests/unit/test_dark_mode_theme_sync.py -v`: **2 passed** (0 skipped).
 - **Còn mở:** Không.
+
+### 150. Sửa lỗi 422 trang `/admin/reports` khi form GET gửi `compare_start=&compare_end=` hoặc `scope=bot&bot_id=` — 12/12/2026
+- **Nguyên nhân gốc:**
+  - Route `GET /admin/reports` (`src/trading_bot/admin/web_router.py`) khai báo `start`, `end`, `compare_start`, `compare_end` kiểu `datetime | None = None`; khi form HTML gửi chuỗi rỗng (`compare_start=&compare_end=`), FastAPI báo lỗi validation 422 trước khi handler chạy.
+  - Khi `scope=bot` nhưng `bot_id=""` (người dùng chưa chọn bot), handler vẫn gọi `get_bot_report` dẫn tới `BotReportError` trả JSON 422 thay vì hiển thị hướng dẫn trên UI.
+- **Thay đổi:**
+  - `src/trading_bot/admin/web_router.py`: thêm `_parse_optional_iso_datetime` chấp nhận chuỗi rỗng thành `None` cho `start`, `end`, `compare_start`, `compare_end`; khi `scope=bot` mà chưa có `bot_id` thì đặt `report_error` để render lại trang `admin/reports.html` kèm `role="alert"`.
+  - `src/trading_bot/templates/admin/reports.html`: hiển thị khung cảnh báo `role="alert"` khi có `report_error`.
+  - `tests/unit/test_admin_reports_page_layout.py`: thêm `test_reports_page_accepts_empty_filter_params_and_guides_missing_bot`.
+- **Kiểm chứng (`12/12/2026`):**
+  - `uv run ruff format --check` & `uv run ruff check`: đạt.
+  - `uv run pytest -q tests/unit/test_admin_reports_page_layout.py tests/unit/test_cry371_report_filters_comparison.py tests/unit/test_admin_reports_revamp.py tests/unit/test_admin_web_views.py tests/e2e/test_cry371_reports_filters_playwright.py`: **53 passed in 17.63s** (0 skipped).

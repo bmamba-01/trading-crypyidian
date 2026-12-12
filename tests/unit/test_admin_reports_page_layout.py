@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
 from uuid import uuid4
@@ -255,3 +256,50 @@ def test_empty_reports_page_shows_guidance_without_null_json() -> None:
     assert "Chọn phạm vi, bot và khoảng thời gian" in html
     assert "<pre>null</pre>" not in html
     assert "Dữ liệu kỹ thuật JSON" not in html
+
+
+def test_reports_page_accepts_empty_filter_params_and_guides_missing_bot() -> None:
+    service = AsyncMock()
+    service.get_workspace_report.return_value = SimpleNamespace(
+        as_dict=lambda: {
+            "scope": "workspace",
+            "mode": "PAPER",
+            "window": {"start": START, "end": END},
+            "bots": [],
+            "trades": [],
+            "totals": {},
+        }
+    )
+    client = _client(_identity("owner"), service)
+    resp_no_bot = client.get(
+        "/admin/reports",
+        params={
+            "scope": "bot",
+            "bot_id": "",
+            "start": "2026-12-05T14:05:25+07:00",
+            "end": "2026-12-12T14:05:25+07:00",
+            "symbol": "",
+            "side": "",
+            "timeframe": "",
+            "strategy": "",
+            "compare_start": "",
+            "compare_end": "",
+        },
+    )
+    assert resp_no_bot.status_code == 200
+    assert 'role="alert"' in resp_no_bot.text
+    assert "Vui lòng chọn một bot cụ thể" in resp_no_bot.text
+
+    resp_ws = client.get(
+        "/admin/reports",
+        params={
+            "scope": "workspace",
+            "bot_id": "",
+            "start": "2026-12-05T14:05:25+07:00",
+            "end": "2026-12-12T14:05:25+07:00",
+            "compare_start": "",
+            "compare_end": "",
+        },
+    )
+    assert resp_ws.status_code == 200
+    assert "Kết quả phân tích" in resp_ws.text

@@ -3710,6 +3710,23 @@ async def telegram_topics_form(
     return Response(status_code=303, headers={"Location": "/admin/telegram"})
 
 
+def _parse_optional_iso_datetime(raw: str | None, *, field_name: str) -> datetime | None:
+    """Phân tích chuỗi thời gian ISO-8601 có múi giờ; chuỗi rỗng trả về None."""
+    if raw is None or not raw.strip():
+        return None
+    try:
+        parsed = datetime.fromisoformat(raw.strip())
+    except ValueError as error:
+        raise HTTPException(
+            status_code=422, detail=f"{field_name} phải là thời điểm ISO-8601 hợp lệ."
+        ) from error
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise HTTPException(
+            status_code=422, detail=f"{field_name} phải bao gồm múi giờ (ví dụ +07:00 hoặc Z)."
+        )
+    return parsed
+
+
 @router.get(
     "/reports",
     dependencies=[
@@ -3725,8 +3742,8 @@ async def reports(
     request: Request,
     response: Response,
     identity: Annotated[AuthIdentity, Depends(current_identity)],
-    start: datetime | None = None,
-    end: datetime | None = None,
+    start: str | None = None,
+    end: str | None = None,
     scope: str | None = None,
     bot_id: str | None = None,
     chart_trade_id: str | None = None,
@@ -3737,13 +3754,18 @@ async def reports(
     strategy: str | None = None,
     session_name: str | None = None,
     weekday: str | None = None,
-    compare_start: datetime | None = None,
-    compare_end: datetime | None = None,
+    compare_start: str | None = None,
+    compare_end: str | None = None,
 ) -> Response:
     """Báo cáo bot mặc định; chỉ tổng hợp workspace khi người dùng chọn scope rõ ràng."""
     response.headers["Cache-Control"] = "no-store"
     report: dict[str, Any] | None = None
+    report_error: str | None = None
     chart_data: dict[str, Any] | None = None
+    parsed_start = _parse_optional_iso_datetime(start, field_name="start")
+    parsed_end = _parse_optional_iso_datetime(end, field_name="end")
+    parsed_compare_start = _parse_optional_iso_datetime(compare_start, field_name="compare_start")
+    parsed_compare_end = _parse_optional_iso_datetime(compare_end, field_name="compare_end")
     parsed_bot_id: UUID | None = None
     parsed_chart_trade_id: UUID | None = None
     if bot_id and bot_id.strip():
@@ -3759,78 +3781,90 @@ async def reports(
                 status_code=422, detail="chart_trade_id phải là UUID hợp lệ."
             ) from error
     if (
-        any(value is not None for value in (start, end, scope))
+        any(value is not None for value in (parsed_start, parsed_end, scope))
         or parsed_bot_id is not None
         or parsed_chart_trade_id is not None
     ):
-        if start is None or end is None or scope is None:
+        if parsed_start is None or parsed_end is None or not (scope and scope.strip()):
             raise HTTPException(
                 status_code=422, detail="Cần chọn scope, thời điểm bắt đầu và kết thúc."
             )
         try:
-            report_scope = ReportScope(scope)
+            report_scope = ReportScope(scope.strip())
         except ValueError as error:
             raise HTTPException(
                 status_code=422, detail="scope chỉ nhận bot hoặc workspace."
             ) from error
-        query = BotReportQuery(
-            workspace_id=identity.principal.workspace_id,
-            bot_id=parsed_bot_id,
-            start=start,
-            end=end,
-            scope=report_scope,
-        )
-        service = _reporting_service(request)
-        try:
-            if report_scope is ReportScope.WORKSPACE:
-                report = (await service.get_workspace_report(query, identity.principal)).as_dict()
-            else:
-                report = (await service.get_bot_report(query, identity.principal)).as_dict()
-        except BotReportError as error:
-            raise HTTPException(
-                status_code=error.status_code,
-                detail={"code": error.code, "message": error.message},
-            ) from error
-
-        # Phân tích Post-Mortem và rủi ro cho danh sách trades
-        if report and "trades" in report and isinstance(report["trades"], list):
-            plans = (
-                await _approved_trade_plans(service, query, identity.principal, report["trades"])
-                if report_scope is ReportScope.BOT
-                else {}
+        if report_scope is ReportScope.BOT and parsed_bot_id is None:
+            report_error = (
+                "Vui lòng chọn một bot cụ thể hoặc chuyển phạm vi sang "
+                "Toàn không gian làm việc trước khi phân tích."
             )
-            for trade in report["trades"]:
-                pm = evaluate_trade_post_mortem(trade, plan=plans.get(str(trade.get("trade_id"))))
-                trade["post_mortem"] = pm.as_dict()
-
-        if parsed_chart_trade_id is not None:
-            if report_scope is not ReportScope.BOT or parsed_bot_id is None:
-                raise HTTPException(
-                    status_code=422,
-                    detail="Biểu đồ trade cần phạm vi một bot được chọn rõ ràng.",
-                )
+        else:
+            query = BotReportQuery(
+                workspace_id=identity.principal.workspace_id,
+                bot_id=parsed_bot_id,
+                start=parsed_start,
+                end=parsed_end,
+                scope=report_scope,
+            )
+            service = _reporting_service(request)
             try:
-                chart_data = await service.get_trade_chart(
-                    query,
-                    identity.principal,
-                    trade_id=parsed_chart_trade_id,
-                    timeframe=chart_timeframe,
-                )
-                if chart_data and "trade" in chart_data:
-                    # Kế hoạch đã duyệt là nguồn thật cho SL/TP, đòn bẩy và ngân sách rủi ro.
-                    plan = (
-                        await _approved_trade_plans(
-                            service, query, identity.principal, [chart_data["trade"]]
-                        )
-                    ).get(str(parsed_chart_trade_id))
-                    pm = evaluate_trade_post_mortem(chart_data["trade"], plan=plan)
-                    chart_data["trade"]["post_mortem"] = pm.as_dict()
-                    chart_data["trade"]["plan"] = plan
+                if report_scope is ReportScope.WORKSPACE:
+                    report = (
+                        await service.get_workspace_report(query, identity.principal)
+                    ).as_dict()
+                else:
+                    report = (await service.get_bot_report(query, identity.principal)).as_dict()
             except BotReportError as error:
                 raise HTTPException(
                     status_code=error.status_code,
                     detail={"code": error.code, "message": error.message},
                 ) from error
+
+            # Phân tích Post-Mortem và rủi ro cho danh sách trades
+            if report and "trades" in report and isinstance(report["trades"], list):
+                plans = (
+                    await _approved_trade_plans(
+                        service, query, identity.principal, report["trades"]
+                    )
+                    if report_scope is ReportScope.BOT
+                    else {}
+                )
+                for trade in report["trades"]:
+                    pm = evaluate_trade_post_mortem(
+                        trade, plan=plans.get(str(trade.get("trade_id")))
+                    )
+                    trade["post_mortem"] = pm.as_dict()
+
+            if parsed_chart_trade_id is not None:
+                if report_scope is not ReportScope.BOT or parsed_bot_id is None:
+                    raise HTTPException(
+                        status_code=422,
+                        detail="Biểu đồ trade cần phạm vi một bot được chọn rõ ràng.",
+                    )
+                try:
+                    chart_data = await service.get_trade_chart(
+                        query,
+                        identity.principal,
+                        trade_id=parsed_chart_trade_id,
+                        timeframe=chart_timeframe,
+                    )
+                    if chart_data and "trade" in chart_data:
+                        # Kế hoạch đã duyệt là nguồn thật cho SL/TP, đòn bẩy và ngân sách rủi ro.
+                        plan = (
+                            await _approved_trade_plans(
+                                service, query, identity.principal, [chart_data["trade"]]
+                            )
+                        ).get(str(parsed_chart_trade_id))
+                        pm = evaluate_trade_post_mortem(chart_data["trade"], plan=plan)
+                        chart_data["trade"]["post_mortem"] = pm.as_dict()
+                        chart_data["trade"]["plan"] = plan
+                except BotReportError as error:
+                    raise HTTPException(
+                        status_code=error.status_code,
+                        detail={"code": error.code, "message": error.message},
+                    ) from error
     try:
         bots = await _admin_service(request).list_bots(identity.principal)
     except BotAdminError as error:
@@ -3890,23 +3924,23 @@ async def reports(
             trade_ids=[str(t.get("trade_id", "")) for t in filtered_trades],
         )
 
-        if (compare_start is None) != (compare_end is None):
+        if (parsed_compare_start is None) != (parsed_compare_end is None):
             raise HTTPException(
                 status_code=422,
                 detail="Cần nhập đủ cả thời điểm bắt đầu và kết thúc của khoảng đối chiếu.",
             )
         if (
-            compare_start is not None
-            and compare_end is not None
-            and start is not None
-            and end is not None
+            parsed_compare_start is not None
+            and parsed_compare_end is not None
+            and parsed_start is not None
+            and parsed_end is not None
         ):
             cmp_query = BotReportQuery(
                 workspace_id=identity.principal.workspace_id,
                 bot_id=parsed_bot_id,
-                start=compare_start,
-                end=compare_end,
-                scope=ReportScope(scope or "bot"),
+                start=parsed_compare_start,
+                end=parsed_compare_end,
+                scope=ReportScope((scope or "bot").strip()),
             )
             cmp_service = _reporting_service(request)
             try:
@@ -3953,11 +3987,12 @@ async def reports(
             "csrf_token": csrf_token,
             "bots": [_bot_view(bot) for bot in bots],
             "report": report,
+            "report_error": report_error,
             "chart_data": chart_data,
             "chart_timeframe": chart_timeframe,
-            "start": start.isoformat() if start is not None else "",
-            "end": end.isoformat() if end is not None else "",
-            "scope": scope or "bot",
+            "start": parsed_start.isoformat() if parsed_start is not None else "",
+            "end": parsed_end.isoformat() if parsed_end is not None else "",
+            "scope": (scope or "bot").strip() or "bot",
             "bot_id": str(parsed_bot_id or ""),
             "filters": criteria.as_dict(),
             "breakdown": breakdown,
@@ -3965,8 +4000,10 @@ async def reports(
             "filtered_totals": filtered_totals,
             "filtered_hash": filtered_hash,
             "period_comparison": period_comparison,
-            "compare_start": compare_start.isoformat() if compare_start is not None else "",
-            "compare_end": compare_end.isoformat() if compare_end is not None else "",
+            "compare_start": parsed_compare_start.isoformat()
+            if parsed_compare_start is not None
+            else "",
+            "compare_end": parsed_compare_end.isoformat() if parsed_compare_end is not None else "",
             "journal_attribution": journal_attribution,
             "selected_journal": selected_journal,
         },
