@@ -8410,3 +8410,13 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - `uv run ruff format --check` và `uv run ruff check` trên migration và test E2E mới: đạt.
   - `uv run pytest tests/e2e/test_admin_report_reader_rls_and_chart_e2e.py tests/unit/test_bot_reporting.py tests/unit/test_admin_market_chart.py -q`: **118 passed in 35.18s**, 0 skipped.
   - Khởi động lại `crypidian-review-admin-web-1` (`docker compose -p crypidian-review up -d --no-deps admin-web`): `http://127.0.0.1:8000/health/live` trả HTTP **200**.
+
+### 2026-12-12 — Sửa TomSelect Dark Mode & tối ưu layout Biểu đồ `/admin/chart` nằm trọn chiều ngang
+
+- **Bối cảnh & Quyết định:**
+  - `src/trading_bot/static/admin.css`: thêm `.ts-wrapper.single.input-active .ts-control` và `.ts-wrapper.full .ts-control` vào rule dark-mode để thắng `#fff` của `tom-select-2.6.2.min.css` khi click vào ô chọn Mã.
+  - `src/trading_bot/static/pages/chart.css`: đặt `.mc-toolbar` `z-index: 30; overflow: visible;` để dropdown TomSelect không bị cắt dưới card; đổi `.mc-main` sang `grid-template-columns: minmax(0, 1fr)` (full width 100%, bỏ cột bên phải bóp hẹp chart) và tăng chiều cao `.mc-canvas` lên `540px`.
+  - `src/trading_bot/templates/admin/market_chart.html`: đưa `.mc-zones` xuống ngay dưới `#market-chart` để biểu đồ nến nằm ngay đầu màn hình.
+- **Kiểm chứng cuối:**
+  - `pytest tests/unit/test_admin_market_chart.py tests/unit/test_dark_mode_theme_sync.py -q`: **đạt** (0 skipped).
+- **Còn mở:** Lên phương án revamp giao diện trang Bot (`/admin/bots`, `/admin/bots/{id}`) giảm loãng thông tin.

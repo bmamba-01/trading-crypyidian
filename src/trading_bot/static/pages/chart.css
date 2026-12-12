@@ -9,6 +9,9 @@
 
 /* ---------- Thanh công cụ ---------- */
 .mc-toolbar {
+  position: relative;
+  z-index: 30;
+  overflow: visible;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -119,7 +122,7 @@
 .mc-summary dt { font-size: 0.68rem; opacity: 0.7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mc-summary dd { margin: 0; font-weight: 600; font-size: 0.8rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-.mc-canvas { height: 460px; width: 100%; border-radius: 0.6rem; overflow: hidden; }
+.mc-canvas { height: 540px; width: 100%; border-radius: 0.6rem; overflow: hidden; }
 .mc-subpane { height: 140px; width: 100%; border-radius: 0.5rem; overflow: hidden; }
 .mc-subpane[hidden] { display: none; }
 
@@ -528,12 +531,8 @@
 .mc-impact--high { background: var(--danger-bg, #fee2e2); color: var(--danger-text, #991b1b); }
 .mc-impact--medium { background: rgba(240, 185, 11, 0.2); }
 .mc-impact--low { background: rgba(148, 163, 184, 0.2); }
-.mc-main { display: grid; gap: 0.75rem; min-width: 0; }
+.mc-main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.75rem; min-width: 0; }
 .mc-main > * { min-width: 0; }
-@media (min-width: 1280px) {
-  .mc-main { grid-template-columns: minmax(0, 1fr) 22rem; align-items: start; }
-  .mc-insights { position: sticky; top: 0.75rem; }
-}
 .mc-insights { padding: 0.6rem 0.75rem 0.75rem; border-radius: 0.8rem; display: grid; gap: 0.5rem; }
 .mc-insights [role="tabpanel"] { min-width: 0; }
 .mc-narrative { margin: 0; padding-left: 1.1rem; display: grid; gap: 0.35rem; font-size: 0.86rem; }

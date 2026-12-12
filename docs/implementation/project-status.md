@@ -638,3 +638,7 @@ Sửa `src/trading_bot/static/pages/filters.css`, `src/trading_bot/static/admin.
 ### Tối ưu truy vấn `decision` trên `/admin/live` — 12/12/2026
 
 Bọc `bot_decision` kèm `{window}` (`LIMIT`) vào subquery trước khi `LEFT JOIN shared_signal_evidence` trong `src/trading_bot/adapters/database/repositories/live_monitor.py` (giảm thời gian thực thi dưới RLS từ 35.5s timeout xuống ~133ms) và thêm unit test trong `tests/unit/test_live_monitor_service.py`. Kiểm chứng: `ruff` & `mypy --follow-imports=silent` đạt, `pytest` **35 passed** (0 skipped).
+
+### Sửa TomSelect Dark Mode & tối ưu `/admin/chart` full-width — 12/12/2026
+
+Sửa `src/trading_bot/static/admin.css`, `src/trading_bot/static/pages/chart.css` và `src/trading_bot/templates/admin/market_chart.html`: khắc phục TomSelect nền trắng khi focus, nâng `z-index` thanh công cụ, đưa biểu đồ về 100% chiều ngang (`540px` cao) và chuyển danh sách vùng ICT xuống dưới canvas. Kiểm chứng: `pytest tests/unit/test_admin_market_chart.py tests/unit/test_dark_mode_theme_sync.py -q` đạt (0 skipped).
