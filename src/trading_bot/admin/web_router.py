@@ -312,7 +312,9 @@ class AdminHTMLRoute(APIRoute):
                 )
                 headers["Cache-Control"] = "no-store"
                 is_api = request.url.path.startswith("/admin/api/")
-                if self.response_class is JSONResponse or is_api:
+                accept = (request.headers.get("accept") or "").lower()
+                requests_json = "application/json" in accept and "text/html" not in accept
+                if self.response_class is JSONResponse or is_api or requests_json:
                     payload: dict[str, Any] = {
                         "detail": messages.get(status, "Không thể xử lý yêu cầu này.")
                     }
