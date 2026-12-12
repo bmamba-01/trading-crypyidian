@@ -59,7 +59,39 @@ def find_claude_binary() -> str | None:
 
 def build_engine(name: str) -> Any:
     from trading_bot.adapters.analyst.cli_engines import ClaudeCliEngine, CodexCliEngine
+    from trading_bot.adapters.analyst.http_engines import (
+        DEFAULT_OPENAI_BASE_URL,
+        GeminiApiEngine,
+        OpenAICompatibleEngine,
+    )
 
+    if name == "auto":
+        if os.environ.get("GEMINI_API_KEY"):
+            name = "gemini-api"
+        elif os.environ.get("OPENAI_API_KEY"):
+            name = "openai-api"
+        elif Path(os.environ.get("CRYPIDIAN_CODEX_BIN", CODEX_DEFAULT)).exists():
+            name = "codex"
+        else:
+            name = "claude"
+
+    if name == "gemini-api":
+        api_key = os.environ.get("GEMINI_API_KEY", "")
+        if not api_key.strip():
+            raise SystemExit("Thiếu GEMINI_API_KEY cho engine gemini-api.")
+        return GeminiApiEngine(
+            api_key,
+            model=os.environ.get("CRYPIDIAN_ANALYST_MODEL"),
+        )
+    if name == "openai-api":
+        api_key = os.environ.get("OPENAI_API_KEY", "")
+        if not api_key.strip():
+            raise SystemExit("Thiếu OPENAI_API_KEY cho engine openai-api.")
+        return OpenAICompatibleEngine(
+            api_key,
+            base_url=os.environ.get("CRYPIDIAN_OPENAI_BASE_URL", DEFAULT_OPENAI_BASE_URL),
+            model=os.environ.get("CRYPIDIAN_ANALYST_MODEL"),
+        )
     if name == "claude":
         binary = find_claude_binary()
         if binary is None:
@@ -413,7 +445,11 @@ def backtest_proposals(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--engine", choices=("claude", "codex", "fake"), default="claude")
+    parser.add_argument(
+        "--engine",
+        choices=("auto", "claude", "codex", "gemini-api", "openai-api", "fake"),
+        default="auto",
+    )
     parser.add_argument("--workspace-id", default=DEFAULT_WORKSPACE)
     parser.add_argument("--hours", type=float, default=24.0)
     parser.add_argument("--label", default="ai-analyst")
