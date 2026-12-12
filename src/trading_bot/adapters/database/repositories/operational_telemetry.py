@@ -23,7 +23,6 @@ from trading_bot.adapters.database.models.paper_entities import (
     TradeRecord,
 )
 from trading_bot.adapters.database.repositories.live_monitor import (
-    CONSUMED_OUTBOX_EVENT_TYPES,
     FEED_SOURCES,
     FEED_TIMEFRAME,
 )
@@ -341,12 +340,10 @@ class OperationalTelemetryRepository:
         oldest = await self._session.scalar(
             text(
                 "SELECT min(available_at) FROM outbox_event "
-                "WHERE workspace_id = :workspace_id AND status = 'PENDING' "
-                "AND event_type = ANY(:consumed)"
+                "WHERE workspace_id = :workspace_id AND status = 'PENDING'"
             ),
             {
                 "workspace_id": workspace_id,
-                "consumed": list(CONSUMED_OUTBOX_EVENT_TYPES),
             },
         )
         if oldest is None:

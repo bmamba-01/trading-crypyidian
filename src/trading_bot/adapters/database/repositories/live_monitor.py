@@ -21,7 +21,7 @@ from sqlalchemy import Uuid, bindparam, text
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from trading_bot.application.outbox_consumers import ALL_REGISTERED_OUTBOX_EVENT_TYPES
+from trading_bot.application.outbox_catalog import MANAGED_OUTBOX_EVENT_TYPES
 
 EVENT_SOURCE_LIMIT = 200
 INITIAL_EVENT_LIMIT = 60
@@ -33,8 +33,8 @@ EQUITY_CURVE_LIMIT = 200
 # Feed giá: nguồn live trước, REST backfill sau (cùng thứ tự với chính sách mark của ledger).
 FEED_SOURCES = ("BINANCE_USDM", "BINANCE_USDM_REST_BACKFILL")
 FEED_TIMEFRAME = "1m"
-# Loại sự kiện outbox đã đăng ký consumer/archiver (CRY-238).
-CONSUMED_OUTBOX_EVENT_TYPES = ALL_REGISTERED_OUTBOX_EVENT_TYPES
+# Alias tương thích cho caller cũ; catalog mới gồm cả consumer nghiệp vụ và archiver.
+CONSUMED_OUTBOX_EVENT_TYPES = MANAGED_OUTBOX_EVENT_TYPES
 
 _BOT_IDS = bindparam("bot_ids", type_=ARRAY(Uuid(as_uuid=True)))
 
@@ -374,21 +374,25 @@ class LiveMonitorRepository:
         return dict(row)
 
     async def outbox_stats(self, *, workspace_id: UUID) -> dict[str, Any]:
-        """Sự kiện outbox đang chờ: loại có consumer (tính lag) và loại chưa có consumer."""
-        rows = await self._rows(
-            "SELECT (event_type = ANY(:consumed)) AS consumed, count(*) AS pending, "
-            "min(available_at) AS oldest FROM outbox_event "
-            "WHERE workspace_id = :workspace_id AND status = 'PENDING' GROUP BY 1",
-            {"workspace_id": workspace_id, "consumed": list(CONSUMED_OUTBOX_EVENT_TYPES)},
+        """Đọc aggregate an toàn; loại chưa biết vẫn được tính pending/lag và hiện riêng."""
+        result = await self._session.execute(
+            text(
+                "SELECT * FROM public.wp01e_outbox_telemetry(:workspace_id, :managed_event_types)"
+            ),
+            {
+                "workspace_id": workspace_id,
+                "managed_event_types": list(MANAGED_OUTBOX_EVENT_TYPES),
+            },
         )
-        stats: dict[str, Any] = {"pending": 0, "oldest": None, "unconsumed_pending": 0}
-        for row in rows:
-            if row["consumed"]:
-                stats["pending"] = int(row["pending"])
-                stats["oldest"] = row["oldest"]
-            else:
-                stats["unconsumed_pending"] = int(row["pending"])
-        return stats
+        row = result.mappings().one()
+        return {
+            "pending": int(row["pending"]),
+            "oldest": row["oldest_pending_at"],
+            "unconsumed_pending": int(row["unclassified_pending"]),
+            "retrying": int(row["retrying"]),
+            "processing": int(row["processing"]),
+            "dead_lettered": int(row["dead_lettered"]),
+        }
 
     async def runtime_heartbeats(
         self, *, workspace_id: UUID, bot_ids: Sequence[UUID]

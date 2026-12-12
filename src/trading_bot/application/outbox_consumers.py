@@ -7,21 +7,20 @@ from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from uuid import UUID
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from trading_bot.adapters.database.models import (
-    ConsumerReceipt,
-    DatasetManifestEligibilityEventRecord,
-    OutboxEvent,
-    OwnerNotificationDelivery,
-    OwnerNotificationRecipientManifest,
-)
-from trading_bot.application.operational_alert_outbox import OPERATIONAL_ALERT_EVENT_TYPES
+from trading_bot.adapters.database.models import OutboxEvent
 from trading_bot.application.outbox import OutboxRepository
+from trading_bot.application.outbox_catalog import (
+    ARCHIVE_ONLY_OUTBOX_CONSUMER,
+    ARCHIVE_ONLY_OUTBOX_EVENT_TYPES,
+    MANAGED_OUTBOX_EVENT_TYPES,
+    OUTBOX_EVENT_CATALOG,
+    OutboxEventDisposition,
+)
 
-ARCHIVE_CONSUMER_NAME = "paper-ledger-archiver"
-DEFAULT_OUTBOX_RETENTION_DAYS = 30
+ARCHIVE_CONSUMER_NAME = ARCHIVE_ONLY_OUTBOX_CONSUMER
 
 
 class OutboxConsumerKind(StrEnum):
@@ -34,163 +33,38 @@ class OutboxConsumerKind(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class OutboxConsumerOwnership:
-    """Khai báo chủ sở hữu, cơ chế tiêu thụ và ngưỡng lưu trữ của một loại sự kiện outbox."""
+    """Khai báo chủ sở hữu, cơ chế tiêu thụ và chính sách lưu giữ outbox."""
 
     event_type: str
     consumer_name: str
     kind: OutboxConsumerKind
-    retention_days: int
+    retention: str
     description_vi: str
 
 
-_BUSINESS_OWNERSHIPS: tuple[OutboxConsumerOwnership, ...] = (
-    OutboxConsumerOwnership(
-        event_type="signal.evidence.recorded.v1",
-        consumer_name="bot-decision-fanout",
-        kind=OutboxConsumerKind.BUSINESS_CONSUMER,
-        retention_days=30,
-        description_vi="Phát tán bằng chứng tín hiệu tới các bot đang theo dõi",
-    ),
-    OutboxConsumerOwnership(
-        event_type="research.rights_changed.v1",
-        consumer_name="dataset-manifest-eligibility",
-        kind=OutboxConsumerKind.BUSINESS_CONSUMER,
-        retention_days=90,
-        description_vi="Cập nhật tính hợp lệ quyền dữ liệu trên dataset manifest",
-    ),
-)
+def _consumer_kind(disposition: OutboxEventDisposition, consumer_name: str) -> OutboxConsumerKind:
+    if disposition is OutboxEventDisposition.ARCHIVE_ONLY:
+        return OutboxConsumerKind.ARCHIVE_ONLY
+    if consumer_name == "telegram_operational_alert_worker":
+        return OutboxConsumerKind.ALERT_DISPATCHER
+    return OutboxConsumerKind.BUSINESS_CONSUMER
 
-_ARCHIVE_ONLY_OWNERSHIPS: tuple[OutboxConsumerOwnership, ...] = (
-    OutboxConsumerOwnership(
-        event_type="paper.account.seeded",
-        consumer_name=ARCHIVE_CONSUMER_NAME,
-        kind=OutboxConsumerKind.ARCHIVE_ONLY,
-        retention_days=30,
-        description_vi="Ghi nhận khởi tạo tài khoản PAPER ban đầu",
-    ),
-    OutboxConsumerOwnership(
-        event_type="paper.order_intent.accepted",
-        consumer_name=ARCHIVE_CONSUMER_NAME,
-        kind=OutboxConsumerKind.ARCHIVE_ONLY,
-        retention_days=30,
-        description_vi="Lưu trữ sự kiện chấp nhận intent PAPER",
-    ),
-    OutboxConsumerOwnership(
-        event_type="paper.order_intent.cancelled",
-        consumer_name=ARCHIVE_CONSUMER_NAME,
-        kind=OutboxConsumerKind.ARCHIVE_ONLY,
-        retention_days=30,
-        description_vi="Lưu trữ sự kiện hủy intent PAPER",
-    ),
-    OutboxConsumerOwnership(
-        event_type="paper.order_intent.expired",
-        consumer_name=ARCHIVE_CONSUMER_NAME,
-        kind=OutboxConsumerKind.ARCHIVE_ONLY,
-        retention_days=30,
-        description_vi="Lưu trữ sự kiện hết hạn intent PAPER",
-    ),
-    OutboxConsumerOwnership(
-        event_type="paper.order_intent.unknown",
-        consumer_name=ARCHIVE_CONSUMER_NAME,
-        kind=OutboxConsumerKind.ARCHIVE_ONLY,
-        retention_days=30,
-        description_vi="Lưu trữ sự kiện chuyển trạng thái UNKNOWN của intent PAPER",
-    ),
-    OutboxConsumerOwnership(
-        event_type="paper.fill.recorded",
-        consumer_name=ARCHIVE_CONSUMER_NAME,
-        kind=OutboxConsumerKind.ARCHIVE_ONLY,
-        retention_days=30,
-        description_vi="Lưu trữ sự kiện khớp lệnh PAPER",
-    ),
-    OutboxConsumerOwnership(
-        event_type="paper.trade.opened",
-        consumer_name=ARCHIVE_CONSUMER_NAME,
-        kind=OutboxConsumerKind.ARCHIVE_ONLY,
-        retention_days=30,
-        description_vi="Lưu trữ sự kiện mở giao dịch PAPER",
-    ),
-    OutboxConsumerOwnership(
-        event_type="paper.trade.closed",
-        consumer_name=ARCHIVE_CONSUMER_NAME,
-        kind=OutboxConsumerKind.ARCHIVE_ONLY,
-        retention_days=30,
-        description_vi="Lưu trữ sự kiện đóng giao dịch PAPER",
-    ),
-    OutboxConsumerOwnership(
-        event_type="paper.trade_cost.recorded",
-        consumer_name=ARCHIVE_CONSUMER_NAME,
-        kind=OutboxConsumerKind.ARCHIVE_ONLY,
-        retention_days=30,
-        description_vi="Lưu trữ sự kiện chi phí/funding giao dịch PAPER",
-    ),
-    OutboxConsumerOwnership(
-        event_type="ops.circuit_breaker.tripped",
-        consumer_name=ARCHIVE_CONSUMER_NAME,
-        kind=OutboxConsumerKind.ARCHIVE_ONLY,
-        retention_days=90,
-        description_vi="Lưu trữ sự kiện kích hoạt cầu dao vận hành",
-    ),
-    OutboxConsumerOwnership(
-        event_type="ops.circuit_breaker.resumed",
-        consumer_name=ARCHIVE_CONSUMER_NAME,
-        kind=OutboxConsumerKind.ARCHIVE_ONLY,
-        retention_days=90,
-        description_vi="Lưu trữ sự kiện khôi phục cầu dao vận hành",
-    ),
-    OutboxConsumerOwnership(
-        event_type="learning.incident.entry_hold.confirmed",
-        consumer_name=ARCHIVE_CONSUMER_NAME,
-        kind=OutboxConsumerKind.ARCHIVE_ONLY,
-        retention_days=90,
-        description_vi="Lưu trữ sự kiện xác nhận khóa vào lệnh do sự cố học máy",
-    ),
-    OutboxConsumerOwnership(
-        event_type="learning.incident.entry_hold.released",
-        consumer_name=ARCHIVE_CONSUMER_NAME,
-        kind=OutboxConsumerKind.ARCHIVE_ONLY,
-        retention_days=90,
-        description_vi="Lưu trữ sự kiện mở khóa vào lệnh sau sự cố học máy",
-    ),
-    OutboxConsumerOwnership(
-        event_type="account.foreign_activity.detected",
-        consumer_name=ARCHIVE_CONSUMER_NAME,
-        kind=OutboxConsumerKind.ARCHIVE_ONLY,
-        retention_days=90,
-        description_vi="Lưu trữ sự kiện phát hiện thao tác lạ ngoài hệ thống",
-    ),
-)
 
-_ALERT_OWNERSHIPS: tuple[OutboxConsumerOwnership, ...] = tuple(
+OUTBOX_CONSUMER_REGISTRY: tuple[OutboxConsumerOwnership, ...] = tuple(
     OutboxConsumerOwnership(
-        event_type=ev,
-        consumer_name="operational-alert-outbox",
-        kind=OutboxConsumerKind.ALERT_DISPATCHER,
-        retention_days=90,
-        description_vi="Điều phối thông báo vận hành cho Owner",
+        event_type=event_type,
+        consumer_name=policy.consumer_name,
+        kind=_consumer_kind(policy.disposition, policy.consumer_name),
+        retention=policy.retention,
+        description_vi=policy.rationale_vi,
     )
-    for ev in OPERATIONAL_ALERT_EVENT_TYPES
-    if ev
-    not in {
-        *{item.event_type for item in _BUSINESS_OWNERSHIPS},
-        *{item.event_type for item in _ARCHIVE_ONLY_OWNERSHIPS},
-    }
-)
-
-OUTBOX_CONSUMER_REGISTRY: tuple[OutboxConsumerOwnership, ...] = (
-    _BUSINESS_OWNERSHIPS + _ARCHIVE_ONLY_OWNERSHIPS + _ALERT_OWNERSHIPS
+    for event_type, policy in OUTBOX_EVENT_CATALOG.items()
 )
 OUTBOX_CONSUMER_MAP: dict[str, OutboxConsumerOwnership] = {
     item.event_type: item for item in OUTBOX_CONSUMER_REGISTRY
 }
-ARCHIVE_ONLY_EVENT_TYPES: tuple[str, ...] = tuple(
-    item.event_type
-    for item in OUTBOX_CONSUMER_REGISTRY
-    if item.kind is OutboxConsumerKind.ARCHIVE_ONLY
-)
-ALL_REGISTERED_OUTBOX_EVENT_TYPES: tuple[str, ...] = tuple(
-    item.event_type for item in OUTBOX_CONSUMER_REGISTRY
-)
+ARCHIVE_ONLY_EVENT_TYPES: tuple[str, ...] = tuple(sorted(ARCHIVE_ONLY_OUTBOX_EVENT_TYPES))
+ALL_REGISTERED_OUTBOX_EVENT_TYPES: tuple[str, ...] = MANAGED_OUTBOX_EVENT_TYPES
 
 
 def classify_outbox_event_type(event_type: str) -> OutboxConsumerOwnership | None:
@@ -206,14 +80,6 @@ class OutboxArchiveResult:
     acknowledged_count: int
     receipts_created: int
     failed_count: int
-
-
-@dataclass(frozen=True, slots=True)
-class OutboxPruneResult:
-    """Kết quả dọn dẹp sự kiện đã DELIVERED quá hạn retention mà không làm mất tham chiếu."""
-
-    deleted_count: int
-    cutoff: datetime
 
 
 @dataclass(frozen=True, slots=True)
@@ -297,67 +163,6 @@ class OutboxArchiverService:
         )
 
 
-async def prune_delivered_outbox_events(
-    session: AsyncSession,
-    *,
-    workspace_id: UUID,
-    retention_days: int = DEFAULT_OUTBOX_RETENTION_DAYS,
-    now: datetime | None = None,
-    limit: int = 500,
-) -> OutboxPruneResult:
-    """Xóa các sự kiện ``DELIVERED`` quá hạn retention khi không còn bảng nào tham chiếu tới."""
-    if retention_days < 1 or limit < 1:
-        raise ValueError("retention_days và limit phải lớn hơn 0.")
-    current = now if now is not None else datetime.now(UTC)
-    cutoff = current - timedelta(days=retention_days)
-
-    manifest_ref = select(OwnerNotificationRecipientManifest.id).where(
-        OwnerNotificationRecipientManifest.workspace_id == OutboxEvent.workspace_id,
-        OwnerNotificationRecipientManifest.outbox_event_id == OutboxEvent.id,
-    )
-    delivery_ref = select(OwnerNotificationDelivery.id).where(
-        OwnerNotificationDelivery.workspace_id == OutboxEvent.workspace_id,
-        OwnerNotificationDelivery.outbox_event_id == OutboxEvent.id,
-    )
-    eligibility_ref = select(DatasetManifestEligibilityEventRecord.id).where(
-        DatasetManifestEligibilityEventRecord.workspace_id == OutboxEvent.workspace_id,
-        DatasetManifestEligibilityEventRecord.outbox_event_id == OutboxEvent.id,
-    )
-    non_archive_receipt_ref = select(ConsumerReceipt.id).where(
-        ConsumerReceipt.workspace_id == OutboxEvent.workspace_id,
-        ConsumerReceipt.outbox_event_id == OutboxEvent.id,
-        ConsumerReceipt.consumer_name != ARCHIVE_CONSUMER_NAME,
-    )
-
-    candidate_ids = (
-        await session.scalars(
-            select(OutboxEvent.id)
-            .where(
-                OutboxEvent.workspace_id == workspace_id,
-                OutboxEvent.status == "DELIVERED",
-                OutboxEvent.completed_at.is_not(None),
-                OutboxEvent.completed_at < cutoff,
-                ~manifest_ref.exists(),
-                ~delivery_ref.exists(),
-                ~eligibility_ref.exists(),
-                ~non_archive_receipt_ref.exists(),
-            )
-            .order_by(OutboxEvent.completed_at)
-            .limit(limit)
-        )
-    ).all()
-    if not candidate_ids:
-        return OutboxPruneResult(deleted_count=0, cutoff=cutoff)
-
-    result = await session.execute(
-        delete(OutboxEvent).where(
-            OutboxEvent.workspace_id == workspace_id,
-            OutboxEvent.id.in_(candidate_ids),
-        )
-    )
-    return OutboxPruneResult(deleted_count=int(getattr(result, "rowcount", 0) or 0), cutoff=cutoff)
-
-
 async def load_outbox_health_snapshot(
     session: AsyncSession,
     *,
@@ -401,7 +206,6 @@ async def load_outbox_health_snapshot(
         select(func.min(OutboxEvent.available_at)).where(
             OutboxEvent.workspace_id == workspace_id,
             OutboxEvent.status == "PENDING",
-            OutboxEvent.event_type.in_(ALL_REGISTERED_OUTBOX_EVENT_TYPES),
         )
     )
     lag = (

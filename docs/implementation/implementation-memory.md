@@ -8291,3 +8291,25 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - `uv run ruff format --check` & `uv run ruff check`: đạt; `uv run mypy src/trading_bot/domain/risk/live_risk_profile.py src/trading_bot/domain/execution/live_readiness_dossier.py`: `Success: no issues found in 2 source files`.
   - `uv run pytest -q --tb=short tests/unit/test_live_risk_profile.py tests/e2e/test_live_risk_reconciliation_e2e.py tests/unit/test_live_readiness_dossier.py tests/e2e/test_live_readiness_gate_e2e.py`: **14 passed in 32.03s** (0 skipped).
 - **Còn mở:** Không cho `CRY-464`; chuyển `CRY-464` sang `Done`.
+
+### 2026-12-12 — CRY-238 follow-up: khởi chạy archiver, telemetry an toàn và lưu giữ vô thời hạn
+
+- **Phát hiện khi đối soát `dev`:** CRY-238 đã được đánh dấu Done ở commit trước, nhưng `OutboxArchiverService` chưa được gắn vào lifespan của `trading-runtime`; PAPER event vì thế vẫn có thể nằm `PENDING`. `LiveMonitorRepository.outbox_stats` và telemetry breaker chỉ tính lag trong allowlist, bỏ qua event mới chưa phân loại. Telemetry đọc trực tiếp bảng từ Admin Web cũng không bảo đảm chỉ lộ bộ đếm. Thêm nữa, implementation trước có hàm purge 30 ngày, khác thiết kế đã chốt là giữ vô thời hạn.
+- **Thay đổi và quyết định:**
+  - `src/trading_bot/application/outbox_catalog.py` trở thành catalog chuẩn, gồm event PAPER, bot/config, member, security, operational alert, circuit breaker và learning incident; unknown event không được gán wildcard. Khi loại security/archive-only trùng danh sách operational alert, archive-only được ưu tiên để không tạo side effect thông báo thứ hai.
+  - `ArchiveOnlyOutboxConsumer` chạy theo `runtime_workspace_id` trong `trading-runtime`, dùng role `crypidian_trading_runtime`, ghi receipt, giới hạn claim/dead-letter bằng allowlist, thử lại lỗi và dừng graceful. Thêm test lifespan xác nhận worker được tạo, dùng đúng session/workspace và hoàn tất khi shutdown.
+  - Migration `162d9cad5812` tạo `SECURITY DEFINER` aggregate do role riêng `crypidian_outbox_telemetry_owner` sở hữu; role chỉ đọc `workspace_id`, `event_type`, `status`, `available_at`, `attempts`, có policy workspace riêng và không đọc `payload`. Admin Web và report-reader chỉ được execute function; E2E xác nhận active membership và từ chối workspace khác. Runtime breaker đọc `min(available_at)` trực tiếp bằng role runtime/RLS, không phụ thuộc report-reader helper và không lọc event type.
+  - Gỡ hàm purge 30 ngày; outbox giữ vô thời hạn trong CRY-238. Không xóa dữ liệu đã lưu.
+- **Vấn đề phát sinh và nguyên nhân gốc:**
+  - E2E lần đầu phát hiện `crypidian_admin_report_scope_owner` có quyền đọc payload do helper thông báo WP-04F; role đó không phù hợp làm SECURITY DEFINER owner của telemetry. Tạo role aggregate riêng với năm cột hẹp.
+  - Fixture E2E từng ghi sai DB role và thiếu active membership/workspace context; sửa seed theo đúng RLS: identity/membership bằng admin-web với context, role binding sau flush, outbox event bằng runtime role.
+  - Catalog kiểm tra trùng owner phát hiện `account.foreign_activity.detected` xuất hiện cả trong security alert và operational alert; giữ archive-only theo registry hiện hữu, ghi rõ precedence trong plan và unit test.
+  - Unit worker startup ban đầu thất bại vì fake `_start_paper_runtime` không nhận app positional argument; sửa fixture, sau đó test lifecycle đạt.
+- Self-review bổ sung phát hiện đường startup lỗi có thể để lại archiver task nếu bootstrap PAPER ném exception. Regression test đỏ khi bỏ `stopping.set()`; startup cleanup hiện đặt stopping và đợi task hoàn tất trước khi đóng engine.
+- **Kiểm chứng cuối sau rebase lên `origin/dev` (`3c2cd613`):**
+  - Unit regression (`test_cry238_outbox_consumers.py`, `test_cry238_outbox_archive.py`, `test_cry238_outbox_worker_lifecycle.py`, `test_live_monitor_service.py`, `test_live_monitor_domain.py`, `test_outbox_events.py`, `test_cry274_operational_alert_outbox.py`, `test_dataset_rights_invalidation.py`): **63 passed in 2.05s**, 0 skipped.
+  - Compose PostgreSQL E2E `test_cry238_outbox_archive.py`: **1 passed in 42.55s**, 0 skipped; bao gồm role thật, receipt/retry/dead-letter, event unknown, workspace isolation, quyền Admin Web/report-reader, breaker lag bằng runtime role, downgrade/upgrade và `alembic check`.
+  - Compose PostgreSQL regression `test_cry274_operational_alert_outbox.py`: **1 passed in 33.44s**, 0 skipped.
+  - Ruff check/format đạt (15 file), mypy **9 source files, 0 lỗi**, `alembic heads` → `162d9cad5812 (head)`, `git diff --check` đạt.
+- **Self-review:** Dùng review package `origin/dev..HEAD` và tự kiểm tra migration/ACL, scope workspace, vòng đời worker, retry/dead-letter, unknown events và telemetry. Không có finding Critical, Important hoặc Minor; không có hành vi nào bị loại khỏi phạm vi review. Không dùng reviewer phụ.
+- **Trạng thái:** Commit follow-up đã tạo; CRY-238 đang mở lại để chốt tích hợp vào `dev`.

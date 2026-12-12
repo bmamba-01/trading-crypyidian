@@ -81,6 +81,8 @@ E2E dùng tag image theo hash các đầu vào thực sự được Dockerfile s
 6. Ghi audit append-only với actor, action, target, reason, before/after SHA-256 và request correlation; chỉ lưu hash trạng thái, không lưu snapshot.
 7. E2E PostgreSQL xác nhận rollback domain/audit/outbox, claim loại trừ worker thứ hai, retry/dead-letter, receipt, RLS và audit không thể sửa; migration upgrade/check/downgrade/upgrade lại.
 
+**CRY-238 — consumer, retention và telemetry:** `outbox_catalog.py` là catalog duy nhất cho owner/disposition của mọi event đã biết. Archiver archive-only chạy theo workspace trong `trading-runtime` bằng role `crypidian_trading_runtime`, ghi `ConsumerReceipt` và dừng graceful; event ngoài catalog tiếp tục `PENDING`. Outbox được lưu vô thời hạn trong scope này, không có purge. Admin Web và report-reader chỉ đọc aggregate qua `wp01e_outbox_telemetry()`; function dùng role `crypidian_outbox_telemetry_owner` chỉ có quyền đọc năm cột cần thiết, không có `payload`. Runtime breaker đọc mốc pending cũ nhất dưới role runtime và RLS hiện có, tính cả event chưa phân loại.
+
 **Nghiệm thu:** rollback DB không giữ lại domain/audit/outbox; lease ngăn hai worker claim đồng thời và event có thể claim lại sau hết lease; lỗi retry đúng backoff/trần/max attempts; receipt không trùng; audit không bị update/delete qua role ứng dụng; payload không có trường secret; dead-letter có mã lỗi và cách phục hồi ghi bằng tiếng Việt. Không tuyên bố exactly-once cho side effect ngoài DB.
 
 ## Thứ tự bàn giao

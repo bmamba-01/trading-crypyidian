@@ -188,7 +188,7 @@
     const outbox = health.outbox || {};
     statusBadge(
       $('[data-live-outbox]'),
-      `${outbox.pending || 0} chờ (trễ ${outbox.lag_seconds || 0} s) · ${outbox.unconsumed_pending || 0} bản ghi chưa có consumer`,
+      `${outbox.pending || 0} chờ (trễ ${outbox.lag_seconds || 0} s) · ${outbox.retrying || 0} thử lại · ${outbox.processing || 0} đang xử lý · ${outbox.dead_lettered || 0} lỗi cuối · ${outbox.unconsumed_pending || 0} chưa phân loại`,
       outbox.status,
     );
     const clock = health.clock || {};

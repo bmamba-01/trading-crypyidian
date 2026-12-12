@@ -55,6 +55,14 @@ class FakeGrants:
 class FakeRepository:
     rows: list[dict[str, Any]] = []
     calls: list[tuple[str, Any]] = []
+    outbox_payload: dict[str, Any] = {
+        "pending": 0,
+        "oldest": None,
+        "unconsumed_pending": 7,
+        "retrying": 0,
+        "processing": 0,
+        "dead_lettered": 0,
+    }
 
     def __init__(self, session: object) -> None:
         pass
@@ -111,7 +119,7 @@ class FakeRepository:
         return {"latest_bar_close_at": NOW - timedelta(seconds=30), "latest_mark_at": None}
 
     async def outbox_stats(self, *, workspace_id: UUID) -> Any:
-        return {"pending": 0, "oldest": None, "unconsumed_pending": 7}
+        return dict(FakeRepository.outbox_payload)
 
     async def runtime_heartbeats(self, *, workspace_id: UUID, bot_ids: Any) -> Any:
         return {BOT_A: NOW - timedelta(seconds=10)}
@@ -202,6 +210,14 @@ def test_cursor_is_capped_by_source_that_hit_limit() -> None:
 
 
 def test_state_combines_positions_equity_health_and_bots() -> None:
+    FakeRepository.outbox_payload = {
+        "pending": 0,
+        "oldest": None,
+        "unconsumed_pending": 7,
+        "retrying": 0,
+        "processing": 0,
+        "dead_lettered": 0,
+    }
     FakeRepository.rows = []
     state = _read(include_state=True)["state"]
     assert "_db_now" not in state
@@ -219,6 +235,41 @@ def test_state_combines_positions_equity_health_and_bots() -> None:
     assert state["equity"]["equity"] == "1515"  # 1500 + 20 − 5
     assert state["equity"]["net_today"] == "-15"
     assert state["health"]["outbox"]["unconsumed_pending"] == 7
+    assert state["health"]["outbox"]["retrying"] == 0
+    assert state["health"]["outbox"]["processing"] == 0
+    assert state["health"]["outbox"]["dead_lettered"] == 0
     assert state["health"]["clock"]["skew_ms"] == 5
     assert state["health"]["breaker"]["state"] == "CLOSED"
     assert state["workspace"]["kill_state"] == "ACTIVE"
+
+
+def test_unclassified_outbox_lag_is_visible_and_reaches_breaker() -> None:
+    FakeRepository.rows = []
+    FakeRepository.outbox_payload = {
+        "pending": 4,
+        "oldest": NOW - timedelta(seconds=90),
+        "unconsumed_pending": 2,
+        "retrying": 1,
+        "processing": 1,
+        "dead_lettered": 3,
+    }
+    try:
+        state = _read(include_state=True)["state"]
+    finally:
+        FakeRepository.outbox_payload = {
+            "pending": 0,
+            "oldest": None,
+            "unconsumed_pending": 7,
+            "retrying": 0,
+            "processing": 0,
+            "dead_lettered": 0,
+        }
+
+    assert state["health"]["outbox"]["lag_seconds"] == 90
+    assert state["health"]["outbox"]["pending"] == 4
+    assert state["health"]["outbox"]["unconsumed_pending"] == 2
+    assert state["health"]["outbox"]["retrying"] == 1
+    assert state["health"]["outbox"]["processing"] == 1
+    assert state["health"]["outbox"]["dead_lettered"] == 3
+    assert state["health"]["breaker"]["state"] == "OPEN"
+    assert state["health"]["breaker"]["reasons"] == ["OUTBOX_QUEUE_LAG"]

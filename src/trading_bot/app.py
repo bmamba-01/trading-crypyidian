@@ -153,6 +153,7 @@ from trading_bot.application.market_scanner import MarketScannerService
 from trading_bot.application.market_signal_composition import build_market_signal_scanner
 from trading_bot.application.operational_alert_outbox import OperationalAlertOutboxConsumer
 from trading_bot.application.operational_telemetry import OperationalHealthService
+from trading_bot.application.outbox_archive import ArchiveOnlyOutboxConsumer
 from trading_bot.application.paper_runtime_application import (
     PaperBotDecisionCommand,
     PaperRuntimeApplicationService,
@@ -783,7 +784,23 @@ def create_app(
             market_signal_worker_task: asyncio.Task[None] | None = None
             signal_outcome_task: asyncio.Task[None] | None = None
             training_supervisor_task: asyncio.Task[None] | None = None
+            outbox_archive_task: asyncio.Task[None] | None = None
             if app_settings.process_role == "trading-runtime":
+                if active_session_factory is None or app_settings.runtime_workspace_id is None:
+                    raise RuntimeError(
+                        "trading-runtime cần DB và runtime_workspace_id cho archiver."
+                    )
+                archive_worker = ArchiveOnlyOutboxConsumer(
+                    active_session_factory,
+                    workspace_id=app_settings.runtime_workspace_id,
+                    worker_id=f"outbox-archive-{uuid4().hex}",
+                    tick_seconds=app_settings.runtime_supervisor_tick_seconds,
+                )
+                application.state.outbox_archive_worker = archive_worker
+                outbox_archive_task = asyncio.create_task(
+                    archive_worker.run(stopping), name="outbox-archive-only-worker"
+                )
+                application.state.outbox_archive_task = outbox_archive_task
                 supervisor_task = await _start_paper_runtime(
                     application,
                     app_settings=app_settings,
@@ -1118,6 +1135,10 @@ def create_app(
                     )
                     application.state.signal_outcome_task = signal_outcome_task
         except BaseException:
+            stopping.set()
+            if outbox_archive_task is not None:
+                with contextlib.suppress(asyncio.CancelledError, TimeoutError):
+                    await asyncio.wait_for(outbox_archive_task, timeout=10)
             for started_engine in (
                 admin_report_reader_engine,
                 scorer_history_engine,
@@ -1137,6 +1158,9 @@ def create_app(
             if supervisor_task is not None:
                 with contextlib.suppress(asyncio.CancelledError, TimeoutError):
                     await asyncio.wait_for(supervisor_task, timeout=10)
+            if outbox_archive_task is not None:
+                with contextlib.suppress(asyncio.CancelledError, TimeoutError):
+                    await asyncio.wait_for(outbox_archive_task, timeout=10)
             if rights_worker_task is not None:
                 with contextlib.suppress(asyncio.CancelledError, TimeoutError):
                     await asyncio.wait_for(rights_worker_task, timeout=10)

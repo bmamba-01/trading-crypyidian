@@ -1,4 +1,4 @@
-"""Kiểm thử đơn vị CRY-238: registry chủ sở hữu outbox, archiver, retention an toàn & health lag."""
+"""Kiểm thử đơn vị CRY-238: registry, archiver, retention và health lag."""
 
 from __future__ import annotations
 
@@ -15,12 +15,13 @@ from trading_bot.application.outbox_consumers import (
     ALL_REGISTERED_OUTBOX_EVENT_TYPES,
     ARCHIVE_CONSUMER_NAME,
     ARCHIVE_ONLY_EVENT_TYPES,
+    OUTBOX_CONSUMER_REGISTRY,
     OutboxArchiverService,
     OutboxConsumerKind,
     classify_outbox_event_type,
     load_outbox_health_snapshot,
-    prune_delivered_outbox_events,
 )
+from trading_bot.observability.security_alerts import SecurityAlertType
 
 NOW = datetime(2026, 12, 11, 12, 0, tzinfo=UTC)
 
@@ -41,6 +42,20 @@ def test_outbox_registry_covers_all_produced_types() -> None:
         "paper.trade.opened",
         "paper.trade.closed",
         "paper.trade_cost.recorded",
+        "paper.exit_fill.recorded",
+        "paper.position.transition",
+        "bot.created",
+        "bot.config.draft_created",
+        "bot.config.draft_updated",
+        "bot.config.published",
+        "bot.config.rolled_back",
+        "member.role_updated",
+        "ops.circuit_breaker.tripped",
+        "ops.circuit_breaker.resumed",
+        "learning.incident.entry_hold.confirmed",
+        "learning.incident.entry_hold.released",
+        "account.foreign_activity.detected",
+        *(item.value for item in SecurityAlertType),
     ):
         owner = classify_outbox_event_type(ev)
         assert owner is not None
@@ -50,6 +65,8 @@ def test_outbox_registry_covers_all_produced_types() -> None:
     assert set(ARCHIVE_ONLY_EVENT_TYPES).issubset(set(ALL_REGISTERED_OUTBOX_EVENT_TYPES))
     assert "paper.order_intent.accepted" in CONSUMED_OUTBOX_EVENT_TYPES
     assert "signal.evidence.recorded.v1" in CONSUMED_OUTBOX_EVENT_TYPES
+    assert all(item.retention == "retain_indefinitely" for item in OUTBOX_CONSUMER_REGISTRY)
+    assert classify_outbox_event_type("future.unreviewed.event.v9") is None
 
 
 @pytest.mark.asyncio
@@ -85,27 +102,6 @@ async def test_outbox_archiver_acknowledges_archive_events_and_fails_unknown() -
 
 
 @pytest.mark.asyncio
-async def test_prune_delivered_outbox_events_respects_validation_and_deletes_candidates() -> None:
-    """Retention từ chối ngưỡng <= 0 và chỉ xóa các event đủ điều kiện không còn tham chiếu."""
-    ws_id = uuid4()
-    session = MagicMock()
-    with pytest.raises(ValueError, match="retention_days"):
-        await prune_delivered_outbox_events(session, workspace_id=ws_id, retention_days=0, now=NOW)
-
-    cand_ids = [uuid4(), uuid4()]
-    scalars_result = MagicMock()
-    scalars_result.all.return_value = cand_ids
-    session.scalars = AsyncMock(return_value=scalars_result)
-    session.execute = AsyncMock(return_value=SimpleNamespace(rowcount=2))
-
-    res = await prune_delivered_outbox_events(
-        session, workspace_id=ws_id, retention_days=30, now=NOW
-    )
-    assert res.deleted_count == 2
-    assert res.cutoff == NOW - timedelta(days=30)
-    session.execute.assert_awaited_once()
-
-
 @pytest.mark.asyncio
 async def test_load_outbox_health_snapshot_computes_counts_and_lag() -> None:
     """load_outbox_health_snapshot trả đúng PENDING/DEAD, attempts và lag giây."""
@@ -124,3 +120,5 @@ async def test_load_outbox_health_snapshot_computes_counts_and_lag() -> None:
     assert snap.dead_count == 1
     assert snap.max_attempts == 5
     assert snap.oldest_pending_lag_seconds == 45
+    oldest_pending_query = str(session.scalar.await_args_list[-1].args[0])
+    assert "event_type" not in oldest_pending_query

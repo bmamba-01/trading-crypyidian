@@ -330,19 +330,31 @@ class OutboxRepository:
         return event.status
 
     async def dead_letter_exhausted(
-        self, *, workspace_id: UUID, now: datetime, max_attempts: int, limit: int = 100
+        self,
+        *,
+        workspace_id: UUID,
+        now: datetime,
+        max_attempts: int,
+        limit: int = 100,
+        event_types: Sequence[str] | None = None,
     ) -> int:
         _validate_time(now)
         if max_attempts < 1 or limit < 1:
             raise ValueError("Số lần thử tối đa và batch size phải lớn hơn 0")
+        conditions = [
+            OutboxEvent.workspace_id == workspace_id,
+            OutboxEvent.status.in_(("PENDING", "PROCESSING")),
+            OutboxEvent.attempts >= max_attempts,
+            (OutboxEvent.lease_expires_at.is_(None)) | (OutboxEvent.lease_expires_at <= now),
+        ]
+        if event_types is not None:
+            types = tuple(event_types)
+            if not types or any(not item.strip() for item in types):
+                raise ValueError("event_types phải không rỗng và không chứa loại trống")
+            conditions.append(OutboxEvent.event_type.in_(types))
         rows = await self._session.scalars(
             select(OutboxEvent)
-            .where(
-                OutboxEvent.workspace_id == workspace_id,
-                OutboxEvent.status.in_(("PENDING", "PROCESSING")),
-                OutboxEvent.attempts >= max_attempts,
-                (OutboxEvent.lease_expires_at.is_(None)) | (OutboxEvent.lease_expires_at <= now),
-            )
+            .where(*conditions)
             .order_by(OutboxEvent.created_at)
             .limit(limit)
             .with_for_update(skip_locked=True)

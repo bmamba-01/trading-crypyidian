@@ -501,6 +501,9 @@ def build_feed_health(
     api_error_count: int,
     unprotected_positions: int,
     policy: CircuitBreakerPolicy | None = None,
+    outbox_retrying: int = 0,
+    outbox_processing: int = 0,
+    outbox_dead_lettered: int = 0,
 ) -> dict[str, Any]:
     """Độ trễ feed/mark/outbox, lệch đồng hồ app↔DB và đánh giá ngắt mạch theo telemetry thật.
 
@@ -508,8 +511,8 @@ def build_feed_health(
     thời gian gửi/nhận (xem ``measure_clock_skew_ms``) để không lẫn thời gian chạy truy vấn.
 
     Đây là đánh giá **hiển thị** không lưu trạng thái; quyết định chặn vào lệnh vẫn do runtime
-    (entry_state/kill switch) nắm. Outbox chỉ tính các loại sự kiện có consumer; ``paper.*``
-    hiện chưa có consumer (ledger là nguồn thật) nên báo riêng là ``unconsumed_pending``.
+    (entry_state/kill switch) nắm. Lag dùng mọi event đang pending để loại mới chưa phân loại cũng
+    kích hoạt breaker; ``unconsumed_pending`` báo riêng số loại event chưa có owner trong catalog.
     """
     policy = policy or CircuitBreakerPolicy()
     feed_age = _age_seconds(now, latest_bar_close_at)
@@ -551,6 +554,9 @@ def build_feed_health(
             "lag_seconds": outbox_lag,
             "pending": outbox_pending,
             "unconsumed_pending": outbox_unconsumed_pending,
+            "retrying": outbox_retrying,
+            "processing": outbox_processing,
+            "dead_lettered": outbox_dead_lettered,
             "status": _status(outbox_lag, OUTBOX_WARN_SECONDS, OUTBOX_STALE_SECONDS),
         },
         "breaker": {
