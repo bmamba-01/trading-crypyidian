@@ -8312,4 +8312,4 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - Compose PostgreSQL regression `test_cry274_operational_alert_outbox.py`: **1 passed in 33.44s**, 0 skipped.
   - Ruff check/format đạt (15 file), mypy **9 source files, 0 lỗi**, `alembic heads` → `162d9cad5812 (head)`, `git diff --check` đạt.
 - **Self-review:** Dùng review package `origin/dev..HEAD` và tự kiểm tra migration/ACL, scope workspace, vòng đời worker, retry/dead-letter, unknown events và telemetry. Không có finding Critical, Important hoặc Minor; không có hành vi nào bị loại khỏi phạm vi review. Không dùng reviewer phụ.
-- **Trạng thái:** Commit follow-up đã tạo; CRY-238 đang mở lại để chốt tích hợp vào `dev`.
+- **Trạng thái:** Đã merge fast-forward và push `dev` tại `0f0090fb`; Itsaplan CRY-238 đã chuyển Done.
