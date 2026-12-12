@@ -620,3 +620,7 @@ Ghi nhận đầy đủ quyết định Owner (12/12/2026) cho bộ hồ sơ OPS
 ### AI Analyst HTTP Engines (`gemini-api` / `openai-api` / `auto`) — 12/12/2026
 
 Bổ sung `src/trading_bot/adapters/analyst/http_engines.py` (`GeminiApiEngine`, `OpenAICompatibleEngine`), cập nhật `scripts/run_ai_analyst.py` hỗ trợ `--engine gemini-api|openai-api|auto` và thêm `tests/unit/test_analyst_http_engines.py`. Kiểm chứng: `ruff` & `mypy` đạt, `pytest tests/unit/test_analyst_http_engines.py tests/unit/test_*analyst*.py -v` **45 passed in 0.86s** (0 skipped).
+
+### CRY-464 [OPS07F/Task6] (`Done`) — Chốt `account_id` & vốn `1000 USDT` ngoài Git — 12/12/2026
+
+Owner đã chốt `account_id` (lưu ở cấu hình/secret ngoài Git, không lưu PII trong repo) và vốn tối đa **`1000 USDT`** (cùng `max_leverage = 10x`, top 100 symbol theo volume). Bổ sung `build_signed_live_risk_profile_from_mapping` (`src/trading_bot/domain/risk/live_risk_profile.py`) nạp và ký profile từ cấu hình ngoài Git theo cơ chế fail-closed, cập nhật G3 trong `docs/operations/live-readiness-dossier-template.md`. Kiểm chứng: `ruff` & `mypy` đạt, `test_live_risk_profile.py` + `test_live_risk_reconciliation_e2e.py` + `test_live_readiness_dossier.py` + `test_live_readiness_gate_e2e.py` **14 passed in 32.03s** (0 skipped). Chuyển `CRY-464` sang `Done`.

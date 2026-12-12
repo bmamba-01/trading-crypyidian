@@ -508,3 +508,105 @@ def select_top_volume_usdm_symbols(
             ranked[symbol] = volume
     ordered = sorted(ranked.items(), key=lambda item: (-item[1], item[0]))
     return tuple(symbol for symbol, _ in ordered[:limit])
+
+
+def build_signed_live_risk_profile_from_mapping(
+    config: Mapping[str, object],
+    *,
+    signing_key: str,
+) -> SignedLiveRiskProfile:
+    """Dựng `SignedLiveRiskProfile` từ cấu hình Owner cung cấp ngoài Git (fail-closed nếu thiếu)."""
+    required_text = (
+        "profile_version",
+        "account_id",
+        "environment",
+        "build_revision",
+        "timezone_name",
+        "owner_id",
+        "approver_id",
+    )
+    for field in required_text:
+        val = config.get(field)
+        if not isinstance(val, str) or not val.strip():
+            raise ValueError(f"Thiếu hoặc rỗng trường bắt buộc '{field}' trong profile Owner.")
+
+    required_decimal = (
+        "max_account_notional",
+        "max_symbol_notional",
+        "max_order_notional",
+        "max_leverage",
+        "max_aggregate_exposure_notional",
+        "max_daily_loss",
+        "max_rolling_loss",
+    )
+    decimals: dict[str, Decimal] = {}
+    for field in required_decimal:
+        raw = config.get(field)
+        if raw is None or isinstance(raw, bool):
+            raise ValueError(f"Thiếu giá trị Decimal bắt buộc '{field}' trong profile Owner.")
+        try:
+            decimals[field] = Decimal(str(raw))
+        except (InvalidOperation, ValueError) as exc:
+            raise ValueError(f"Trường '{field}' không phải số hợp lệ.") from exc
+
+    raw_signed_at = config.get("signed_at")
+    raw_expires_at = config.get("expires_at")
+    if not isinstance(raw_signed_at, datetime) or not isinstance(raw_expires_at, datetime):
+        raise ValueError("signed_at và expires_at phải là datetime có timezone.")
+
+    mode = LiveAccountMode(str(config.get("account_mode") or LiveAccountMode.SINGLE_ASSET_USDT))
+    raw_reset = config.get("daily_reset_hour", 0)
+    raw_window = config.get("rolling_window_hours", 24)
+    if isinstance(raw_reset, bool) or not isinstance(raw_reset, int):
+        raise ValueError("daily_reset_hour phải là int.")
+    if isinstance(raw_window, bool) or not isinstance(raw_window, int):
+        raise ValueError("rolling_window_hours phải là int.")
+    include_unrealized = bool(config.get("include_unrealized_loss", True))
+
+    unsigned = SignedLiveRiskProfile(
+        profile_version=str(config["profile_version"]).strip(),
+        account_id=str(config["account_id"]).strip(),
+        environment=str(config["environment"]).strip(),
+        build_revision=str(config["build_revision"]).strip(),
+        account_mode=mode,
+        timezone_name=str(config["timezone_name"]).strip(),
+        daily_reset_hour=raw_reset,
+        rolling_window_hours=raw_window,
+        include_unrealized_loss=include_unrealized,
+        max_account_notional=decimals["max_account_notional"],
+        max_symbol_notional=decimals["max_symbol_notional"],
+        max_order_notional=decimals["max_order_notional"],
+        max_leverage=decimals["max_leverage"],
+        max_aggregate_exposure_notional=decimals["max_aggregate_exposure_notional"],
+        max_daily_loss=decimals["max_daily_loss"],
+        max_rolling_loss=decimals["max_rolling_loss"],
+        owner_id=str(config["owner_id"]).strip(),
+        approver_id=str(config["approver_id"]).strip(),
+        signed_at=raw_signed_at,
+        expires_at=raw_expires_at,
+        signature_digest="pending",
+    )
+    digest = sign_live_risk_profile_digest(unsigned.compute_hash(), signing_key=signing_key)
+    return SignedLiveRiskProfile(
+        profile_version=unsigned.profile_version,
+        account_id=unsigned.account_id,
+        environment=unsigned.environment,
+        build_revision=unsigned.build_revision,
+        account_mode=unsigned.account_mode,
+        timezone_name=unsigned.timezone_name,
+        daily_reset_hour=unsigned.daily_reset_hour,
+        rolling_window_hours=unsigned.rolling_window_hours,
+        include_unrealized_loss=unsigned.include_unrealized_loss,
+        max_account_notional=unsigned.max_account_notional,
+        max_symbol_notional=unsigned.max_symbol_notional,
+        max_order_notional=unsigned.max_order_notional,
+        max_leverage=unsigned.max_leverage,
+        max_aggregate_exposure_notional=unsigned.max_aggregate_exposure_notional,
+        max_daily_loss=unsigned.max_daily_loss,
+        max_rolling_loss=unsigned.max_rolling_loss,
+        owner_id=unsigned.owner_id,
+        approver_id=unsigned.approver_id,
+        signed_at=unsigned.signed_at,
+        expires_at=unsigned.expires_at,
+        signature_digest=digest,
+    )

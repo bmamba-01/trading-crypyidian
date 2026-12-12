@@ -8280,3 +8280,14 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - `ruff format` & `ruff check`: đạt; `mypy src/trading_bot/adapters/analyst/http_engines.py`: `Success: no issues found in 1 source file`.
   - `pytest tests/unit/test_analyst_http_engines.py tests/unit/test_*analyst*.py -v`: **45 passed in 0.86s** (0 skipped).
 - **Còn mở:** Cập nhật `~/Library/LaunchAgents/com.crypidian.ai-analyst.plist` trỏ về repo chính và `--engine codex` (hoặc `auto`) để AI Analyst chạy tự động trở lại.
+
+### 149. Hoàn tất `CRY-464` (`[OPS07F/Task6]`): Loader `SignedLiveRiskProfile` fail-closed từ cấu hình Owner (`1000 USDT`, `10x`) — 12/12/2026
+- **Quyết định của Owner (12/12/2026):** Đã xác nhận `account_id` (lưu ở cấu hình/secret ngoài Git, không ghi email/PII vào repo) và vốn tài khoản tối đa **`1000 USDT`** (cùng `max_leverage = 10x`, top 100 symbol theo volume).
+- **Thay đổi:**
+  - `src/trading_bot/domain/risk/live_risk_profile.py`: thêm `build_signed_live_risk_profile_from_mapping(config, *, signing_key)` dựng và ký `SignedLiveRiskProfile` từ cấu hình Owner ngoài Git (fail-closed nếu thiếu bất kỳ trường bắt buộc nào, không đặt giá trị mặc định cho vốn/account_id).
+  - `tests/unit/test_live_risk_profile.py`: thêm `test_build_signed_live_risk_profile_from_mapping_fail_closed` kiểm tra cấu hình `1000 USDT` / `10x` và fail-closed khi thiếu `account_id`.
+  - `docs/operations/live-readiness-dossier-template.md`: cập nhật trạng thái G3 sang đã chốt đầy đủ thông số ngoài Git.
+- **Kiểm chứng (`12/12/2026`):**
+  - `uv run ruff format --check` & `uv run ruff check`: đạt; `uv run mypy src/trading_bot/domain/risk/live_risk_profile.py src/trading_bot/domain/execution/live_readiness_dossier.py`: `Success: no issues found in 2 source files`.
+  - `uv run pytest -q --tb=short tests/unit/test_live_risk_profile.py tests/e2e/test_live_risk_reconciliation_e2e.py tests/unit/test_live_readiness_dossier.py tests/e2e/test_live_readiness_gate_e2e.py`: **14 passed in 32.03s** (0 skipped).
+- **Còn mở:** Không cho `CRY-464`; chuyển `CRY-464` sang `Done`.

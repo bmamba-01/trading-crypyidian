@@ -15,6 +15,7 @@ from trading_bot.domain.risk.live_risk_profile import (
     LiveRiskReasonCode,
     SignedLiveRiskProfile,
     VenueEquitySnapshot,
+    build_signed_live_risk_profile_from_mapping,
     evaluate_live_risk_limits,
     select_top_volume_usdm_symbols,
     sign_live_risk_profile_digest,
@@ -391,3 +392,53 @@ def test_select_top_volume_usdm_symbols_orders_and_caps() -> None:
     assert "DELISTUSDT" not in selected
     assert "QUARTERUSDT" not in selected
     assert "ZEROUSDT" not in selected
+
+
+def test_build_signed_live_risk_profile_from_mapping_fail_closed() -> None:
+    """Dựng profile từ cấu hình Owner ngoài Git: đủ ngưỡng 1000 USDT/10x đạt; thiếu field lỗi."""
+    base = {
+        "profile_version": "v1-owner",
+        "account_id": "owner-synthetic@example.invalid",
+        "environment": "LIVE",
+        "build_revision": "rev-123",
+        "account_mode": "SINGLE_ASSET_USDT",
+        "timezone_name": "UTC",
+        "daily_reset_hour": 0,
+        "rolling_window_hours": 24,
+        "include_unrealized_loss": True,
+        "max_account_notional": "1000",
+        "max_symbol_notional": "500",
+        "max_order_notional": "250",
+        "max_leverage": "10",
+        "max_aggregate_exposure_notional": "1000",
+        "max_daily_loss": "20",
+        "max_rolling_loss": "50",
+        "owner_id": "owner-primary",
+        "approver_id": "risk-approver",
+        "signed_at": NOW,
+        "expires_at": NOW + timedelta(days=7),
+    }
+    profile = build_signed_live_risk_profile_from_mapping(base, signing_key=SIGNING_KEY)
+    assert profile.max_account_notional == Decimal("1000")
+    assert profile.max_leverage == Decimal("10")
+
+    dec_ok = evaluate_live_risk_limits(
+        profile=profile,
+        equity=_equity(account_id=profile.account_id, wallet_balance=Decimal("1000")),
+        request=_request(
+            profile,
+            order_notional=Decimal("200"),
+            leverage=Decimal("10"),
+            build_revision="rev-123",
+        ),
+        realized_events=[],
+        as_of=NOW,
+        signing_key=SIGNING_KEY,
+    )
+    assert dec_ok.approved is True
+
+    # Thiếu account_id -> fail-closed
+    missing_acct = dict(base)
+    missing_acct.pop("account_id")
+    with pytest.raises(ValueError, match="account_id"):
+        build_signed_live_risk_profile_from_mapping(missing_acct, signing_key=SIGNING_KEY)
