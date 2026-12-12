@@ -471,7 +471,7 @@ async def approvals_page(
     identity: Annotated[AuthIdentity, Depends(current_identity)],
     status: str | None = Query(default=None),
     subject_type: str | None = Query(default=None),
-    selected_id: Annotated[UUID | None, Query()] = None,
+    selected_id: Annotated[str | None, Query()] = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> HTMLResponse:
@@ -485,8 +485,16 @@ async def approvals_page(
         offset=offset,
     )
     items = [_serialize_summary(row, identity.principal) for row in rows]
+    parsed_selected_id: UUID | None = None
+    if selected_id and selected_id.strip():
+        try:
+            parsed_selected_id = UUID(selected_id.strip())
+        except ValueError as error:
+            raise HTTPException(
+                status_code=422, detail="selected_id phải là UUID hợp lệ."
+            ) from error
     selected_detail: ApprovalDetailResponse | None = None
-    if selected_id is not None:
+    if parsed_selected_id is not None:
         async with UnitOfWork(
             sessions,
             workspace_id=identity.principal.workspace_id,
@@ -494,7 +502,7 @@ async def approvals_page(
         ) as unit:
             repo = ApprovalRequestRepository(unit)
             rec = await repo.get_by_id(
-                workspace_id=identity.principal.workspace_id, approval_id=selected_id
+                workspace_id=identity.principal.workspace_id, approval_id=parsed_selected_id
             )
             if rec is not None:
                 selected_detail = _serialize_detail(rec, identity.principal)

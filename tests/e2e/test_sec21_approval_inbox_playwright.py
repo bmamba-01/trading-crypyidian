@@ -349,6 +349,11 @@ def test_sec21_approval_inbox_playwright(monkeypatch: Any) -> None:
             )
             page.goto(f"{base_url}/admin/approvals", wait_until="networkidle")
             assert page.locator('[data-status-badge="STALE"]').is_visible()
+            page.goto(
+                f"{base_url}/admin/approvals?status=&subject_type=&selected_id=",
+                wait_until="networkidle",
+            )
+            assert page.locator('[data-status-badge="STALE"]').is_visible()
             assert page.locator("#maker-self-approval-notice").is_visible()
             assert page.locator("#btn-approve-request").count() == 0
             assert "[REDACTED]" in page.locator("#detail-canonical-payload").inner_text()

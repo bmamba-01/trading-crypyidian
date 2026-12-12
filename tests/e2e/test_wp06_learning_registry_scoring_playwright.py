@@ -345,6 +345,13 @@ def test_learning_registry_scoring_and_model_card_playwright() -> None:
             expect(page.get_by_role("heading", name="Thẻ thông tin bộ chấm điểm")).to_be_visible()
             expect(page.locator("#model-card-inconclusive-note")).to_be_visible()
 
+            # Query rỗng từ form (bot_id="") không bị lỗi 422.
+            page.goto(
+                f"{base_url}/admin/learning/model-card?report_id={REPORT_ID}&bot_id=&window=7d",
+                wait_until="networkidle",
+            )
+            expect(page.get_by_role("heading", name="Thẻ thông tin bộ chấm điểm")).to_be_visible()
+
             page.get_by_label("Bot PAPER (mô phỏng)").select_option(str(BOT_ID))
             page.get_by_label("Khoảng thời gian").select_option("7d")
             page.get_by_role("button", name="Xem thống kê độ trễ").click()

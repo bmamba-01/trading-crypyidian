@@ -8334,3 +8334,12 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
 - **Kiểm chứng (`12/12/2026`):**
   - `uv run ruff format --check` & `uv run ruff check`: đạt.
   - `uv run pytest -q tests/unit/test_admin_reports_page_layout.py tests/unit/test_cry371_report_filters_comparison.py tests/unit/test_admin_reports_revamp.py tests/unit/test_admin_web_views.py tests/e2e/test_cry371_reports_filters_playwright.py`: **53 passed in 17.63s** (0 skipped).
+
+### 151. Rà soát & sửa bẫy query UUID rỗng trên `/admin/approvals` và `/admin/learning/model-card` — 12/12/2026
+- **Phạm vi kiểm tra:** Quét toàn bộ 12 trang Admin Web có `<form method="get">` (`/admin/ai-analyses`, `/admin/approvals`, `/admin/notifications`, `/admin/scanner`, `/admin/incidents`, `/admin/chart`, `/admin/risk`, `/admin/live`, `/admin/learning/model-card`, `/admin/audit`, `/admin/signal-outcomes`, `/admin/reports`). 9 trang còn lại đã dùng `str | None`; phát hiện 2 trang còn khai báo `Annotated[UUID | None, Query()] = None` có nguy cơ lỗi `422` khi nhận chuỗi rỗng `""`:
+  - `src/trading_bot/admin/approval_router.py` (`approvals_page`): đổi `selected_id` sang `Annotated[str | None, Query()] = None`, parse UUID khi không rỗng.
+  - `src/trading_bot/admin/learning_scorer_model_card_router.py` (`learning_scorer_model_card_page`): đổi `bot_id` sang `Annotated[str | None, Query()] = None`, parse UUID khi không rỗng.
+- **Kiểm chứng (`12/12/2026`):**
+  - `tests/e2e/test_sec21_approval_inbox_playwright.py` & `tests/e2e/test_wp06_learning_registry_scoring_playwright.py`: bổ sung kiểm tra query rỗng (`selected_id=`, `bot_id=`).
+  - `ruff format --check` & `ruff check`: đạt; `mypy` (2 file router): `Success: no issues found in 2 source files`.
+  - `uv run pytest -q tests/unit/test_sec21_approval_api.py tests/unit/test_learning_scorer_model_card.py tests/e2e/test_sec21_approval_inbox_playwright.py tests/e2e/test_wp06_learning_registry_scoring_playwright.py`: **17 passed in 10.01s** (0 skipped).

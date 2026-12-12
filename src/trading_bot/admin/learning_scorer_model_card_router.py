@@ -67,11 +67,17 @@ async def learning_scorer_model_card_page(
     response: Response,
     identity: Annotated[AuthIdentity, Depends(current_identity)],
     report_id: Annotated[UUID, Query()],
-    bot_id: Annotated[UUID | None, Query()] = None,
+    bot_id: Annotated[str | None, Query()] = None,
     window: Annotated[str, Query(pattern="^(24h|7d|30d)$")] = "7d",
 ) -> Response:
     """Hiển thị lineage TEST và aggregate latency PAPER theo bot/window đã chọn."""
     response.headers["Cache-Control"] = "no-store"
+    parsed_bot_id: UUID | None = None
+    if bot_id and bot_id.strip():
+        try:
+            parsed_bot_id = UUID(bot_id.strip())
+        except ValueError as error:
+            raise _http_error(422, "bot_id phải là UUID hợp lệ.") from error
     principal = identity.principal
     if not authorize(principal, Permission.LEARNING_MODEL_READ):
         raise HTTPException(
@@ -119,12 +125,12 @@ async def learning_scorer_model_card_page(
         raise _http_error(503, "Chưa thể đọc danh sách bot PAPER.") from error
     bot_options = paper_bot_options(cast(Sequence[Mapping[str, Any]], bots))
     allowed_bot_ids = {UUID(item["id"]) for item in bot_options}
-    if bot_id is not None and bot_id not in allowed_bot_ids:
+    if parsed_bot_id is not None and parsed_bot_id not in allowed_bot_ids:
         raise _http_error(404, "Không tìm thấy bot PAPER trong phạm vi được cấp quyền.")
 
     latency_summary: ScorerActionLatencySummary | None = None
     latency_unavailable = False
-    if bot_id is not None:
+    if parsed_bot_id is not None:
         model_card = getattr(request.app.state, "learning_scorer_model_card_read_model", None)
         if model_card is None:
             latency_unavailable = True
@@ -132,7 +138,7 @@ async def learning_scorer_model_card_page(
             try:
                 latency_summary = await model_card.load_action_latency(
                     principal=principal,
-                    bot_id=bot_id,
+                    bot_id=parsed_bot_id,
                     report=report,
                     window_code=window,
                 )
@@ -154,7 +160,7 @@ async def learning_scorer_model_card_page(
             "deployment_mode_labels": _MODE_LABELS,
             "deployment_health_labels": _HEALTH_LABELS,
             "bot_options": bot_options,
-            "selected_bot_id": str(bot_id) if bot_id else "",
+            "selected_bot_id": str(parsed_bot_id) if parsed_bot_id else "",
             "window_code": window,
             "window_label": _WINDOW_LABELS[window],
             "latency_summary": latency_summary,
