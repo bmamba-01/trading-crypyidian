@@ -8270,3 +8270,13 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - `uv run ruff format --check` & `uv run ruff check`: đạt; `uv run mypy src/trading_bot/domain/risk/live_risk_profile.py src/trading_bot/domain/execution/live_readiness_dossier.py`: `Success: no issues found in 2 source files`.
   - `uv run pytest -q --tb=short tests/unit/test_live_risk_profile.py tests/unit/test_live_readiness_dossier.py tests/e2e/test_live_production_compose.py tests/e2e/test_live_operations_runbook_drill_e2e.py tests/e2e/test_live_risk_reconciliation_e2e.py tests/e2e/test_live_backup_restore.py tests/e2e/test_live_readiness_gate_e2e.py`: **21 passed in 64.09s** (0 skipped).
 - **Còn mở:** Đóng `CRY-465`, `CRY-467`, `CRY-468` sang `Done`; giữ `CRY-464` ở `In Progress` chờ Owner truyền chuỗi `account_id` cụ thể và mức vốn phân bổ `max_account_equity_usdt` khi ký `SignedLiveRiskProfile` thật.
+
+### 2026-12-12 — Hỗ trợ AI Analyst qua Gemini API, OpenAI-compatible API & chế độ auto-fallback
+
+- **Bối cảnh & Quyết định:**
+  - `analyst_run` trong `crypidian-review-postgres-1` liên tục thất bại (`valid=f, exit_code=1`) do `com.crypidian.ai-analyst.plist` trỏ vào worktree cũ và chạy `--engine claude` khi `claude` chưa đăng nhập (`Not logged in · Please run /login`), trong khi `ChatGPT.app` (`codex-cli 0.176.0-alpha.10`) đã đăng nhập sẵn.
+  - Bổ sung `src/trading_bot/adapters/analyst/http_engines.py` (`GeminiApiEngine` gọi Google Gemini `generateContent` với `responseJsonSchema`, `OpenAICompatibleEngine` hỗ trợ `/v1/chat/completions` + `CRYPIDIAN_OPENAI_BASE_URL`) và cập nhật `scripts/run_ai_analyst.py` thêm `--engine gemini-api|openai-api|auto` (ưu tiên `GEMINI_API_KEY` → `OPENAI_API_KEY` → `codex` → `claude`).
+- **Kiểm chứng cuối:**
+  - `ruff format` & `ruff check`: đạt; `mypy src/trading_bot/adapters/analyst/http_engines.py`: `Success: no issues found in 1 source file`.
+  - `pytest tests/unit/test_analyst_http_engines.py tests/unit/test_*analyst*.py -v`: **45 passed in 0.86s** (0 skipped).
+- **Còn mở:** Cập nhật `~/Library/LaunchAgents/com.crypidian.ai-analyst.plist` trỏ về repo chính và `--engine codex` (hoặc `auto`) để AI Analyst chạy tự động trở lại.
