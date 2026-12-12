@@ -634,3 +634,7 @@ Cập nhật `src/trading_bot/static/theme-init.js`, `src/trading_bot/static/the
 ### Sửa giao diện chọn bot & lỗi 503 scope rỗng trên `/admin/live` — 12/12/2026
 
 Sửa `src/trading_bot/static/pages/filters.css`, `src/trading_bot/static/admin.css`, `src/trading_bot/application/live_monitor.py` và mở rộng `tests/e2e/test_admin_live_monitor_playwright.py` cho tất cả lựa chọn và tham số của `/admin/live`. Kiểm chứng: `ruff` & `mypy --follow-imports=silent` đạt, `pytest` (unit + Playwright E2E 3 viewport) **37 passed in 189.89s** (0 skipped).
+
+### Tối ưu truy vấn `decision` trên `/admin/live` — 12/12/2026
+
+Bọc `bot_decision` kèm `{window}` (`LIMIT`) vào subquery trước khi `LEFT JOIN shared_signal_evidence` trong `src/trading_bot/adapters/database/repositories/live_monitor.py` (giảm thời gian thực thi dưới RLS từ 35.5s timeout xuống ~133ms) và thêm unit test trong `tests/unit/test_live_monitor_service.py`. Kiểm chứng: `ruff` & `mypy --follow-imports=silent` đạt, `pytest` **35 passed** (0 skipped).

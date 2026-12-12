@@ -273,3 +273,14 @@ def test_unclassified_outbox_lag_is_visible_and_reaches_breaker() -> None:
     assert state["health"]["outbox"]["dead_lettered"] == 3
     assert state["health"]["breaker"]["state"] == "OPEN"
     assert state["health"]["breaker"]["reasons"] == ["OUTBOX_QUEUE_LAG"]
+
+
+def test_decision_event_query_limits_bot_decision_before_joining_evidence() -> None:
+    """Lọc & giới hạn bot_decision trước khi LEFT JOIN shared_signal_evidence."""
+    from trading_bot.adapters.database.repositories.live_monitor import _EVENT_QUERIES
+
+    sql = _EVENT_QUERIES["decision"]
+    subquery_pos = sql.index("FROM (SELECT")
+    join_pos = sql.index("LEFT JOIN shared_signal_evidence")
+    window_pos = sql.index("{window}")
+    assert subquery_pos < window_pos < join_pos

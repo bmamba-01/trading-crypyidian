@@ -46,9 +46,14 @@ _EVENT_QUERIES: dict[str, str] = {
         "upper(d.payload->'candidate'->>'direction') AS side, d.status, d.reason_code, "
         "coalesce(d.payload->'candidate'->>'detail_vi', d.payload->>'detail_vi') AS detail_vi, "
         "e.observed_at AS bar_close_at "
-        "FROM bot_decision d LEFT JOIN shared_signal_evidence e "
-        "ON e.workspace_id = d.workspace_id AND e.id = d.evidence_id "
+        "FROM ("
+        "SELECT d.id, d.workspace_id, d.bot_id, d.evidence_id, d.created_at, d.evaluated_at, "
+        "d.payload, d.status, d.reason_code "
+        "FROM bot_decision d "
         "WHERE d.workspace_id = :workspace_id AND d.bot_id = ANY(:bot_ids) {window}"
+        ") d "
+        "LEFT JOIN shared_signal_evidence e "
+        "ON e.workspace_id = d.workspace_id AND e.id = d.evidence_id"
     ),
     "reservation": (
         "SELECT r.id, r.bot_id, r.created_at AS recorded_at, r.created_at AS occurred_at, "
