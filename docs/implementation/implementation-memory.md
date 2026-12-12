@@ -8328,4 +8328,4 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - Playwright learning/model registry, training/splits/scoring/observations, Microscope/strategy/backtest và report filters: **33 passed**, 0 skipped.
   - Ruff check + format, `node --check` cho 9 script đã đổi, `git diff --check`: đạt.
   - Mypy có 3 lỗi tiền tồn tại ở mã không đổi: `higher_bars` gán tuple/list và lời gọi `get_bot_detail` không có trên `BotReportingService` (2 vị trí trong `bot_reporting.py`), cùng kiểu `**kwargs` step-up tại `web_router.py:3560`; lỗi `Any` ở phương thức mới `count_open_trades` đã sửa bằng chuyển kiểu int.
-- **Còn mở:** Ticket vẫn In Progress cho đến khi thay đổi được commit theo quy trình dự án; không tự tạo commit.
+- **Trạng thái cuối:** Commit `70026be1` đã push lên `origin/codex/cry115-ui-debt`; Itsaplan CRY-115 chuyển Done và có ghi nhận commit cùng kết quả kiểm thử.
