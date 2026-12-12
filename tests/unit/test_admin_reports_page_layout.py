@@ -297,9 +297,152 @@ def test_reports_page_accepts_empty_filter_params_and_guides_missing_bot() -> No
             "bot_id": "",
             "start": "2026-12-05T14:05:25+07:00",
             "end": "2026-12-12T14:05:25+07:00",
+            "symbol": "",
+            "side": "",
+            "timeframe": "",
+            "strategy": "",
             "compare_start": "",
             "compare_end": "",
         },
     )
     assert resp_ws.status_code == 200
     assert "Kết quả phân tích" in resp_ws.text
+
+
+def test_reports_page_full_parameter_matrix_with_journal_service() -> None:
+    """Kiểm tra toàn bộ tham số /admin/reports khi có trade_journal_service như môi trường thật."""
+    trade_id = str(uuid4())
+    bot_report_payload = {
+        "scope": "bot",
+        "bot_id": str(BOT_ID),
+        "mode": "PAPER",
+        "window": {"start": START, "end": END},
+        "trades": [
+            {
+                "trade_id": trade_id,
+                "bot_id": str(BOT_ID),
+                "symbol": "BTCUSDT",
+                "side": "LONG",
+                "timeframe": "1h",
+                "strategy_id": "strat-1",
+                "quote_asset": "USDT",
+                "opened_at": "2026-11-01T01:00:00+00:00",
+                "closed_at": "2026-11-01T02:00:00+00:00",
+                "net_pnl": "12.50",
+                "realized_pnl": "12.50",
+                "fees": "0.50",
+                "funding": "0",
+                "r_multiple": "1.25",
+                "exit_reason": "TAKE_PROFIT",
+                "fills": [],
+            }
+        ],
+        "totals": {
+            "USDT": {
+                "trade_count": 1,
+                "win_count": 1,
+                "loss_count": 0,
+                "win_rate": "1",
+                "net_pnl": "12.50",
+                "gross_profit": "12.50",
+                "gross_loss": "0",
+                "profit_factor": "1",
+                "max_drawdown": "0",
+                "total_fees": "0.50",
+                "total_funding": "0",
+            }
+        },
+        "reconciliation": {"closed_trade_rows": 1, "ledger": {}},
+        "report_hash": "a" * 64,
+    }
+    workspace_payload = {
+        "scope": "workspace",
+        "mode": "PAPER",
+        "window": {"start": START, "end": END},
+        "bots": [],
+        "totals": {},
+        "reconciliation": {"bot_count": 0, "closed_trade_rows": 0, "ledger": {}},
+        "report_hash": "b" * 64,
+    }
+
+    service = AsyncMock()
+    service.get_workspace_report.return_value = SimpleNamespace(as_dict=lambda: workspace_payload)
+    service.get_bot_report.return_value = SimpleNamespace(as_dict=lambda: dict(bot_report_payload))
+    service.list_trade_plans.return_value = []
+    service.get_trade_chart.return_value = {
+        "trade": dict(bot_report_payload["trades"][0]),
+        "candles": [],
+        "markers": [],
+    }
+
+    journal_service = AsyncMock()
+    journal_service.build_attribution_summary.return_value = {
+        "total_journaled": 0,
+        "by_mistake_tag": [],
+    }
+    journal_service.get_trade_journal.return_value = None
+
+    client = _client(_identity("owner"), service)
+    client.app.state.trade_journal_service = journal_service
+
+    # 1. scope=workspace (không có key 'trades') + journal_service -> 200, không UnboundLocalError
+    ws_resp = client.get(
+        "/admin/reports",
+        params={
+            "scope": "workspace",
+            "bot_id": "",
+            "start": "2026-11-12T14:16:22+07:00",
+            "end": "2026-12-12T14:16:22+07:00",
+            "symbol": "",
+            "side": "",
+            "timeframe": "",
+            "strategy": "",
+            "compare_start": "",
+            "compare_end": "",
+        },
+    )
+    assert ws_resp.status_code == 200
+    assert "Kết quả phân tích" in ws_resp.text
+
+    # 2. scope=bot + đầy đủ bộ lọc + so sánh khoảng + chart_trade_id -> 200
+    bot_resp = client.get(
+        "/admin/reports",
+        params={
+            "scope": "bot",
+            "bot_id": str(BOT_ID),
+            "start": "2026-11-01T00:00:00+07:00",
+            "end": "2026-11-10T00:00:00+07:00",
+            "symbol": "BTCUSDT",
+            "side": "LONG",
+            "timeframe": "1h",
+            "strategy": "strat-1",
+            "session_name": "ASIA",
+            "weekday": "6",
+            "compare_start": "2026-10-20T00:00:00+07:00",
+            "compare_end": "2026-10-30T00:00:00+07:00",
+            "chart_trade_id": trade_id,
+            "chart_timeframe": "1h",
+        },
+    )
+    assert bot_resp.status_code == 200
+    assert "So sánh hai khoảng thời gian" in bot_resp.text
+
+    # 3. Các tham số sai định dạng đều trả 422 rõ ràng (không 500)
+    bad_cases = [
+        {"bot_id": "not-a-uuid"},
+        {"chart_trade_id": "not-a-uuid"},
+        {"scope": "bot", "bot_id": str(BOT_ID), "start": "bad-date", "end": END},
+        {"scope": "bot", "bot_id": str(BOT_ID), "start": "2026-11-01T00:00:00", "end": END},
+        {"scope": "invalid", "start": START, "end": END},
+        {"scope": "bot", "bot_id": str(BOT_ID), "start": START, "end": END, "weekday": "9"},
+        {
+            "scope": "bot",
+            "bot_id": str(BOT_ID),
+            "start": START,
+            "end": END,
+            "compare_start": START,
+            "compare_end": "",
+        },
+    ]
+    for bad_params in bad_cases:
+        assert client.get("/admin/reports", params=bad_params).status_code == 422

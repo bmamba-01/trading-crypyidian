@@ -3904,6 +3904,7 @@ async def reports(
         session_name=session_name,
         weekday=parsed_weekday,
     )
+    filtered_trades: list[dict[str, Any]] = []
     breakdown: dict[str, list[dict[str, Any]]] | None = None
     r_by_dimensions: dict[str, Any] | None = None
     filtered_totals: dict[str, Any] | None = None

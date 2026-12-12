@@ -8343,3 +8343,12 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - `tests/e2e/test_sec21_approval_inbox_playwright.py` & `tests/e2e/test_wp06_learning_registry_scoring_playwright.py`: bổ sung kiểm tra query rỗng (`selected_id=`, `bot_id=`).
   - `ruff format --check` & `ruff check`: đạt; `mypy` (2 file router): `Success: no issues found in 2 source files`.
   - `uv run pytest -q tests/unit/test_sec21_approval_api.py tests/unit/test_learning_scorer_model_card.py tests/e2e/test_sec21_approval_inbox_playwright.py tests/e2e/test_wp06_learning_registry_scoring_playwright.py`: **17 passed in 10.01s** (0 skipped).
+
+### 152. Sửa lỗi 500 `UnboundLocalError: filtered_trades` trên `/admin/reports?scope=workspace` — 12/12/2026
+- **Nguyên nhân gốc:** Khi `scope=workspace`, `WorkspaceAggregateReport.as_dict()` không có khóa `trades` (hoặc không phải `list`), nên nhánh `if report and isinstance(report.get("trades"), list):` không chạy; xuống cuối hàm `reports(...)`, lời gọi `journal_service.build_attribution_summary(..., trades=filtered_trades)` gây `UnboundLocalError` (500 Internal Server Error) trên môi trường thật có `app.state.trade_journal_service`.
+- **Thay đổi:**
+  - `src/trading_bot/admin/web_router.py`: khởi tạo `filtered_trades: list[dict[str, Any]] = []` trước nhánh xử lý `report["trades"]`.
+  - `tests/unit/test_admin_reports_page_layout.py`: thêm `test_reports_page_full_parameter_matrix_with_journal_service` gắn `trade_journal_service`, kiểm thử toàn bộ ma trận tham số (`scope=workspace`, `scope=bot` đủ filter + comparison + `chart_trade_id`, và 7 ca `422`).
+- **Kiểm chứng (`12/12/2026`):**
+  - `ruff format --check` & `ruff check`: đạt.
+  - `uv run pytest -q tests/unit/test_admin_reports_page_layout.py tests/unit/test_cry371_report_filters_comparison.py tests/unit/test_admin_reports_revamp.py tests/unit/test_admin_web_views.py tests/e2e/test_cry371_reports_filters_playwright.py`: **54 passed in 17.36s** (0 skipped).
