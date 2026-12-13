@@ -2,6 +2,16 @@
 
 Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗi vòng phải đọc toàn bộ phần liên quan; sau vòng phải ghi nhật ký, rồi đọc lại mục vừa ghi để xác minh. Lưu quyết định, lỗi và bài học có ích cho vòng sau; không ghi secret, credential, dữ liệu cá nhân hoặc thông tin tài khoản sàn.
 
+## 2026-12-13 — Popup xác thực lại MFA toàn cục (step-up 15 phút, giữ nguyên trạng thái trang)
+
+- **Thay đổi:**
+  - `src/trading_bot/templates/admin/base.html`: thêm `<dialog id="global-mfa-reauth-dialog">` cho mọi trang Admin đã đăng nhập (`Mật khẩu tài khoản`, `Mã 2FA (TOTP 6 số)`), nạp `/static/mfa-reauth.js`.
+  - `src/trading_bot/static/mfa-reauth.js`: tự động phát hiện cảnh báo `"Cần xác thực MFA gần đây"` / `"RECENT_MFA_REQUIRED"` trên trang để mở popup và gắn nút **"Xác thực MFA ngay"**; gửi `POST /api/v1/auth/reauthenticate` (tái sử dụng cơ chế xoay cookie `preserve_csrf=True` có sẵn ở `auth/router.py`), cập nhật banner sang thành công và hiện toast mà không cần đăng xuất hay F5 mất trạng thái.
+  - `src/trading_bot/static/admin.css`: thêm style `.mfa-reauth-dialog`, `.mfa-reauth-form`, `.mfa-reauth-field`, `.mfa-reauth-alert-actions`.
+  - `tests/unit/test_global_mfa_reauth_modal.py`: test render HTML và Playwright E2E xác nhận popup mở, submit `/api/v1/auth/reauthenticate`, đóng dialog và cập nhật trạng thái banner.
+- **Kiểm chứng:** `pytest tests/unit/test_global_mfa_reauth_modal.py tests/unit/test_dark_mode_theme_sync.py tests/unit/test_admin_bot_pages_ui_kit.py -v` → **9 passed in 5.68s, 0 skipped**; `ruff format --check` & `ruff check` sạch lỗi; đã kiểm tra trực quan `mfa_reauth_desktop.png`.
+
+
 ## 2026-12-13 — Rà soát & chuẩn hóa lưới đa cột trên các trang Admin (`/admin/live`, `/admin/telegram`, `/admin/flatten`, `/admin/reports`)
 
 - **Phát hiện khi rà soát toàn bộ CSS (`admin.css`, `pages/*.css`):**

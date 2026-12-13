@@ -131,9 +131,36 @@
         </footer>
       </div>
     </div>
+    {% if identity %}
+    <dialog id="global-mfa-reauth-dialog" class="glass-dialog mfa-reauth-dialog" aria-labelledby="global-mfa-reauth-title" data-csrf-token="{{ csrf_token or '' }}">
+      <div class="glass-dialog__head">
+        <div class="glass-dialog__titles">
+          <h2 id="global-mfa-reauth-title" class="glass-dialog__title">Xác thực lại MFA</h2>
+          <p class="glass-dialog__lead">Thao tác nhạy cảm yêu cầu xác thực mật khẩu và mã 2FA (TOTP) trong 15 phút gần nhất. Dữ liệu trên trang hiện tại sẽ được giữ nguyên.</p>
+        </div>
+        <button type="button" class="btn btn-secondary btn--icon icon-btn glass-dialog__close" aria-label="Đóng" data-mfa-reauth-close><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6 18 18M18 6 6 18"/></svg></button>
+      </div>
+      <form id="global-mfa-reauth-form" class="mfa-reauth-form">
+        <div class="mfa-reauth-field">
+          <label for="global-mfa-password">Mật khẩu tài khoản</label>
+          <input id="global-mfa-password" name="password" type="password" autocomplete="current-password" required>
+        </div>
+        <div class="mfa-reauth-field">
+          <label for="global-mfa-code">Mã 2FA (TOTP 6 số)</label>
+          <input id="global-mfa-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="12" placeholder="Nhập mã 6 số từ Authenticator" required>
+        </div>
+        <p id="global-mfa-error" class="bot-notice bot-notice--danger" role="alert" hidden></p>
+        <div class="glass-dialog__actions">
+          <button type="button" class="btn btn-secondary" data-mfa-reauth-close>Hủy</button>
+          <button type="submit" class="btn btn-primary" id="global-mfa-submit">Xác thực &amp; tiếp tục</button>
+        </div>
+      </form>
+    </dialog>
+    {% endif %}
     <script src="/static/app-shell.js" defer></script>
     <script src="/static/theme-toggle.js" defer></script>
     <script src="/static/toast.js" defer></script>
+    <script src="/static/mfa-reauth.js" defer></script>
     <script src="/static/copy-to-clipboard.js" defer></script>
   <script src="/static/dialog.js" defer></script>
     <script src="/static/admin-pagination.js" defer></script>
