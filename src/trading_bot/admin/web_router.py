@@ -2818,9 +2818,12 @@ async def bot_detail(
     drawdown_breaker = await _load_bot_drawdown_breaker(request, identity.principal, bot_id, bot)
     decision_insights: dict[str, Any] = {"narrative": [], "missing_vi": None}
     reporting = getattr(request.app.state, "bot_reporting_service", None)
-    if reporting is not None:
+    signal_loader = getattr(reporting, "get_latest_signal", None)
+    if reporting is not None and inspect.iscoroutinefunction(signal_loader):
         try:
-            signal_view = await reporting.get_latest_signal(identity.principal, bot_id=bot_id)
+            signal_view = await signal_loader(identity.principal, bot_id=bot_id)
+            if not isinstance(signal_view, Mapping):
+                signal_view = {}
             latest_dec = signal_view.get("latest_decision")
             latest_card = signal_view.get("card")
             from trading_bot.domain.strategy.setup_progress import (

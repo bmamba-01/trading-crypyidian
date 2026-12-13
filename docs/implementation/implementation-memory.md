@@ -8559,3 +8559,17 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - `node --check src/trading_bot/static/trade-chart.js`: đạt.
   - `uv run pytest tests/unit/test_bot_detail_trading_revamp.py tests/unit/test_admin_bot_pages_ui_kit.py tests/e2e/test_admin_bot_exit_override_playwright.py -q`: **12 passed**, 3 failed tiền tồn tại (`StubReportingService` / `MockRevampReportingService` thiếu `get_latest_signal` hoặc field realtime).
   - Khởi động lại `crypidian-review-admin-web-1`: `http://127.0.0.1:8000/health/live` trả HTTP **200**.
+
+### 2026-12-13 — Rà soát chéo toàn bộ màn hình Admin Web cho các lỗi tương tự
+
+- **Phát hiện sau rà soát:**
+  1. Kiểm tra toàn bộ `src/trading_bot/templates/`: không còn inline `<script>` vi phạm CSP `script-src 'self'`.
+  2. Lỗi hiển thị `STOP_LOSS` màu đỏ / `"Cắt lỗ"` dù lệnh có `net_pnl > 0` (Trailing SL chốt bảo vệ lãi) còn xuất hiện tại 3 màn hình khác ngoài `trade-chart.js`: bảng lịch sử lệnh trên `bot_detail.html`, macro `exit_badge` trên `reports.html`, và tab dock Lịch sử trên `chart-dock.js`.
+  3. Route `bot_detail` (`web_router.py:2821`) gọi thẳng `reporting.get_latest_signal(...)` làm lỗi 500 trên các test stub không có method này (`test_admin_bot_exit_override_playwright.py`, `test_admin_trading_revamp_playwright.py`).
+- **Thay đổi đã triển khai:**
+  - `src/trading_bot/templates/admin/bot_detail.html`, `src/trading_bot/templates/admin/reports.html`, `src/trading_bot/static/chart-dock.js`: khi `exit_reason == "STOP_LOSS"` và `net_pnl > 0`, hiển thị badge xanh và nhãn `"Chốt bảo vệ lãi (TSL)"` / `"Chốt bảo vệ (TSL)"`.
+  - `src/trading_bot/admin/web_router.py`: bảo vệ `get_latest_signal` bằng `inspect.iscoroutinefunction(...)` và `isinstance(..., Mapping)`.
+- **Kiểm chứng:**
+  - `node --check src/trading_bot/static/chart-dock.js`, `uv run ruff format --check`, `uv run ruff check`: đạt.
+  - `uv run pytest tests/unit/test_admin_all_pages_param_matrix.py tests/unit/test_admin_bot_pages_ui_kit.py tests/unit/test_admin_market_chart.py tests/e2e/test_admin_bot_exit_override_playwright.py tests/e2e/test_admin_trading_revamp_playwright.py -q -k "bot or chart or all_admin_pages"`: **39 passed, 2 deselected in 46.16s** (0 failed).
+  - Khởi động lại `crypidian-review-admin-web-1`: `http://127.0.0.1:8000/health/live` trả HTTP **200**.

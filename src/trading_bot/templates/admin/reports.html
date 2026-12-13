@@ -85,9 +85,9 @@
 {%- macro side_badge(side) -%}
 <span class="side-badge side-badge--{{ 'long' if side == 'LONG' else ('short' if side == 'SHORT' else 'unknown') }}">{{ ico("up" if side == "LONG" else "down") }}{{ side | label_vi if side in ui_labels_vi else (side or "Chưa xác định") }}</span>
 {%- endmacro -%}
-{%- macro exit_badge(code) -%}
+{%- macro exit_badge(code, net_pnl=none) -%}
 {%- if not code -%}<span class="value-muted">Chưa có dữ liệu</span>
-{%- else -%}<span class="report-badge report-badge--{{ 'up' if code == 'TAKE_PROFIT' else ('down' if code == 'STOP_LOSS' else 'neutral') }}" title="{{ code }}">{{ code | label_vi if code in ui_labels_vi else code }}</span>
+{%- else -%}{%- set is_tsl = code == 'STOP_LOSS' and net_pnl is not none and (net_pnl | float) > 0 -%}<span class="report-badge report-badge--{{ 'up' if code == 'TAKE_PROFIT' or is_tsl else ('down' if code == 'STOP_LOSS' else 'neutral') }}" title="{{ code }}">{{ 'Chốt bảo vệ lãi (TSL)' if is_tsl else (code | label_vi if code in ui_labels_vi else code) }}</span>
 {%- endif -%}
 {%- endmacro -%}
 {%- macro quality_badge(pm) -%}
@@ -543,7 +543,7 @@
         <div class="reasoning-box">
           <h4>{{ ico("exit") }}<span>Vì Sao Thoát Vị Thế? (Chi Phí & Rủi Ro)</span></h4>
           <dl class="kv-list">
-            <div class="kv"><dt>{{ ico("exit") }}{{ help_term("exit_reason", "Lý do đóng vị thế") }}</dt><dd>{{ exit_badge(selected_trade.exit_reason) }}</dd></div>
+            <div class="kv"><dt>{{ ico("exit") }}{{ help_term("exit_reason", "Lý do đóng vị thế") }}</dt><dd>{{ exit_badge(selected_trade.exit_reason, selected_trade.net_pnl) }}</dd></div>
             {% set exit_fills = selected_trade.fills | selectattr("role", "equalto", "EXIT") | list if selected_trade.fills else [] %}
             {% if exit_fills %}
             <div class="kv kv--stack"><dt>{{ ico("exit") }}Chi tiết từng fill thoát ({{ exit_fills | length }})</dt><dd><ul class="kv-fill-list" data-exit-fills-list>{% for ef in exit_fills %}<li>{{ exit_badge(ef.exit_reason or ef.position_event_type) }} · giá {{ ef.price | number_vi }} × KL {{ ef.quantity | number_vi }}{% if ef.position_event_type %} (<code>{{ ef.position_event_type }}</code>){% endif %}</li>{% endfor %}</ul></dd></div>
@@ -770,7 +770,7 @@
           <dl>
             <div class="kv"><dt>Đóng lúc</dt><dd class="num">{{ when_short(trade.closed_at) }}</dd></div>
             <div class="kv"><dt>Chi phí / trượt giá</dt><dd class="num">{{ money(trade.total_cost, trade.quote_asset) }} · {{ money(trade.slippage_total, trade.quote_asset) }}</dd></div>
-            <div class="kv"><dt>Lý do đóng</dt><dd>{{ exit_badge(trade.exit_reason) }}</dd></div>
+            <div class="kv"><dt>Lý do đóng</dt><dd>{{ exit_badge(trade.exit_reason, trade.net_pnl) }}</dd></div>
             <div class="kv"><dt>Đánh giá lệnh</dt><dd>{{ quality_badge(m_pm) }}</dd></div>
             <div class="kv"><dt>Mã giao dịch</dt><dd>{{ id_chip(trade.trade_id, "mã giao dịch") }}</dd></div>
           </dl>
@@ -810,7 +810,7 @@
               <td class="num report-table__time">{{ when_short(trade.closed_at) }}</td>
               <td class="num">{{ pnl(trade.net_pnl, trade.quote_asset) }}</td>
               <td class="num report-table__muted">{{ money(trade.total_cost, trade.quote_asset) }}<span class="report-table__sub">trượt {{ money(trade.slippage_total, trade.quote_asset) }}</span></td>
-              <td><span class="report-table__badges">{{ exit_badge(trade.exit_reason) }}{{ quality_badge(t_pm) }}</span></td>
+              <td><span class="report-table__badges">{{ exit_badge(trade.exit_reason, trade.net_pnl) }}{{ quality_badge(t_pm) }}</span></td>
               <td class="report-table__action">
                 <form method="get" action="/admin/reports">
                   <input type="hidden" name="scope" value="{{ scope }}">

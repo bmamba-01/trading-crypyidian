@@ -217,11 +217,15 @@
         ...body.trades.map((t) => {
           const tr = document.createElement("tr");
           const pnl = Number(t.net_pnl);
+          const reasonLabel =
+            t.exit_reason === "STOP_LOSS" && pnl > 0
+              ? "Chốt bảo vệ (TSL)"
+              : REASON_VI[t.exit_reason] || t.exit_reason || "—";
           tr.append(
             cell(t.side === "LONG" ? "MUA" : "BÁN"),
             cell(fmtIso(t.opened_at)),
             cell(fmtIso(t.closed_at)),
-            cell(REASON_VI[t.exit_reason] || t.exit_reason || "—"),
+            cell(reasonLabel),
             cell(`${fmtNumber(Number(t.total_cost))} ${t.quote_asset || ""}`),
             cell(`${pnl >= 0 ? "+" : ""}${fmtNumber(pnl)} ${t.quote_asset || ""}`, pnl >= 0 ? "is-up" : "is-down")
           );
