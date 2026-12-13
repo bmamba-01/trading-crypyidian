@@ -8,6 +8,8 @@ thứ chiến lược nhìn thấy; trình duyệt chỉ vẽ, không tự tính
 from __future__ import annotations
 
 import hashlib
+import threading
+from collections import OrderedDict
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -498,6 +500,19 @@ def chart_fingerprint_with_higher(
     return f"{base}-{chart_fingerprint(symbol, higher_timeframe, higher_bars)}"
 
 
+_CHART_PAYLOAD_CACHE_MAX = 64
+_CHART_PAYLOAD_CACHE: OrderedDict[tuple[str, str, str], dict[str, Any]] = OrderedDict()
+_CHART_PAYLOAD_CACHE_LOCK = threading.Lock()
+
+
+def _clone_cached_payload(cached: Mapping[str, Any], *, generated: str) -> dict[str, Any]:
+    """Tạo bản sao nông để caller gắn thêm signal_card/timeline_events mà không làm bẩn cache."""
+    cloned = dict(cached)
+    cloned["generated_at"] = generated
+    cloned["notices"] = list(cached.get("notices") or ())
+    return cloned
+
+
 def build_market_chart_payload(
     *,
     symbol: str,
@@ -558,6 +573,13 @@ def build_market_chart_payload(
             "Chưa có nến đã đóng cho mã và khung này trong kho dữ liệu nội bộ."
         )
         return payload
+
+    cache_key = (symbol, timeframe, str(payload["fingerprint"]))
+    with _CHART_PAYLOAD_CACHE_LOCK:
+        cached = _CHART_PAYLOAD_CACHE.get(cache_key)
+        if cached is not None:
+            _CHART_PAYLOAD_CACHE.move_to_end(cache_key)
+            return _clone_cached_payload(cached, generated=generated)
 
     times = [int(bar["time"]) for bar in bars]
     opens = [float(bar["open"]) for bar in bars]
@@ -849,6 +871,10 @@ def build_market_chart_payload(
     payload["volume_profiles"] = profiles
     if not has_taker:
         payload["notices"].append(NOTICE_NO_TAKER)
+    with _CHART_PAYLOAD_CACHE_LOCK:
+        _CHART_PAYLOAD_CACHE[cache_key] = _clone_cached_payload(payload, generated=generated)
+        while len(_CHART_PAYLOAD_CACHE) > _CHART_PAYLOAD_CACHE_MAX:
+            _CHART_PAYLOAD_CACHE.popitem(last=False)
     return payload
 
 

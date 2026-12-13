@@ -15,6 +15,7 @@ Quy tắc chính (WBS MB-06):
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -331,6 +332,8 @@ class BotReportingService:
         self._unit_of_work = unit_of_work
         self._repository = repository
         self._grants = grants
+        self._series_cache: dict[UUID, tuple[float, dict[str, list[str]]]] = {}
+        self._series_cache_ttl_seconds = 30.0
 
     def _read_unit(self, **scope: Any) -> AdminReportReadUnitOfWork:
         return AdminReportReadUnitOfWork(
@@ -999,6 +1002,14 @@ class BotReportingService:
                 raise _not_found() from error
             if await repository.get_bot(workspace_id=principal.workspace_id, bot_id=bot_id) is None:
                 raise _not_found()
+            cached = self._series_cache.get(principal.workspace_id)
+            now_mono = time.monotonic()
+            if (
+                cached is not None
+                and cached[1]
+                and (now_mono - cached[0]) < self._series_cache_ttl_seconds
+            ):
+                return {symbol: list(frames) for symbol, frames in cached[1].items()}
             pairs: list[str] = await repository.list_market_series(
                 workspace_id=principal.workspace_id, as_of=datetime.now(UTC)
             )
@@ -1011,7 +1022,10 @@ class BotReportingService:
             if timeframe in MARKET_CHART_INTERVAL_SECONDS and timeframe not in frames:
                 frames.append(timeframe)
         order = list(MARKET_CHART_INTERVAL_SECONDS)
-        return {symbol: sorted(frames, key=order.index) for symbol, frames in series.items()}
+        result = {symbol: sorted(frames, key=order.index) for symbol, frames in series.items()}
+        if result:
+            self._series_cache[principal.workspace_id] = (time.monotonic(), result)
+        return {symbol: list(frames) for symbol, frames in result.items()}
 
     async def list_open_position_symbols(self, principal: Principal, *, bot_id: UUID) -> list[str]:
         """Danh sách symbol đang có vị thế mở của ``bot_id`` (theo thứ tự mới nhất)."""

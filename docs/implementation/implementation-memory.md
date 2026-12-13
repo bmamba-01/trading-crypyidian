@@ -8581,3 +8581,19 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - `node --check src/trading_bot/static/chart-dock.js`, `uv run ruff format --check`, `uv run ruff check`: đạt.
   - `uv run pytest tests/unit/test_admin_all_pages_param_matrix.py tests/unit/test_admin_bot_pages_ui_kit.py tests/unit/test_admin_market_chart.py tests/e2e/test_admin_bot_exit_override_playwright.py tests/e2e/test_admin_trading_revamp_playwright.py -q -k "bot or chart or all_admin_pages"`: **39 passed, 2 deselected in 46.16s** (0 failed).
   - Khởi động lại `crypidian-review-admin-web-1`: `http://127.0.0.1:8000/health/live` trả HTTP **200**.
+
+### 2026-12-13 — Tối ưu tốc độ tải trang `/admin/chart` qua 3 mức (song song hóa, cache fingerprint/TTL, offload CPU)
+
+- **Thay đổi đã triển khai:**
+  - **Mức 1 (`src/trading_bot/admin/web_router.py`):** Song song hóa qua `asyncio.gather` các nhóm truy vấn độc lập trong `market_chart_page`:
+    - Quét `list_open_position_symbols` cho các bot đang chạy song song thay vì N+1 tuần tự.
+    - Gom 7 truy vấn độc lập (`get_market_bars` 2 khung, `get_latest_signal`, `_calendar_events`, `get_trade_history`, `_decision_log_safe`, `_macro_h06_status`) vào một lượt `asyncio.gather`.
+    - Chạy song song `_runtime_status` cho các bot trong Bảng Entry (`setups`) thay vì N+1 tuần tự.
+  - **Mức 2 (`src/trading_bot/application/market_chart.py`, `src/trading_bot/application/bot_reporting.py`):**
+    - Thêm LRU cache tối đa 64 entries (`OrderedDict` + `threading.Lock`) cho `build_market_chart_payload` theo khóa `(symbol, timeframe, fingerprint)`, trả về bản sao nông an toàn để không làm bẩn cache khi gắn `signal_card`/`timeline_events`.
+    - Thêm cache TTL 30 giây theo `workspace_id` cho `BotReportingService.list_market_series` (sau khi vẫn kiểm tra đầy đủ quyền `REPORT_READ` + `get_bot`).
+  - **Mức 3 (`src/trading_bot/admin/web_router.py`):** Offload CPU `build_market_chart_payload` sang `asyncio.to_thread(...)` chạy song song với `get_market_overview(...)`.
+- **Kiểm chứng:**
+  - `uv run ruff format --check` và `uv run ruff check`: đạt.
+  - `uv run pytest tests/unit/test_admin_market_chart.py tests/unit/test_bot_reporting.py tests/unit/test_admin_all_pages_param_matrix.py tests/e2e/test_admin_market_chart_playwright.py -q`: **126 passed in 48.54s** (0 skipped).
+  - Khởi động lại `crypidian-review-admin-web-1`: `http://127.0.0.1:8000/health/live` trả HTTP **200**.

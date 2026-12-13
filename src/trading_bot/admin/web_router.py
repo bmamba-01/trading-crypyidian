@@ -1,5 +1,6 @@
 """Các trang HTML quản trị; dữ liệu và quyền vẫn do service/backend quyết định."""
 
+import asyncio
 import csv
 import hashlib
 import hmac
@@ -4548,16 +4549,25 @@ async def market_chart_page(
         candidates = active_bots or bot_views
         selected = candidates[0]
         if can_load_open_symbols:
-            for candidate in candidates:
+
+            async def _safe_open_syms(bot_uuid: UUID) -> list[str]:
                 try:
-                    syms = await open_symbols_loader(identity.principal, bot_id=UUID(candidate.id))
+                    syms = await open_symbols_loader(identity.principal, bot_id=bot_uuid)
+                    return syms if isinstance(syms, list) else []
                 except Exception:
-                    syms = []
-                if isinstance(syms, list):
-                    open_symbols_cache[candidate.id] = syms
-                    if syms:
-                        selected = candidate
-                        break
+                    return []
+
+            loaded_lists = await asyncio.gather(
+                *(_safe_open_syms(UUID(candidate.id)) for candidate in candidates)
+            )
+            for candidate, syms in zip(candidates, loaded_lists, strict=True):
+                open_symbols_cache[candidate.id] = syms
+            first_with_open = next(
+                (c for c, syms in zip(candidates, loaded_lists, strict=True) if syms),
+                None,
+            )
+            if first_with_open is not None:
+                selected = first_with_open
     series: dict[str, list[str]] = {}
     selected_symbol: str | None = None
     payload: dict[str, Any] | None = None
@@ -4595,16 +4605,29 @@ async def market_chart_page(
                 elif series:
                     selected_symbol = next(iter(series))
             if selected_symbol is not None:
-                bars = await service.get_market_bars(
-                    identity.principal,
-                    bot_id=UUID(selected.id),
-                    symbol=selected_symbol,
-                    timeframe=timeframe,
-                    limit=MARKET_CHART_DEFAULT_LIMIT,
-                )
                 ob_higher = higher_ob_timeframe(timeframe)
-                higher_bars = (
-                    await service.get_market_bars(
+                now_utc = datetime.now(UTC)
+
+                async def _no_higher() -> None:
+                    return None
+
+                (
+                    bars,
+                    higher_bars,
+                    signal_view,
+                    calendar_events,
+                    history_trades,
+                    decision_log,
+                    macro_h06,
+                ) = await asyncio.gather(
+                    service.get_market_bars(
+                        identity.principal,
+                        bot_id=UUID(selected.id),
+                        symbol=selected_symbol,
+                        timeframe=timeframe,
+                        limit=MARKET_CHART_DEFAULT_LIMIT,
+                    ),
+                    service.get_market_bars(
                         identity.principal,
                         bot_id=UUID(selected.id),
                         symbol=selected_symbol,
@@ -4612,31 +4635,43 @@ async def market_chart_page(
                         limit=MARKET_CHART_DEFAULT_LIMIT,
                     )
                     if ob_higher is not None
-                    else None
+                    else _no_higher(),
+                    service.get_latest_signal(identity.principal, bot_id=UUID(selected.id)),
+                    _calendar_events(request, identity.principal),
+                    service.get_trade_history(
+                        identity.principal,
+                        bot_id=UUID(selected.id),
+                        symbol=selected_symbol,
+                        start=now_utc - STATISTICS_WINDOW,
+                        end=now_utc,
+                    ),
+                    _decision_log_safe(
+                        service, identity.principal, bot_id=UUID(selected.id), limit=40
+                    ),
+                    _macro_h06_status(
+                        service, identity.principal, bot_id=UUID(selected.id), now=now_utc
+                    ),
                 )
-                payload = build_market_chart_payload(
-                    symbol=selected_symbol,
-                    timeframe=timeframe,
-                    bars=bars,
-                    higher_bars=higher_bars,
-                )
-            signal_view = await service.get_latest_signal(
-                identity.principal, bot_id=UUID(selected.id)
-            )
-            if payload is not None:
-                payload["signal_card"] = _card_for_symbol(signal_view, selected_symbol)
-            if selected_symbol is not None:
                 # CK-2 mục 3: vai trò khung lấy từ setup/strategy đang ghim, không cứng trong UI.
                 strategy_id = ((signal_view or {}).get("card") or {}).get("strategy_id")
-                overview = await service.get_market_overview(
-                    identity.principal,
-                    bot_id=UUID(selected.id),
-                    symbol=selected_symbol,
-                    timeframe=timeframe,
-                    mtf_roles=resolve_mtf_roles(strategy_id),
+                payload, overview = await asyncio.gather(
+                    asyncio.to_thread(
+                        build_market_chart_payload,
+                        symbol=selected_symbol,
+                        timeframe=timeframe,
+                        bars=bars,
+                        higher_bars=higher_bars,
+                    ),
+                    service.get_market_overview(
+                        identity.principal,
+                        bot_id=UUID(selected.id),
+                        symbol=selected_symbol,
+                        timeframe=timeframe,
+                        mtf_roles=resolve_mtf_roles(strategy_id),
+                    ),
                 )
+                payload["signal_card"] = _card_for_symbol(signal_view, selected_symbol)
                 # CK-6: bảng Entry — setup của các bot giao dịch mã này (hoặc chưa ghim mã).
-                calendar_events = await _calendar_events(request, identity.principal)
                 setups = await service.get_setup_board(
                     identity.principal,
                     bots=[
@@ -4650,31 +4685,23 @@ async def market_chart_page(
                         calendar_events=calendar_events,
                     ),
                 )
-                # CK-12: trạng thái vận hành từng bot (cùng nguồn với trang chi tiết bot).
-                for item in setups:
-                    item["runtime"] = await _runtime_status(request, identity, UUID(item["bot_id"]))
-                    item["analysis_link"] = _bot_analysis_links(
-                        bot_id=item["bot_id"],
-                        symbol=selected_symbol,
-                        timeframe=timeframe,
-                        strategy_id=item.get("strategy_id"),
-                        strategy_release_id=item.get("strategy_release_id"),
+                # CK-12: trạng thái vận hành từng bot (chạy song song thay vì N+1 tuần tự).
+                if setups:
+                    runtimes = await asyncio.gather(
+                        *(
+                            _runtime_status(request, identity, UUID(item["bot_id"]))
+                            for item in setups
+                        )
                     )
-                # CK-10: cột phân tích — nhận định, mức giá, lịch, H06 AI-4, timeline, thống kê.
-                now_utc = datetime.now(UTC)
-                history_trades = await service.get_trade_history(
-                    identity.principal,
-                    bot_id=UUID(selected.id),
-                    symbol=selected_symbol,
-                    start=now_utc - STATISTICS_WINDOW,
-                    end=now_utc,
-                )
-                decision_log = await _decision_log_safe(
-                    service, identity.principal, bot_id=UUID(selected.id), limit=40
-                )
-                macro_h06 = await _macro_h06_status(
-                    service, identity.principal, bot_id=UUID(selected.id), now=now_utc
-                )
+                    for item, runtime_item in zip(setups, runtimes, strict=True):
+                        item["runtime"] = runtime_item
+                        item["analysis_link"] = _bot_analysis_links(
+                            bot_id=item["bot_id"],
+                            symbol=selected_symbol,
+                            timeframe=timeframe,
+                            strategy_id=item.get("strategy_id"),
+                            strategy_release_id=item.get("strategy_release_id"),
+                        )
                 timeline_signals = list(decision_log.get("decisions") or [])
                 if signal_view and signal_view.get("card"):
                     card = signal_view["card"]
@@ -4722,6 +4749,10 @@ async def market_chart_page(
                     "timeline": timeline,
                     "statistics": trade_statistics(history_trades),
                 }
+            else:
+                signal_view = await service.get_latest_signal(
+                    identity.principal, bot_id=UUID(selected.id)
+                )
         except BotReportError as error:
             raise _report_http_error(error) from error
     return _templates(request).TemplateResponse(
