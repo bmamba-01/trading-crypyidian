@@ -2,6 +2,14 @@
 
 Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗi vòng phải đọc toàn bộ phần liên quan; sau vòng phải ghi nhật ký, rồi đọc lại mục vừa ghi để xác minh. Lưu quyết định, lỗi và bài học có ích cho vòng sau; không ghi secret, credential, dữ liệu cá nhân hoặc thông tin tài khoản sàn.
 
+## 2026-12-13 — Rà soát & chuẩn hóa lưới đa cột trên các trang Admin (`/admin/live`, `/admin/telegram`, `/admin/flatten`, `/admin/reports`)
+
+- **Phát hiện khi rà soát toàn bộ CSS (`admin.css`, `pages/*.css`):**
+  - `src/trading_bot/static/admin.css`: `.live-mon__panel--feed` dùng `grid-row: span 2` dù đứng trước `--positions` và không có phần tử hàng dưới lấp đầy, dễ tạo hàng trống dưới `--positions`; bỏ `grid-row: span 2`, đặt `align-self: start` để nằm gọn cùng hàng với `--positions`.
+  - `src/trading_bot/static/pages/ops.css` (`.ops-grid` cho `/admin/telegram`, `/admin/flatten`) và `src/trading_bot/static/pages/reports.css` (`.report-summary` cho `/admin/reports`): đổi `align-items: start` thành `align-items: stretch` để 2 thẻ cùng hàng có đáy bằng nhau thay vì lệch chiều cao.
+- **Kiểm chứng:** `pytest tests/unit/test_dark_mode_theme_sync.py tests/unit/test_admin_ops_pages.py tests/unit/test_admin_reports_page_layout.py tests/e2e/test_admin_live_monitor_playwright.py tests/e2e/test_cry371_reports_filters_playwright.py -v` → **28 passed in 176.92s, 0 skipped** (gồm Playwright desktop `1440×900` và mobile `390×844` / `360×780`).
+
+
 ## 2026-12-13 — Cân bằng lại lưới vận hành `/admin/bots/{id}` (`.bot-ops-grid`)
 
 - **Nguyên nhân khoảng trống lớn:** `.bot-ops-grid` dùng 3 cột CSS Grid ở `>= 1400px` với chiều cao các thẻ lệch nhau mạnh (`Nhận tín hiệu qua Telegram` & `Bản nháp cấu hình` rất cao so với `Điều khiển bot` & `Tường thuật quyết định`), tạo khoảng trống dọc lớn dưới cột 1 và cột 2.

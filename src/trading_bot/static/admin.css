@@ -5554,7 +5554,7 @@ input[type="checkbox"].ios-switch:disabled,
 @media (min-width: 1024px) {
   .live-mon__panel--health, .live-mon__panel--equity { grid-column: span 6; }
   .live-mon__panel--positions { grid-column: span 7; }
-  .live-mon__panel--feed { grid-column: span 5; grid-row: span 2; order: 0; }
+  .live-mon__panel--feed { grid-column: span 5; order: 0; align-self: start; }
   .live-mon__panel--bots { grid-column: 1 / -1; }
 }
 .live-mon__bot-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.65rem; min-width: 0; }

@@ -1,5 +1,7 @@
 # Project plan và trạng thái triển khai
 
+**13/12/2026 — Chuẩn hóa lưới đa cột các trang Admin (`/admin/live`, `/admin/telegram`, `/admin/flatten`, `/admin/reports`):** Bỏ `grid-row: span 2` thừa trên `.live-mon__panel--feed` và chuyển `.ops-grid` + `.report-summary` sang `align-items: stretch` để loại bỏ khoảng trống dọc/đáy lệch. Unit + Playwright desktop/mobile **28 passed / 0 skipped**. Chi tiết [implementation memory](./implementation-memory.md).
+
 **13/12/2026 — Cân bằng lưới vận hành `/admin/bots/{id}`:** Chuyển `.bot-ops-grid` từ grid 3 cột rời rạc sang 2 cột `.bot-ops-col` cân bằng (`Điều khiển`/`Tường thuật`/`Telegram`/`Đề xuất AI` | `Bản nháp cấu hình`), loại bỏ khoảng trống dọc lớn. Unit **37 passed / 0 skipped**; đã xác nhận Playwright + ảnh chụp desktop `1440px` & mobile `390px`. Chi tiết [implementation memory](./implementation-memory.md).
 
 **13/12/2026 — Tối ưu above-the-fold `/admin/chart`:** Thu gọn dải ticker `#mc-live-strip` (ẩn notice vào `<details>`), giảm chiều cao `.mc-toolbar`, gộp OHLC + `.mc-controls` + `.mc-draw-tools` vào cùng 1 hàng `.mc-action-bar` (popover nổi trên desktop) và chỉnh `.mc-canvas` `clamp(440px, calc(100dvh - 300px), 620px)`. Unit + Playwright E2E + dark-mode **36 passed / 0 skipped**; đã kiểm tra ảnh chụp desktop & mobile. Chi tiết [implementation memory](./implementation-memory.md).
