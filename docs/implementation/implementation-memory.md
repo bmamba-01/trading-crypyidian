@@ -2,6 +2,14 @@
 
 Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗi vòng phải đọc toàn bộ phần liên quan; sau vòng phải ghi nhật ký, rồi đọc lại mục vừa ghi để xác minh. Lưu quyết định, lỗi và bài học có ích cho vòng sau; không ghi secret, credential, dữ liệu cá nhân hoặc thông tin tài khoản sàn.
 
+## 2026-12-13 — Cân bằng lại lưới vận hành `/admin/bots/{id}` (`.bot-ops-grid`)
+
+- **Nguyên nhân khoảng trống lớn:** `.bot-ops-grid` dùng 3 cột CSS Grid ở `>= 1400px` với chiều cao các thẻ lệch nhau mạnh (`Nhận tín hiệu qua Telegram` & `Bản nháp cấu hình` rất cao so với `Điều khiển bot` & `Tường thuật quyết định`), tạo khoảng trống dọc lớn dưới cột 1 và cột 2.
+- **Thay đổi:**
+  - `src/trading_bot/templates/admin/bot_detail.html` & `src/trading_bot/static/pages/bots.css`: chuyển `.bot-ops-grid` thành 2 cột `.bot-ops-col` cân bằng ở `>= 960px` (Cột trái: `Điều khiển bot` → `Tường thuật quyết định` → `Nhận tín hiệu qua Telegram` → `Đề xuất AI đã backtest`; Cột phải: `Bản nháp cấu hình`), xếp 1 cột ở `< 960px`.
+- **Kiểm chứng:** `pytest tests/unit/test_admin_bot_pages_ui_kit.py tests/unit/test_admin_bots_api.py tests/unit/test_dark_mode_theme_sync.py -q` → **37 passed in 8.42s, 0 skipped**; đã chạy Playwright kiểm tra tọa độ 2 cột + tràn ngang (`<= 1px`) và duyệt trực quan ảnh chụp `bot_ops_desktop_1440.png` & `bot_ops_mobile_390.png`.
+
+
 ## 2026-12-13 — Tối ưu vùng đầu trang `/admin/chart` để thấy trọn biểu đồ ngay khi mở
 
 - **Thay đổi:**
