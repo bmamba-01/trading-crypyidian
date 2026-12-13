@@ -38,6 +38,7 @@
   --bg-base: #f8fafc;
   --bg-surface: #ffffff;
   --bg-surface-subtle: #f1f5f9;
+  --bg-surface-hover: #e2e8f0;
   --text-main: #0f172a;
   --text-muted: #475569;
   --border-main: #cbd5e1;
@@ -60,6 +61,7 @@
   --warning-bg: #fef3c7;
   --warning-text: #92400e;
   --info: #2563eb;
+  --info-hover: #1d4ed8;
   --info-bg: rgba(37, 99, 235, 0.1);
   --info-text: #1e40af;
   --info-border: rgba(37, 99, 235, 0.28);
@@ -86,15 +88,16 @@
   /* Bảng màu giao diện tối chuyên dụng cho Trader (Trading Dark Mode) */
   --bg-base: #0b0e14;
   --bg-surface: #151b26;
-  --bg-surface-subtle: #1c2434;
+  --bg-surface-subtle: #212b3d;
+  --bg-surface-hover: #2b384e;
   --text-main: #f1f5f9;
-  --text-muted: #94a3b8;
-  --border-main: #242f42;
-  --border-subtle: #1e2638;
+  --text-muted: #a3b3c6;
+  --border-main: #334155;
+  --border-subtle: #263245;
   --focus-ring: #c084fc;
 
-  --primary: #2563eb;
-  --primary-hover: #3b82f6;
+  --primary: #3b82f6;
+  --primary-hover: #60a5fa;
   --primary-contrast: #ffffff;
   --danger: #dc2626;
   --danger-hover: #ef4444;
@@ -108,6 +111,7 @@
   --warning-bg: rgba(245, 158, 11, 0.15);
   --warning-text: #fde68a;
   --info: #60a5fa;
+  --info-hover: #93c5fd;
   --info-bg: rgba(59, 130, 246, 0.16);
   --info-text: #bfdbfe;
   --info-border: rgba(96, 165, 250, 0.35);
@@ -135,15 +139,16 @@
   :root:not([data-theme="light"]) {
     --bg-base: #0b0e14;
     --bg-surface: #151b26;
-    --bg-surface-subtle: #1c2434;
+    --bg-surface-subtle: #212b3d;
+    --bg-surface-hover: #2b384e;
     --text-main: #f1f5f9;
-    --text-muted: #94a3b8;
-    --border-main: #242f42;
-    --border-subtle: #1e2638;
+    --text-muted: #a3b3c6;
+    --border-main: #334155;
+    --border-subtle: #263245;
     --focus-ring: #c084fc;
 
-    --primary: #2563eb;
-    --primary-hover: #3b82f6;
+    --primary: #3b82f6;
+    --primary-hover: #60a5fa;
     --primary-contrast: #ffffff;
     --danger: #dc2626;
     --danger-hover: #ef4444;
@@ -157,6 +162,7 @@
     --warning-bg: rgba(245, 158, 11, 0.15);
     --warning-text: #fde68a;
     --info: #60a5fa;
+    --info-hover: #93c5fd;
     --info-bg: rgba(59, 130, 246, 0.16);
     --info-text: #bfdbfe;
     --info-border: rgba(96, 165, 250, 0.35);
@@ -210,6 +216,7 @@ a {
 }
 
 a:hover {
+  color: var(--info-hover);
   text-decoration: underline;
 }
 
@@ -809,7 +816,8 @@ button,
 }
 
 .btn-secondary:hover {
-  background-color: var(--border-subtle);
+  background-color: var(--bg-surface-hover);
+  border-color: color-mix(in srgb, var(--info) 45%, var(--border-main));
 }
 
 .btn-outline {
@@ -4854,9 +4862,21 @@ main button.icon-btn:hover, dialog button.icon-btn:hover { background: var(--gla
 .glass-dialog__titles { min-width: 0; flex: 1 1 auto; }
 .glass-dialog__close-form { float: right; margin: -0.25rem -0.25rem 0 0.5rem; }
 .glass-dialog__close-form .icon-btn,
-.glass-dialog__close { padding: 0; justify-content: center; flex: 0 0 auto; }
+.glass-dialog__close {
+  padding: 0;
+  justify-content: center;
+  flex: 0 0 auto;
+  color: var(--text-main);
+  background: var(--bg-surface-subtle);
+  border: 1px solid var(--border-main);
+}
+.glass-dialog__close-form .icon-btn:hover,
+.glass-dialog__close:hover {
+  background: var(--bg-surface-hover);
+  border-color: var(--info);
+}
 .glass-dialog__close-form .icon-btn .ico,
-.glass-dialog__close .ico { color: var(--text-muted); }
+.glass-dialog__close .ico { color: var(--text-main); }
 .glass-dialog__title { font-size: var(--fs-lg); margin: 0.2rem 0 0.25rem; }
 .glass-dialog__lead { font-size: var(--fs-xs); color: var(--text-muted); margin: 0 0 0.6rem; }
 .glass-dialog__meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; font-size: var(--fs-xs); color: var(--text-muted); margin: 0.4rem 0; }

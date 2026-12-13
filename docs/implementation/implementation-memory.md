@@ -2,6 +2,16 @@
 
 Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗi vòng phải đọc toàn bộ phần liên quan; sau vòng phải ghi nhật ký, rồi đọc lại mục vừa ghi để xác minh. Lưu quyết định, lỗi và bài học có ích cho vòng sau; không ghi secret, credential, dữ liệu cá nhân hoặc thông tin tài khoản sàn.
 
+## 2026-12-13 — Sửa vị trí nút đóng hộp thoại & căn chỉnh base color UX (Dark/Light Mode)
+
+- **Nguyên nhân nút đóng bị rớt dòng:** `admin.css` định nghĩa rule toàn cục `header { flex-wrap: wrap; padding-block: 0.875rem; border-bottom: 1px solid var(--border-main); }` áp dụng lên cả `<header class="mc-settings__head">` bên trong `#mc-chart-settings`, khiến khối tiêu đề/mô tả dài đẩy nút đóng `.mc-settings__close` xuống dòng dưới.
+- **Thay đổi:**
+  - `src/trading_bot/static/pages/chart.css`: đặt `flex-wrap: nowrap`, `.mc-settings__head > div { min-width: 0; flex: 1 1 auto; }` và ghim `.mc-settings__close` ở góc phải trên cùng (`margin-left: auto`, kích thước `40px × 40px`) với nền/viền/màu chữ tương phản cao (`var(--text-main)` trên `var(--bg-surface-subtle)`, viền `var(--border-main)`), giữ nền drawer đặc `var(--bg-base)`.
+  - `src/trading_bot/static/admin.css`: thêm token `--bg-surface-hover` và `--info-hover` cho cả Light/Dark mode; nâng tương phản Dark mode (`--bg-surface-subtle: #212b3d`, `--bg-surface-hover: #2b384e`, `--text-muted: #a3b3c6`, `--border-main: #334155`, `--border-subtle: #263245`, `--primary: #3b82f6`, `--primary-hover: #60a5fa`); đồng bộ `.btn-secondary:hover`, `a:hover`, và nút đóng `.glass-dialog__close`.
+  - `tests/e2e/test_admin_market_chart_playwright.py`: bổ sung assertion bounding box kiểm tra `[data-chart-settings-close]` nằm ở góc phải cùng hàng tiêu đề `#mc-settings-title`.
+- **Kiểm chứng:** `pytest tests/unit/test_dark_mode_theme_sync.py tests/unit/test_admin_bot_pages_ui_kit.py tests/e2e/test_admin_market_chart_playwright.py -v` → **14 passed in 46.41s, 0 skipped**; `ruff format --check` và `ruff check` sạch lỗi.
+
+
 ## 2026-12-12 — Revamp giao diện `/admin/bots` & `/admin/bots/{id}`: lọc trạng thái, Hero bar & cụm KPI trọng tâm
 
 - **Thay đổi:**
