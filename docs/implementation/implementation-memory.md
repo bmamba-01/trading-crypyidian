@@ -8605,3 +8605,18 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - `uv run ruff format --check` và `uv run ruff check`: đạt.
   - `uv run pytest tests/unit/test_admin_market_chart.py tests/unit/test_bot_reporting.py tests/unit/test_admin_all_pages_param_matrix.py tests/e2e/test_admin_market_chart_playwright.py -q`: **126 passed in 48.54s** (0 skipped).
   - Khởi động lại `crypidian-review-admin-web-1`: `http://127.0.0.1:8000/health/live` trả HTTP **200**.
+
+### 2026-12-13 — Mở rộng tối ưu song song hóa `asyncio.gather` cho toàn bộ các trang Admin nhiều truy vấn
+
+- **Thay đổi đã triển khai:**
+  - `src/trading_bot/admin/web_router.py`: gom các truy vấn độc lập vào `asyncio.gather` cho:
+    - `dashboard` (`list_bots`, `operations.list_bots`, `workspace_status`, `issue_csrf_token`).
+    - `bot_list` (`list_bots`, `operations.list_bots`).
+    - `bot_detail` (`_ai_proposals`, `bot_status`, `issue_csrf_token`, `telegram_signal_subscription_service.get_state`, `_get_bot_trading_data`, `_load_bot_drawdown_breaker`, `get_latest_signal`, `_root_universe`).
+    - `economic_calendar_page` (`list_between`, `list_macro_calendar`, `issue_csrf_token`).
+  - `src/trading_bot/admin/learning_model_registry_page_router.py`: gom `count_entries` (all & evaluated), `get_active_pointer` và `issue_csrf_token` vào `asyncio.gather`.
+  - `src/trading_bot/admin/learning_training_page_router.py`: gom `list_eligible_folds`, `list_jobs` và `issue_csrf_token` vào `asyncio.gather`.
+- **Kiểm chứng:**
+  - `uv run ruff format --check` và `uv run ruff check`: đạt.
+  - `uv run pytest tests/unit/test_admin_all_pages_param_matrix.py tests/unit/test_admin_web_views.py tests/unit/test_admin_bot_pages_ui_kit.py tests/unit/test_admin_market_chart.py tests/unit/test_ck10_economic_calendar.py tests/e2e/test_admin_dashboard_playwright.py tests/e2e/test_wp06_learning_registry_scoring_playwright.py -q`: **83 passed in 47.03s** (0 skipped).
+  - Khởi động lại `crypidian-review-admin-web-1`: `http://127.0.0.1:8000/health/live` trả HTTP **200**.

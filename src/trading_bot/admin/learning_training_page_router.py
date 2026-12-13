@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -51,9 +52,11 @@ async def learning_training_admin_page(
     response.headers["Cache-Control"] = "no-store"
     try:
         facade = _facade(request, identity)
-        folds = await facade.list_eligible_folds()
-        jobs = await facade.list_jobs()
-        csrf_token = await _auth_service(request).issue_csrf_token(read_session_cookie(request))
+        folds, jobs, csrf_token = await asyncio.gather(
+            facade.list_eligible_folds(),
+            facade.list_jobs(),
+            _auth_service(request).issue_csrf_token(read_session_cookie(request)),
+        )
     except HTTPException:
         raise
     except (PermissionError, LookupError, ValueError) as error:

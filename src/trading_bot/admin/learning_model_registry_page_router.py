@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Annotated
 from uuid import UUID
 
@@ -67,15 +68,18 @@ async def learning_model_registry_page(
     try:
         facade = _facade(request, identity, Permission.LEARNING_MODEL_READ)
         page_size = 20
-        total_count = await facade.count_entries()
-        pending_count = await facade.count_entries(state=LearningModelRegistryState.EVALUATED)
+        total_count, pending_count, pointer, csrf_token = await asyncio.gather(
+            facade.count_entries(),
+            facade.count_entries(state=LearningModelRegistryState.EVALUATED),
+            facade.get_active_pointer(),
+            _auth_service(request).issue_csrf_token(read_session_cookie(request)),
+        )
         page_count = max(1, (total_count + page_size - 1) // page_size)
         page = min(page, page_count)
         entries = await facade.list_entries_page(
             offset=(page - 1) * page_size,
             limit=page_size,
         )
-        pointer = await facade.get_active_pointer()
         recent_events = await facade.list_events_for_entries(
             tuple(entry.id for entry in entries),
             per_entry_limit=20,
@@ -100,7 +104,6 @@ async def learning_model_registry_page(
             )
             for entry in entries
         }
-        csrf_token = await _auth_service(request).issue_csrf_token(read_session_cookie(request))
     except HTTPException:
         raise
     except (PermissionError, LookupError, ValueError) as error:

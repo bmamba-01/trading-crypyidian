@@ -1459,15 +1459,20 @@ async def dashboard(
     response.headers["Cache-Control"] = "no-store"
     principal = identity.principal
     try:
-        bots = await _admin_service(request).list_bots(principal)
         operations = _operations(request, identity)
-        runtime = [_runtime_dict(item) for item in await operations.list_bots()]
-        workspace = (
-            _runtime_dict(await operations.workspace_status())
-            if hasattr(operations, "workspace_status")
-            else {"kill_state": "ACTIVE", "revision": 1}
+
+        async def _workspace_status() -> dict[str, Any]:
+            if hasattr(operations, "workspace_status"):
+                return _runtime_dict(await operations.workspace_status())
+            return {"kill_state": "ACTIVE", "revision": 1}
+
+        bots, runtime_raw, workspace, csrf_token = await asyncio.gather(
+            _admin_service(request).list_bots(principal),
+            operations.list_bots(),
+            _workspace_status(),
+            _auth_service(request).issue_csrf_token(read_session_cookie(request)),
         )
-        csrf_token = await _auth_service(request).issue_csrf_token(read_session_cookie(request))
+        runtime = [_runtime_dict(item) for item in runtime_raw]
     except BotAdminError as error:
         raise HTTPException(status_code=error.status_code, detail=error.message) from error
     runtime_by_id = {str(item["id"]): item for item in runtime}
@@ -2053,8 +2058,11 @@ async def bot_list(
     """Danh sách bot đã được BotConfigAdminService lọc theo workspace/grant."""
     response.headers["Cache-Control"] = "no-store"
     try:
-        bots = await _admin_service(request).list_bots(identity.principal)
-        runtime = [_runtime_dict(item) for item in await _operations(request, identity).list_bots()]
+        bots, runtime_raw = await asyncio.gather(
+            _admin_service(request).list_bots(identity.principal),
+            _operations(request, identity).list_bots(),
+        )
+        runtime = [_runtime_dict(item) for item in runtime_raw]
     except BotAdminError as error:
         raise HTTPException(status_code=error.status_code, detail=error.message) from error
     runtime_by_id = {str(item["id"]): item for item in runtime}
@@ -2794,15 +2802,45 @@ async def bot_detail(
     response.headers["Cache-Control"] = "no-store"
     try:
         bot = await _admin_service(request).get_bot(identity.principal, bot_id=bot_id)
-        ai_proposals = await _ai_proposals(request, identity, bot_id)
-        runtime = _runtime_dict(await _operations(request, identity).bot_status(bot_id))
-        csrf_token = await _auth_service(request).issue_csrf_token(read_session_cookie(request))
         signal_service = getattr(request.app.state, "telegram_signal_subscription_service", None)
-        signal_state = (
-            await signal_service.get_state(identity.principal, bot_id=bot_id)
-            if signal_service is not None
-            else None
+
+        async def _load_signal_state() -> Any:
+            if signal_service is None:
+                return None
+            return await signal_service.get_state(identity.principal, bot_id=bot_id)
+
+        reporting = getattr(request.app.state, "bot_reporting_service", None)
+        signal_loader = getattr(reporting, "get_latest_signal", None)
+
+        async def _load_latest_signal() -> dict[str, Any] | None:
+            if reporting is None or not inspect.iscoroutinefunction(signal_loader):
+                return None
+            try:
+                loaded = await signal_loader(identity.principal, bot_id=bot_id)
+                return dict(loaded) if isinstance(loaded, Mapping) else {}
+            except BotReportError, HTTPException, SQLAlchemyError, ValueError:
+                return None
+
+        (
+            ai_proposals,
+            runtime_raw,
+            csrf_token,
+            signal_state,
+            trading_data,
+            drawdown_breaker,
+            signal_view,
+            root_universe,
+        ) = await asyncio.gather(
+            _ai_proposals(request, identity, bot_id),
+            _operations(request, identity).bot_status(bot_id),
+            _auth_service(request).issue_csrf_token(read_session_cookie(request)),
+            _load_signal_state(),
+            _get_bot_trading_data(request, identity.principal, bot_id),
+            _load_bot_drawdown_breaker(request, identity.principal, bot_id, bot),
+            _load_latest_signal(),
+            _root_universe(request, identity.principal),
         )
+        runtime = _runtime_dict(runtime_raw)
     except BotAdminError as error:
         raise HTTPException(status_code=error.status_code, detail=error.message) from error
     except BotRuntimeControlError as error:
@@ -2815,16 +2853,9 @@ async def bot_detail(
         raise HTTPException(status_code=404, detail=str(error)) from error
 
     bot_view = _bot_view(bot, runtime)
-    trading_data = await _get_bot_trading_data(request, identity.principal, bot_id)
-    drawdown_breaker = await _load_bot_drawdown_breaker(request, identity.principal, bot_id, bot)
     decision_insights: dict[str, Any] = {"narrative": [], "missing_vi": None}
-    reporting = getattr(request.app.state, "bot_reporting_service", None)
-    signal_loader = getattr(reporting, "get_latest_signal", None)
-    if reporting is not None and inspect.iscoroutinefunction(signal_loader):
+    if signal_view is not None:
         try:
-            signal_view = await signal_loader(identity.principal, bot_id=bot_id)
-            if not isinstance(signal_view, Mapping):
-                signal_view = {}
             latest_dec = signal_view.get("latest_decision")
             latest_card = signal_view.get("card")
             from trading_bot.domain.strategy.setup_progress import (
@@ -2844,14 +2875,13 @@ async def bot_detail(
                 "narrative": decision_narrative(latest_dec, setup=setup_view, card=latest_card),
                 "missing_vi": format_setup_missing_vi(setup_view) if setup_view else None,
             }
-        except BotReportError, HTTPException, SQLAlchemyError, ValueError:
+        except ValueError:
             decision_insights = {"narrative": [], "missing_vi": None}
 
     templates = _templates(request)
     versions = bot.get("versions", [])
     published = next((item for item in versions if item.get("status") == "PUBLISHED"), None)
     draft = next((item for item in versions if item.get("status") == "DRAFT"), None)
-    root_universe = await _root_universe(request, identity.principal)
     current_overlay = dict((draft or published or {}).get("overlay") or {})
     exit_review = _exit_review(draft, published, ai_proposals)
     published_release_ids: tuple[str, ...] | None = None
@@ -5533,24 +5563,29 @@ async def economic_calendar_page(
             raise HTTPException(status_code=422, detail="edit phải là UUID hợp lệ.") from error
     now = datetime.now(UTC)
     cal_service = _calendar_service(request)
-    try:
-        events = await cal_service.list_between(
-            identity.principal, start=now - timedelta(days=7), end=now + timedelta(days=30)
+    macro_loader = getattr(cal_service, "list_macro_calendar", None)
+
+    async def _load_macro() -> dict[str, Any]:
+        if not inspect.iscoroutinefunction(macro_loader):
+            return {"sources": [], "events": []}
+        raw_macro = await macro_loader(
+            identity.principal,
+            start=now - timedelta(days=7),
+            end=now + timedelta(days=90),
+            as_of=now,
         )
-        macro_calendar: dict[str, Any] = {"sources": [], "events": []}
-        macro_loader = getattr(cal_service, "list_macro_calendar", None)
-        if inspect.iscoroutinefunction(macro_loader):
-            raw_macro = await macro_loader(
-                identity.principal,
-                start=now - timedelta(days=7),
-                end=now + timedelta(days=90),
-                as_of=now,
-            )
-            if isinstance(raw_macro, Mapping):
-                macro_calendar = dict(raw_macro)
+        return dict(raw_macro) if isinstance(raw_macro, Mapping) else {"sources": [], "events": []}
+
+    try:
+        events, macro_calendar, csrf_token = await asyncio.gather(
+            cal_service.list_between(
+                identity.principal, start=now - timedelta(days=7), end=now + timedelta(days=30)
+            ),
+            _load_macro(),
+            _auth_service(request).issue_csrf_token(read_session_cookie(request)),
+        )
     except EconomicCalendarError as error:
         raise _calendar_http_error(error) from error
-    csrf_token = await _auth_service(request).issue_csrf_token(read_session_cookie(request))
     editing = (
         next((event for event in events if event["id"] == str(parsed_edit)), None)
         if parsed_edit
