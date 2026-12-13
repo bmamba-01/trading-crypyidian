@@ -2,6 +2,14 @@
 
 Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗi vòng phải đọc toàn bộ phần liên quan; sau vòng phải ghi nhật ký, rồi đọc lại mục vừa ghi để xác minh. Lưu quyết định, lỗi và bài học có ích cho vòng sau; không ghi secret, credential, dữ liệu cá nhân hoặc thông tin tài khoản sàn.
 
+## 2026-12-13 — Tối ưu vùng đầu trang `/admin/chart` để thấy trọn biểu đồ ngay khi mở
+
+- **Thay đổi:**
+  - `src/trading_bot/templates/admin/market_chart.html`: gom thông báo stream (`.mc-live__notices`) vào `<details class="mc-live__notices-details">` khi có dữ liệu; gộp `#mc-legend`, `.mc-controls` và `.mc-draw-tools` vào chung một thanh `.mc-action-bar` gọn gàng.
+  - `src/trading_bot/static/pages/chart.css`: thu gọn padding/spacing của `.mc-page`, `.mc-live`, `.mc-toolbar`, `.mc-chart-card`; giữ `.mc-live__sub` 1 dòng cắt gọn; biến `.mc-draw-tools[open] .mc-draw-toolbar` và `.mc-shortcuts[open] ul` thành popover nổi trên desktop để không đẩy bố cục; chỉnh `.mc-canvas` thành `clamp(440px, calc(100dvh - 300px), 620px)` để biểu đồ vừa khít viewport đầu tiên; giữ `min-height: 40px` cho `.mc-timeframe`/toolbar trên desktop và `44px` trên mobile.
+- **Kiểm chứng:** `pytest tests/unit/test_admin_market_chart.py tests/e2e/test_admin_market_chart_playwright.py tests/unit/test_dark_mode_theme_sync.py -v` → **36 passed in 50.10s, 0 skipped**; đã kiểm tra trực quan ảnh chụp Playwright `admin-filter-density-compact.png`, `sig7-market-chart-desktop-dark.png`, `sig7-market-chart-mobile-dark.png`.
+
+
 ## 2026-12-13 — Sửa vị trí nút đóng hộp thoại & căn chỉnh base color UX (Dark/Light Mode)
 
 - **Nguyên nhân nút đóng bị rớt dòng:** `admin.css` định nghĩa rule toàn cục `header { flex-wrap: wrap; padding-block: 0.875rem; border-bottom: 1px solid var(--border-main); }` áp dụng lên cả `<header class="mc-settings__head">` bên trong `#mc-chart-settings`, khiến khối tiêu đề/mô tả dài đẩy nút đóng `.mc-settings__close` xuống dòng dưới.
