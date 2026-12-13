@@ -44,7 +44,12 @@ def test_bot_list_renders_scoped_summary_table_and_page_stylesheet() -> None:
     assert f'data-dialog-open="bot-detail-{BOT_ID}"' in html
     assert f'<dialog id="bot-detail-{BOT_ID}"' in html
     assert "data-bot-status-filter" in html
+    assert 'data-bot-filter="all"' in html
     assert 'data-bot-filter="ENABLED"' in html
+    assert 'data-bot-filter="READY"' in html
+    assert 'data-bot-filter="ENTRY_ALLOWED"' in html
+    assert "bot-filter-bar" not in html
+    assert '<script src="/static/bots-filter.js" defer></script>' in html
     assert 'data-bot-status="ENABLED"' in html
     assert 'class="bot-table__row is-enabled"' in html
     assert 'href="/admin/bots/new"' in html

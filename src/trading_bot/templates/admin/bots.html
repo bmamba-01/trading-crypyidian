@@ -18,37 +18,30 @@
     {% if "owner" in identity.principal.roles %}<a href="/admin/bots/new" class="btn btn-primary bot-list-head__cta"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg>Tạo bot mô phỏng</a>{% endif %}
   </div>
 
-  <section class="bot-kpi" aria-label="Tóm tắt danh sách bot">
-    <div class="bot-kpi-grid bot-kpi-grid--4">
-      <div class="kpi-card kpi-card--h">
+  <section class="bot-kpi" aria-label="Tóm tắt và lọc danh sách bot">
+    <div class="bot-kpi-grid bot-kpi-grid--4" role="group" aria-label="Lọc danh sách bot theo trạng thái" data-bot-status-filter>
+      <button type="button" class="kpi-card kpi-card--h bot-kpi-filter is-active" data-bot-filter="all" aria-pressed="true">
         <span class="kpi-icon kpi-icon--blue" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24" focusable="false"><rect x="4" y="8" width="16" height="12" rx="2"/><path d="M12 8V4M9 17h6"/></svg></span>
         <div class="kpi-body"><span class="kpi-value" id="bots-total">{{ bots | length }}</span><span class="kpi-label">Tổng số bot</span></div>
-      </div>
-      <div class="kpi-card kpi-card--h">
+      </button>
+      <button type="button" class="kpi-card kpi-card--h bot-kpi-filter" data-bot-filter="ENABLED" aria-pressed="false">
         <span class="kpi-icon kpi-icon--green" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24" focusable="false"><path d="M12 2v10M5.6 5.6a9 9 0 1 0 12.8 0"/></svg></span>
         <div class="kpi-body"><span class="kpi-value" id="bots-enabled">{{ enabled_count }}</span><span class="kpi-label">Đang bật</span></div>
-      </div>
-      <div class="kpi-card kpi-card--h">
+      </button>
+      <button type="button" class="kpi-card kpi-card--h bot-kpi-filter" data-bot-filter="READY" aria-pressed="false">
         <span class="kpi-icon kpi-icon--violet" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24" focusable="false"><path d="M20 6 9 17l-5-5"/></svg></span>
         <div class="kpi-body"><span class="kpi-value" id="bots-ready">{{ ready_count }}</span><span class="kpi-label">Sẵn sàng</span></div>
-      </div>
-      <div class="kpi-card kpi-card--h">
+      </button>
+      <button type="button" class="kpi-card kpi-card--h bot-kpi-filter" data-bot-filter="ENTRY_ALLOWED" aria-pressed="false">
         <span class="kpi-icon kpi-icon--amber" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24" focusable="false"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
         <div class="kpi-body"><span class="kpi-value" id="bots-entry-allowed">{{ entry_count }}</span><span class="kpi-label">Cho phép vào lệnh</span></div>
-      </div>
+      </button>
     </div>
   </section>
 
   {% if bots %}
   <section class="glass-card bot-list-card" aria-labelledby="bot-list-heading">
-    <div class="bot-list-bar">
-      <h2 id="bot-list-heading" class="visually-hidden">Danh sách bot</h2>
-      <div class="bot-filter-bar" role="group" aria-label="Lọc theo trạng thái bot" data-bot-status-filter>
-        <button type="button" class="bot-filter-chip is-active" data-bot-filter="all" aria-pressed="true">Tất cả <span class="bot-filter-chip__count">{{ bots | length }}</span></button>
-        <button type="button" class="bot-filter-chip" data-bot-filter="ENABLED" aria-pressed="false">Đang bật <span class="bot-filter-chip__count">{{ bots | selectattr("status", "equalto", "ENABLED") | list | length }}</span></button>
-        <button type="button" class="bot-filter-chip" data-bot-filter="DISABLED" aria-pressed="false">Đã tắt <span class="bot-filter-chip__count">{{ bots | rejectattr("status", "equalto", "ENABLED") | list | length }}</span></button>
-      </div>
-    </div>
+    <h2 id="bot-list-heading" class="visually-hidden">Danh sách bot</h2>
     <div class="bot-table-wrap">
       <table class="bot-table bot-table--list bot-list" aria-label="Bảng danh sách bot">
         <thead>
@@ -64,7 +57,7 @@
         </thead>
         <tbody>
           {% for bot in bots %}
-          <tr class="bot-table__row {{ 'is-enabled' if bot.status == 'ENABLED' else '' }}" data-bot-id="{{ bot.id }}" data-bot-status="{{ bot.status }}">
+          <tr class="bot-table__row {{ 'is-enabled' if bot.status in ['ENABLED', 'ACTIVE', 'RUNNING'] else '' }}" data-bot-id="{{ bot.id }}" data-bot-status="{{ bot.status }}" data-bot-readiness="{{ bot.readiness }}" data-bot-entry-allowed="{{ 'true' if bot.entry_allowed else 'false' }}">
             <td data-label="Bot" class="bot-table__lead">
               <span class="bot-name-cell"><a href="/admin/bots/{{ bot.id }}" class="bot-link">{{ bot.name }}</a><code class="trade-id" title="{{ bot.id }}">{{ bot.id[:8] }}…</code></span>
             </td>
@@ -111,28 +104,6 @@
   {% endif %}
 </div>
 {% if bots %}
-<script>
-(() => {
-  const bar = document.querySelector("[data-bot-status-filter]");
-  if (!bar) return;
-  const chips = Array.from(bar.querySelectorAll("[data-bot-filter]"));
-  const rows = Array.from(document.querySelectorAll(".bot-table--list tbody tr[data-bot-status]"));
-  for (const chip of chips) {
-    chip.addEventListener("click", () => {
-      const target = chip.dataset.botFilter || "all";
-      for (const btn of chips) {
-        const active = btn === chip;
-        btn.classList.toggle("is-active", active);
-        btn.setAttribute("aria-pressed", active ? "true" : "false");
-      }
-      for (const row of rows) {
-        const status = row.dataset.botStatus || "";
-        const show = target === "all" || (target === "ENABLED" ? status === "ENABLED" : status !== "ENABLED");
-        row.hidden = !show;
-      }
-    });
-  }
-})();
-</script>
+<script src="/static/bots-filter.js" defer></script>
 {% endif %}
 {% endblock %}

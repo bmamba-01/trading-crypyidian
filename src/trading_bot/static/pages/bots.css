@@ -166,6 +166,25 @@
   padding: 0.6rem 0.8rem;
   border-radius: 0.8rem;
 }
+.bot-page button.bot-kpi-filter {
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease;
+}
+.bot-page button.bot-kpi-filter:hover {
+  border-color: color-mix(in srgb, var(--accent-primary, #3b82f6) 55%, var(--border-subtle));
+  background: color-mix(in srgb, var(--accent-primary, #3b82f6) 6%, var(--bg-surface));
+}
+.bot-page button.bot-kpi-filter.is-active {
+  border-color: var(--accent-primary, #3b82f6);
+  background: color-mix(in srgb, var(--accent-primary, #3b82f6) 11%, var(--bg-surface));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-primary, #3b82f6) 35%, transparent);
+}
+.bot-page button.bot-kpi-filter:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
 .bot-page .kpi-card--h .kpi-body { flex-direction: column; align-items: flex-start; gap: 0; }
 .bot-page .kpi-card--h .kpi-value {
   display: inline-flex;

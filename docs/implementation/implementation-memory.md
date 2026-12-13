@@ -8533,3 +8533,16 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - `node --check src/trading_bot/static/market-chart.js`: đạt.
   - `uv run pytest tests/e2e/test_admin_market_chart_playwright.py tests/unit/test_admin_market_chart.py -q`: **34 passed in 50.15s** (0 skipped).
   - Khởi động lại `crypidian-review-admin-web-1`: `http://127.0.0.1:8000/health/live` trả HTTP **200**.
+
+### 2026-12-13 — Gộp bộ lọc danh sách bot vào 4 KPI box trên `/admin/bots` (bỏ thanh tab trùng lặp)
+
+- **Triệu chứng & Nguyên nhân gốc:** Trang `/admin/bots` vừa hiển thị 4 KPI box (`Tổng số bot`, `Đang bật`, `Sẵn sàng`, `Cho phép vào lệnh`) vừa có thêm dãy tab lọc bên dưới (`Tất cả | Đang bật | Đã tắt`) gây trùng lặp; đồng thời `bots.html` có `<script>` inline vi phạm CSP `script-src 'self'`.
+- **Thay đổi đã triển khai:**
+  - `src/trading_bot/templates/admin/bots.html` & `src/trading_bot/static/bots-filter.js`: bỏ `.bot-list-bar` / `.bot-filter-bar`, chuyển 4 KPI card thành `<button type="button" class="... bot-kpi-filter">` với `data-bot-filter` tương ứng (`all`, `ENABLED`, `READY`, `ENTRY_ALLOWED`), hỗ trợ click lại box đang bật để quay về `all`, và tách toàn bộ JS ra `/static/bots-filter.js` (không còn inline script).
+  - `src/trading_bot/static/pages/bots.css`: thêm style hover, focus-visible và active border/background cho `button.bot-kpi-filter`.
+  - `tests/unit/test_admin_bot_pages_ui_kit.py`: cập nhật kiểm tra 4 KPI filter button và `<script src="/static/bots-filter.js" defer>`.
+- **Kiểm chứng:**
+  - `node --check src/trading_bot/static/bots-filter.js`, `uv run ruff format --check`, `uv run ruff check`: đạt.
+  - `uv run pytest tests/unit/test_admin_bot_pages_ui_kit.py tests/unit/test_admin_all_pages_param_matrix.py tests/unit/test_admin_web_views.py -q -k "bot"`: **18 passed, 29 deselected in 5.66s**.
+  - `test_bot_pages_ui_kit_responsive_light_dark` trong `tests/e2e/test_admin_trading_revamp_playwright.py`: phần `/admin/bots` qua hết light/dark 360→2000px và không còn vi phạm CSP; test chỉ dừng ở trang `bot_detail` do lỗi tiền tồn tại `MockRevampReportingService` thiếu `get_latest_signal`.
+  - Khởi động lại `crypidian-review-admin-web-1`: `http://127.0.0.1:8000/health/live` trả HTTP **200**.
