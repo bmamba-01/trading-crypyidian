@@ -646,6 +646,12 @@ def test_market_chart_renders_overlays_polls_and_is_responsive(server_url: str) 
         expect(settings_dialog).to_be_visible()
         expect(settings_button).to_have_attribute("aria-expanded", "true")
         expect(page.locator("[data-chart-settings-close]")).to_be_focused()
+        title_box = page.locator("#mc-settings-title").bounding_box()
+        close_box = page.locator("[data-chart-settings-close]").bounding_box()
+        assert title_box is not None
+        assert close_box is not None
+        assert close_box["x"] > title_box["x"] + title_box["width"] - 1
+        assert close_box["y"] <= title_box["y"] + 8
         panel_background = page.locator("[data-chart-settings]").evaluate(
             "dialog => getComputedStyle(dialog).backgroundColor"
         )
