@@ -8480,3 +8480,14 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - `uv run ruff format --check` và `uv run ruff check` trên các file Python đã sửa: đạt.
   - `uv run pytest tests/unit/test_ck10_economic_calendar.py tests/unit/test_ai4_macro_calendar.py tests/unit/test_admin_market_chart.py tests/unit/test_admin_all_pages_param_matrix.py tests/e2e/test_ck10_economic_calendar_playwright.py -q`: **46 passed in 8.92s** (0 skipped).
   - Khởi động lại `admin-web` và `ingestion-worker` trong `crypidian-review`: `ingestion-worker` đã tải mới từ cả 3 nguồn (`BEA_RELEASE_SCHEDULE`: 198, `FED_FOMC_CALENDAR`: 56, `OMB_PFEI_SCHEDULE`: 96 mốc); `list_macro_calendar` trả về **30** sự kiện trong cửa sổ `[−7d, +90d]`; `/health/live` trả HTTP **200**.
+
+### 2026-12-13 — Nâng cấp nhận diện box Collapsible toàn hệ thống Admin theo chuẩn UI/UX Pro Max
+
+- **Triệu chứng & Nguyên nhân gốc:** Box `Chọn bot theo dõi` (`.live-mon__picker` trong `live.html`) dùng `<details>` kết hợp `display: flex` trên `<summary>` làm mất marker mở/đóng mặc định và không dùng `.admin-disclosure`, khiến giao diện trông giống hệt `glass-card` tĩnh. Ngoài ra các `.admin-disclosure` khác chỉ dùng mũi tên CSS `0.45rem` mờ nhạt.
+- **Thay đổi đã triển khai:**
+  - `src/trading_bot/static/pages/admin-density.css`: chuẩn hóa thiết kế **Left Accent Bar + Pill "Mở rộng ▾ / Thu gọn ▴"** cho tất cả nhóm collapsible dùng chung (`.admin-disclosure`, `details.lx-details`, `.report-advanced-filters`, `.report-raw`, `.chart-event-list`, `.account-perms-details`): viền nhấn trái `3px`, nền hover tương tác nhẹ, pill trạng thái ở góc phải đổi chữ/màu khi `[open]`, đường kẻ phân tách Header–Body khi mở, touch-target `>= 44px` trên mobile và `prefers-reduced-motion`.
+  - `src/trading_bot/static/pages/learning.css`: bỏ CSS chevron cũ của `details.lx-details` để kế thừa chuẩn chung từ `admin-density.css`.
+  - `src/trading_bot/static/admin.css` & `src/trading_bot/templates/admin/live.html`: gắn class `admin-disclosure` cho `.live-mon__picker` và bỏ rule ghi đè `summary`.
+- **Kiểm chứng:**
+  - `uv run pytest tests/e2e/test_admin_live_monitor_playwright.py tests/e2e/test_cry371_reports_filters_playwright.py tests/e2e/test_wp06_learning_registry_scoring_playwright.py tests/e2e/test_wp06_learning_pipeline_pages_playwright.py tests/unit/test_admin_web_views.py tests/unit/test_admin_all_pages_param_matrix.py -q`: **49 passed in 194.36s** (0 skipped).
+  - Khởi động lại `crypidian-review-admin-web-1`: `http://127.0.0.1:8000/health/live` trả HTTP **200**.

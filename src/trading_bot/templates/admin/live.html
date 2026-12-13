@@ -24,7 +24,7 @@
     </div>
   </div>
 
-  <details class="live-mon__picker"{% if not selected %} open{% endif %}>
+  <details class="live-mon__picker admin-disclosure"{% if not selected %} open{% endif %}>
     <summary>Chọn bot theo dõi ({{ selected | length }}/{{ bots | length }})</summary>
     <form method="get" action="/admin/live" class="live-mon__picker-form admin-filter admin-filter--selection">
       <fieldset>
