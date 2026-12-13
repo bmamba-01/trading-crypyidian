@@ -428,8 +428,9 @@
   </div>
 </section>
 
-<!-- Vận hành: luôn hiển thị (không đặt trong tab) để thao tác nhanh sau khi trang tải lại. -->
+<!-- Vận hành: luôn hiển thị (không đặt trong tab) để thao tác nhanh sau khi trang tải lại; 2 cột cân bằng tránh khoảng trống dọc. -->
 <div class="bot-ops-grid">
+  <div class="bot-ops-col">
   <section class="bot-section-card bot-ops-card" aria-labelledby="bot-control-heading">
     <h2 id="bot-control-heading" class="bot-section-title">{{ ico("power") }}Điều khiển bot</h2>
     <p class="bot-card-help">Mỗi thao tác cần lý do và được ghi nhật ký kiểm toán. Chỉ ảnh hưởng tài khoản PAPER của bot này.</p>
@@ -689,7 +690,9 @@
       <p class="bot-empty">Chưa có đề xuất AI nào được backtest cho bot này.</p>
     {% endif %}
   </section>
+  </div>
 
+  <div class="bot-ops-col">
   <section class="bot-section-card bot-ops-card" aria-label="Cấu hình chiến lược" id="bot-config">
     <h2 class="bot-section-title">{{ ico("config") }}Bản nháp cấu hình</h2>
     {% if draft_validation == "valid" %}
@@ -808,6 +811,7 @@
       </form>
     </details>
   </section>
+  </div>
 </div>
 </div>
 

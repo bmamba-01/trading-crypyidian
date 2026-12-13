@@ -1,5 +1,7 @@
 # Project plan và trạng thái triển khai
 
+**13/12/2026 — Cân bằng lưới vận hành `/admin/bots/{id}`:** Chuyển `.bot-ops-grid` từ grid 3 cột rời rạc sang 2 cột `.bot-ops-col` cân bằng (`Điều khiển`/`Tường thuật`/`Telegram`/`Đề xuất AI` | `Bản nháp cấu hình`), loại bỏ khoảng trống dọc lớn. Unit **37 passed / 0 skipped**; đã xác nhận Playwright + ảnh chụp desktop `1440px` & mobile `390px`. Chi tiết [implementation memory](./implementation-memory.md).
+
 **13/12/2026 — Tối ưu above-the-fold `/admin/chart`:** Thu gọn dải ticker `#mc-live-strip` (ẩn notice vào `<details>`), giảm chiều cao `.mc-toolbar`, gộp OHLC + `.mc-controls` + `.mc-draw-tools` vào cùng 1 hàng `.mc-action-bar` (popover nổi trên desktop) và chỉnh `.mc-canvas` `clamp(440px, calc(100dvh - 300px), 620px)`. Unit + Playwright E2E + dark-mode **36 passed / 0 skipped**; đã kiểm tra ảnh chụp desktop & mobile. Chi tiết [implementation memory](./implementation-memory.md).
 
 **13/12/2026 — Sửa nút đóng hộp thoại & căn chỉnh base color UX:** Ghim `.mc-settings__close` lên góc phải trên cùng (`flex-wrap: nowrap`), tăng tương phản nút đóng toàn cục (`.glass-dialog__close`, `.mc-settings__close`), và tinh chỉnh token màu nền/viền/hover (`--bg-surface-subtle`, `--bg-surface-hover`, `--border-main`, `--text-muted`, `--primary`, `--info-hover`) cho Dark/Light mode. Unit + Playwright E2E **14 passed / 0 skipped**; `ruff` sạch lỗi. Chi tiết [implementation memory](./implementation-memory.md).

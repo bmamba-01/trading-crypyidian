@@ -367,15 +367,20 @@
   .bot-page .btn-ingest-ai { white-space: normal; text-align: left; }
 }
 
-/* Vận hành: điều khiển | Telegram | cấu hình. */
+/* Vận hành: 2 cột cân bằng (Điều khiển/Tường thuật/Cấu hình | Telegram/Đề xuất AI) để không bị khoảng trống dọc. */
 .bot-page .bot-ops-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 0.75rem;
   align-items: start;
 }
-@media (min-width: 900px) { .bot-page .bot-ops-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (min-width: 1400px) { .bot-page .bot-ops-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.bot-page .bot-ops-col {
+  display: grid;
+  gap: 0.75rem;
+  align-content: start;
+  min-width: 0;
+}
+@media (min-width: 960px) { .bot-page .bot-ops-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .bot-page .bot-ops-card { min-width: 0; }
 .bot-page .bot-action-form {
   display: grid;
