@@ -190,6 +190,13 @@
       <span>Stream <strong data-sb-stream aria-live="off" title="Chưa có heartbeat">—</strong></span>
       <span>Khoảng trống ingest <strong data-sb-gaps>{{ ds.open_gaps if ds else "—" }}</strong></span>
       <span>Lớp bật <strong data-sb-layers>—</strong></span>
+      {% set sm = chart_payload.signal_metrics if chart_payload and chart_payload.signal_metrics else none %}
+      {% if sm %}
+      <span>RSI 14 <strong class="mc-bias mc-bias--{{ sm.rsi_14.bias }}" title="{{ sm.rsi_14.label }}">{{ sm.rsi_14.value | number2_vi if sm.rsi_14.value is not none else "—" }} · {{ sm.rsi_14.label }}</strong></span>
+      <span>MACD Hist <strong class="mc-bias mc-bias--{{ sm.macd_hist.bias }}" title="{{ sm.macd_hist.label }}">{{ sm.macd_hist.value if sm.macd_hist.value is not none else "—" }} · {{ sm.macd_hist.label }}</strong></span>
+      <span>Xu hướng EMA <strong class="mc-bias mc-bias--{{ sm.ema_trend.bias }}">{{ sm.ema_trend.label }}</strong></span>
+      <span>Điểm coin <strong class="mc-bias mc-bias--{{ sm.consensus.bias }}">{{ sm.consensus.label }}</strong></span>
+      {% endif %}
       <button type="button" class="btn btn-secondary mc-control" data-validate>Kiểm dữ liệu</button>
     </div>
     <div class="mc-validate" data-validate-result hidden aria-live="polite"></div>

@@ -1136,3 +1136,50 @@ def test_ck10_timeline_api_r_distribution_by_setup_and_h06_source() -> None:
         ).status_code
         == 422
     )
+
+
+def test_chart_defaults_to_active_bot_and_open_position_symbol() -> None:
+    """Mặc định ưu tiên bot đang chạy, coin đang mở lệnh và hiển thị 3 chỉ số mua/bán."""
+    paused_bot = uuid4()
+    active_bot = BOT_ID
+    reporting = _Reporting(_bars(200, start=START, step=timedelta(minutes=5)))
+    reporting.series = {"BTCUSDT": ["5m", "1h"], "ETHUSDT": ["5m", "1h"]}
+
+    async def _list_open_position_symbols(principal: Principal, *, bot_id: UUID) -> list[str]:
+        del principal
+        return ["ETHUSDT"] if bot_id == active_bot else []
+
+    reporting.list_open_position_symbols = _list_open_position_symbols  # type: ignore[attr-defined]
+    client = _client(reporting)
+
+    async def _list_bots(principal: Principal) -> list[dict[str, object]]:
+        del principal
+        return [
+            {
+                "id": paused_bot,
+                "name": "Paused Bot",
+                "status": "PAUSED",
+                "symbol": "BTCUSDT",
+                "account": {"mode": "PAPER", "status": "ACTIVE"},
+            },
+            {
+                "id": active_bot,
+                "name": "Active Bot",
+                "status": "ACTIVE",
+                "symbol": "BTCUSDT",
+                "account": {"mode": "PAPER", "status": "ACTIVE"},
+            },
+        ]
+
+    client.app.state.bot_admin_service.list_bots = _list_bots  # type: ignore[attr-defined]
+    response = client.get("/admin/chart?timeframe=5m")
+    assert response.status_code == 200
+    assert reporting.calls[0]["bot_id"] == active_bot
+    assert reporting.calls[0]["symbol"] == "ETHUSDT"
+    html = response.text
+    assert "RSI 14" in html
+    assert "MACD Hist" in html
+    assert "Xu hướng EMA" in html
+    assert "Điểm coin" in html
+    payload = _embedded_payload(html)
+    assert set(payload["signal_metrics"]) == {"rsi_14", "macd_hist", "ema_trend", "consensus"}

@@ -8501,3 +8501,16 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
 - **Kiểm chứng:**
   - `uv run pytest tests/e2e/test_admin_live_monitor_playwright.py tests/e2e/test_cry371_reports_filters_playwright.py tests/e2e/test_wp06_learning_registry_scoring_playwright.py tests/e2e/test_wp06_learning_pipeline_pages_playwright.py tests/unit/test_admin_web_views.py tests/unit/test_admin_all_pages_param_matrix.py -q`: **49 passed in 194.36s** (0 skipped).
   - Khởi động lại `crypidian-review-admin-web-1`: `http://127.0.0.1:8000/health/live` trả HTTP **200**.
+
+### 2026-12-13 — Mặc định chọn bot hoạt động + coin đang mở vị thế và thêm 3 chỉ số mua/bán trên `/admin/chart`
+
+- **Triệu chứng & Nguyên nhân gốc:** Khi mở `/admin/chart` không có query `bot_id`/`symbol`, trang lấy `bot_views[0]` (kể cả bot đang tắt) và symbol cấu hình mặc định của bot đó thay vì bot đang chạy và đồng coin đang mở vị thế. Ngoài ra thanh trạng thái `.mc-statusbar` cạnh `Lớp bật` (`5/19`) chưa hiển thị chỉ số nhanh thể hiện thiên hướng mua/bán của đồng coin.
+- **Thay đổi đã triển khai:**
+  - `src/trading_bot/application/bot_reporting.py`: bổ sung `BotReportingService.list_open_position_symbols(principal, bot_id=...)` lấy danh sách symbol đang mở vị thế theo quyền `REPORT_READ`.
+  - `src/trading_bot/admin/web_router.py`: `market_chart_page` khi không truyền `bot_id` ưu tiên chọn bot `RUNNING`/`ACTIVE` (ưu tiên bot đang có vị thế mở trước), và khi không truyền `symbol` ưu tiên symbol đang mở vị thế của bot đó có nến trong `series`.
+  - `src/trading_bot/application/market_chart.py`, `src/trading_bot/templates/admin/market_chart.html`, `src/trading_bot/static/pages/chart.css`: bổ sung `_build_signal_metrics(...)` tính `RSI 14`, `MACD Hist`, `Xu hướng EMA 20/50` và tổng hợp `Điểm coin` (`Thiên Mua / Thiên Bán / Trung tính`) vào `chart_payload["signal_metrics"]`, hiển thị ngay trên `.mc-statusbar` cạnh `Lớp bật`.
+  - `tests/unit/test_admin_market_chart.py`: bổ sung `test_chart_defaults_to_active_bot_and_open_position_symbol`.
+- **Kiểm chứng:**
+  - `uv run ruff check`: đạt.
+  - `uv run pytest tests/unit/test_admin_market_chart.py tests/unit/test_bot_reporting.py tests/unit/test_admin_all_pages_param_matrix.py tests/e2e/test_admin_market_chart_playwright.py -q`: **126 passed in 51.99s** (0 skipped).
+  - Khởi động lại `crypidian-review-admin-web-1`: `http://127.0.0.1:8000/health/live` trả HTTP **200**.

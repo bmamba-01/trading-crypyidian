@@ -4527,6 +4527,10 @@ async def market_chart_page(
     except BotAdminError as error:
         raise HTTPException(status_code=error.status_code, detail=error.message) from error
     bot_views = [_bot_view(bot) for bot in bots]
+    service = _reporting_service(request)
+    open_symbols_loader = getattr(service, "list_open_position_symbols", None)
+    can_load_open_symbols = inspect.iscoroutinefunction(open_symbols_loader)
+    open_symbols_cache: dict[str, list[str]] = {}
     selected: AdminBotView | None = None
     if bot_id and bot_id.strip():
         try:
@@ -4537,7 +4541,20 @@ async def market_chart_page(
         if selected is None:
             raise HTTPException(status_code=404, detail="Không tìm thấy bot.")
     elif bot_views:
-        selected = bot_views[0]
+        active_bots = [view for view in bot_views if view.status.upper() in {"RUNNING", "ACTIVE"}]
+        candidates = active_bots or bot_views
+        selected = candidates[0]
+        if can_load_open_symbols:
+            for candidate in candidates:
+                try:
+                    syms = await open_symbols_loader(identity.principal, bot_id=UUID(candidate.id))
+                except Exception:
+                    syms = []
+                if isinstance(syms, list):
+                    open_symbols_cache[candidate.id] = syms
+                    if syms:
+                        selected = candidate
+                        break
     series: dict[str, list[str]] = {}
     selected_symbol: str | None = None
     payload: dict[str, Any] | None = None
@@ -4546,7 +4563,6 @@ async def market_chart_page(
     setups: list[dict[str, Any]] = []
     insights: dict[str, Any] | None = None
     if selected is not None:
-        service = _reporting_service(request)
         try:
             series = await service.list_market_series(identity.principal, bot_id=UUID(selected.id))
             if requested_symbol is not None:
@@ -4555,10 +4571,26 @@ async def market_chart_page(
                         status_code=404, detail="Chưa có nến đã lưu cho mã giao dịch này."
                     )
                 selected_symbol = requested_symbol
-            elif selected.symbol and selected.symbol in series:
-                selected_symbol = selected.symbol
-            elif series:
-                selected_symbol = next(iter(series))
+            else:
+                open_syms = open_symbols_cache.get(selected.id)
+                if open_syms is None and can_load_open_symbols:
+                    try:
+                        loaded = await open_symbols_loader(
+                            identity.principal, bot_id=UUID(selected.id)
+                        )
+                        open_syms = loaded if isinstance(loaded, list) else []
+                    except Exception:
+                        open_syms = []
+                open_match = next(
+                    (sym for sym in (open_syms or ()) if sym in series),
+                    None,
+                )
+                if open_match is not None:
+                    selected_symbol = open_match
+                elif selected.symbol and selected.symbol in series:
+                    selected_symbol = selected.symbol
+                elif series:
+                    selected_symbol = next(iter(series))
             if selected_symbol is not None:
                 bars = await service.get_market_bars(
                     identity.principal,

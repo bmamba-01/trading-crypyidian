@@ -497,6 +497,9 @@
 .mc-statusbar strong { font-variant-numeric: tabular-nums; }
 .mc-statusbar .is-stale { color: var(--danger-text, #991b1b); }
 .mc-statusbar .is-ready { color: var(--success-text, #166534); }
+.mc-statusbar .mc-bias--buy { color: var(--success-text, #166534); }
+.mc-statusbar .mc-bias--sell { color: var(--danger-text, #991b1b); }
+.mc-statusbar .mc-bias--neutral { color: var(--text-muted); }
 .mc-validate { border-radius: 0.5rem; padding: 0.45rem 0.6rem; font-size: 0.84rem; }
 .mc-validate[hidden] { display: none; }
 .mc-validate p { margin: 0 0 0.25rem; font-weight: 600; }

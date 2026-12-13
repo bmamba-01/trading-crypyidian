@@ -1013,6 +1013,33 @@ class BotReportingService:
         order = list(MARKET_CHART_INTERVAL_SECONDS)
         return {symbol: sorted(frames, key=order.index) for symbol, frames in series.items()}
 
+    async def list_open_position_symbols(self, principal: Principal, *, bot_id: UUID) -> list[str]:
+        """Danh sách symbol đang có vị thế mở của ``bot_id`` (theo thứ tự mới nhất)."""
+        async with self._read_unit(
+            workspace_id=principal.workspace_id,
+            bot_id=bot_id,
+            actor_membership_id=principal.membership_id,
+            snapshot_read_only=True,
+        ) as unit:
+            repository = self._repository(unit.session)
+            try:
+                await self._grants(unit.authorization_session).require(
+                    principal, bot_id=bot_id, permission=BotPermission.REPORT_READ
+                )
+            except PermissionError as error:
+                raise _not_found() from error
+            if await repository.get_bot(workspace_id=principal.workspace_id, bot_id=bot_id) is None:
+                raise _not_found()
+            positions = await repository.open_positions(
+                workspace_id=principal.workspace_id, bot_id=bot_id
+            )
+        symbols: list[str] = []
+        for pos in positions:
+            sym = str(pos.get("symbol") or "").strip().upper()
+            if sym and sym not in symbols:
+                symbols.append(sym)
+        return symbols
+
     async def get_market_bars(
         self,
         principal: Principal,

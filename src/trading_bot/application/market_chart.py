@@ -630,12 +630,14 @@ def build_market_chart_payload(
         ],
     }
     macd_line, signal_line, histogram = macd(closes)
+    rsi_series = _series(times, rsi(closes, 14))
+    macd_hist_series = _series(times, histogram)
     payload["panes"] = {
-        "rsi_14": _series(times, rsi(closes, 14)),
+        "rsi_14": rsi_series,
         "macd": {
             "macd": _series(times, macd_line),
             "signal": _series(times, signal_line),
-            "histogram": _series(times, histogram),
+            "histogram": macd_hist_series,
         },
         "cvd": (
             _series(
@@ -646,6 +648,12 @@ def build_market_chart_payload(
             else None
         ),
     }
+    payload["signal_metrics"] = _build_signal_metrics(
+        rsi_series=rsi_series,
+        macd_hist_series=macd_hist_series,
+        ema_20=payload["lines"]["ema_20"],
+        ema_50=payload["lines"]["ema_50"],
+    )
 
     structure = market_structure(
         highs, lows, closes, left_bars=SWING_LEFT_BARS, right_bars=SWING_RIGHT_BARS
@@ -842,3 +850,75 @@ def build_market_chart_payload(
     if not has_taker:
         payload["notices"].append(NOTICE_NO_TAKER)
     return payload
+
+
+def _build_signal_metrics(
+    *,
+    rsi_series: list[dict[str, float | int]],
+    macd_hist_series: list[dict[str, float | int]],
+    ema_20: list[dict[str, float | int]],
+    ema_50: list[dict[str, float | int]],
+) -> dict[str, Any]:
+    """Tính 3 chỉ số nhanh thể hiện điểm mua/bán của đồng coin trên biểu đồ."""
+    rsi_val = float(rsi_series[-1]["value"]) if rsi_series else None
+    if rsi_val is None:
+        rsi_bias, rsi_label = "neutral", "Chưa đủ nến"
+    elif rsi_val <= 30.0:
+        rsi_bias, rsi_label = "buy", "Quá bán · Thiên Mua"
+    elif rsi_val >= 70.0:
+        rsi_bias, rsi_label = "sell", "Quá mua · Thiên Bán"
+    elif rsi_val >= 55.0:
+        rsi_bias, rsi_label = "buy", "Động lượng tăng"
+    elif rsi_val <= 45.0:
+        rsi_bias, rsi_label = "sell", "Động lượng giảm"
+    else:
+        rsi_bias, rsi_label = "neutral", "Trung tính"
+
+    hist_val = float(macd_hist_series[-1]["value"]) if macd_hist_series else None
+    if hist_val is None:
+        macd_bias, macd_label = "neutral", "Chưa đủ nến"
+    elif hist_val > 0.0:
+        macd_bias, macd_label = "buy", "Dương · Thiên Mua"
+    elif hist_val < 0.0:
+        macd_bias, macd_label = "sell", "Âm · Thiên Bán"
+    else:
+        macd_bias, macd_label = "neutral", "Cân bằng"
+
+    ema20_val = float(ema_20[-1]["value"]) if ema_20 else None
+    ema50_val = float(ema_50[-1]["value"]) if ema_50 else None
+    if ema20_val is None or ema50_val is None:
+        ema_bias, ema_label = "neutral", "Chưa đủ nến"
+    elif ema20_val > ema50_val:
+        ema_bias, ema_label = "buy", "EMA20 > EMA50 · Thiên Mua"
+    elif ema20_val < ema50_val:
+        ema_bias, ema_label = "sell", "EMA20 < EMA50 · Thiên Bán"
+    else:
+        ema_bias, ema_label = "neutral", "EMA20 = EMA50 · Đi ngang"
+
+    biases = (rsi_bias, macd_bias, ema_bias)
+    buy_votes = biases.count("buy")
+    sell_votes = biases.count("sell")
+    if buy_votes > sell_votes:
+        consensus_bias = "buy"
+        consensus_label = f"Thiên Mua ({buy_votes}/3)"
+    elif sell_votes > buy_votes:
+        consensus_bias = "sell"
+        consensus_label = f"Thiên Bán ({sell_votes}/3)"
+    else:
+        consensus_bias = "neutral"
+        consensus_label = "Trung tính"
+
+    return {
+        "rsi_14": {
+            "value": round(rsi_val, 2) if rsi_val is not None else None,
+            "bias": rsi_bias,
+            "label": rsi_label,
+        },
+        "macd_hist": {
+            "value": round(hist_val, 4) if hist_val is not None else None,
+            "bias": macd_bias,
+            "label": macd_label,
+        },
+        "ema_trend": {"bias": ema_bias, "label": ema_label},
+        "consensus": {"bias": consensus_bias, "label": consensus_label},
+    }
