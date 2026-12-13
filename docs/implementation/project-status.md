@@ -1,5 +1,7 @@
 # Project plan và trạng thái triển khai
 
+**13/12/2026 — Popup xác thực lại MFA toàn cục (step-up 15 phút):** Thêm `#global-mfa-reauth-dialog` trong `base.html` + `mfa-reauth.js` tự động mở khi gặp `"Cần xác thực MFA gần đây"` và gọi `POST /api/v1/auth/reauthenticate` (`preserve_csrf=True`) giúp gia hạn 2FA mà không phải đăng xuất hay mất trạng thái trang. Unit + Playwright **9 passed / 0 skipped**; đã kiểm tra ảnh chụp `mfa_reauth_desktop.png`. Chi tiết [implementation memory](./implementation-memory.md).
+
 **13/12/2026 — Chuẩn hóa lưới đa cột các trang Admin (`/admin/live`, `/admin/telegram`, `/admin/flatten`, `/admin/reports`):** Bỏ `grid-row: span 2` thừa trên `.live-mon__panel--feed` và chuyển `.ops-grid` + `.report-summary` sang `align-items: stretch` để loại bỏ khoảng trống dọc/đáy lệch. Unit + Playwright desktop/mobile **28 passed / 0 skipped**. Chi tiết [implementation memory](./implementation-memory.md).
 
 **13/12/2026 — Cân bằng lưới vận hành `/admin/bots/{id}`:** Chuyển `.bot-ops-grid` từ grid 3 cột rời rạc sang 2 cột `.bot-ops-col` cân bằng (`Điều khiển`/`Tường thuật`/`Telegram`/`Đề xuất AI` | `Bản nháp cấu hình`), loại bỏ khoảng trống dọc lớn. Unit **37 passed / 0 skipped**; đã xác nhận Playwright + ảnh chụp desktop `1440px` & mobile `390px`. Chi tiết [implementation memory](./implementation-memory.md).

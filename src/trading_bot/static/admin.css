@@ -5698,3 +5698,24 @@ input[type="checkbox"].ios-switch:disabled,
   border-color: var(--border, rgba(148, 163, 184, 0.25)) !important;
   color: #e2e8f0;
 }
+
+/* Popup xác thực lại MFA toàn cục (step-up 15 phút) */
+.mfa-reauth-dialog {
+  width: min(26rem, calc(100vw - 1.5rem));
+}
+.mfa-reauth-form {
+  display: grid;
+  gap: 0.75rem;
+  margin-top: 0.4rem;
+}
+.mfa-reauth-field {
+  display: grid;
+  gap: 0.3rem;
+}
+.mfa-reauth-field label {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
+.mfa-reauth-alert-actions {
+  margin-top: 0.5rem;
+}
