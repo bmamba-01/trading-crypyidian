@@ -8546,3 +8546,16 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - `uv run pytest tests/unit/test_admin_bot_pages_ui_kit.py tests/unit/test_admin_all_pages_param_matrix.py tests/unit/test_admin_web_views.py -q -k "bot"`: **18 passed, 29 deselected in 5.66s**.
   - `test_bot_pages_ui_kit_responsive_light_dark` trong `tests/e2e/test_admin_trading_revamp_playwright.py`: phần `/admin/bots` qua hết light/dark 360→2000px và không còn vi phạm CSP; test chỉ dừng ở trang `bot_detail` do lỗi tiền tồn tại `MockRevampReportingService` thiếu `get_latest_signal`.
   - Khởi động lại `crypidian-review-admin-web-1`: `http://127.0.0.1:8000/health/live` trả HTTP **200**.
+
+### 2026-12-13 — Cải thiện zoom, marker và chú thích lệnh trên biểu đồ trang chi tiết bot (`trade-chart.js`)
+
+- **Triệu chứng & Nguyên nhân gốc:** Trên `/admin/bots/{bot_id}`, `trade-chart.js` gọi `fitContent()` làm nến bị co rúm lúc mới mở; khi `exit_reason == "STOP_LOSS"` nhưng `net_pnl > 0` (Trailing SL chốt bảo vệ lãi), marker vẫn gắn nhãn `SL @ ...` gây hiểu nhầm; marker entry có emoji `🟢` bị lệch chữ và dòng chú thích dưới đáy chứa chuỗi mã kỹ thuật thô (`Khóa khớp thoát: exit:paper:...`).
+- **Thay đổi đã triển khai:**
+  - `src/trading_bot/static/trade-chart.js`:
+    - Tăng chiều cao chart lên `440px` và thay `fitContent()` bằng `setVisibleLogicalRange({ from, to })` tập trung quanh vùng vào/thoát lệnh (padding ~8 nến trước và tối thiểu 48 nến), tự hiển thị legend nến liên quan khi mở trang.
+    - Phân biệt `STOP_LOSS` khi `net > 0` thành `TSL` / `"Chốt bảo vệ lãi (Trailing SL)"` thay vì `SL` cắt lỗ.
+    - Format giá và PnL gọn (`formatNumber`, `formatSigned`), bỏ emoji `🟢` khỏi marker canvas và bỏ chuỗi khóa/hash kỹ thuật thô khỏi dòng giải thích dưới đáy.
+- **Kiểm chứng:**
+  - `node --check src/trading_bot/static/trade-chart.js`: đạt.
+  - `uv run pytest tests/unit/test_bot_detail_trading_revamp.py tests/unit/test_admin_bot_pages_ui_kit.py tests/e2e/test_admin_bot_exit_override_playwright.py -q`: **12 passed**, 3 failed tiền tồn tại (`StubReportingService` / `MockRevampReportingService` thiếu `get_latest_signal` hoặc field realtime).
+  - Khởi động lại `crypidian-review-admin-web-1`: `http://127.0.0.1:8000/health/live` trả HTTP **200**.

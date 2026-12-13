@@ -185,7 +185,7 @@
     try {
       const bars = payload.bars;
       const colors = marketColors();
-      const chart = createChart(container, 380);
+      const chart = createChart(container, 440);
       activeTradeChart = chart;
 
       const candleSeries = chart.addSeries(chartLibrary.CandlestickSeries, {
@@ -203,7 +203,9 @@
       const net = Number(trade.net_pnl);
       const exitCode =
         trade.exit_reason === "STOP_LOSS"
-          ? "SL"
+          ? net > 0
+            ? "TSL"
+            : "SL"
           : trade.exit_reason === "TAKE_PROFIT"
             ? "TP"
             : trade.exit_reason === "TIME_STOP"
@@ -217,6 +219,24 @@
                     : trade.exit_reason === "DELIST_EXIT"
                       ? "GỠ"
                       : "ĐÓNG";
+      const exitReasonVi =
+        trade.exit_reason === "STOP_LOSS"
+          ? net > 0
+            ? "Chốt bảo vệ lãi (Trailing SL)"
+            : "Dừng lỗ (SL)"
+          : trade.exit_reason === "TAKE_PROFIT"
+            ? "Chốt lời (TP)"
+            : trade.exit_reason === "TIME_STOP"
+              ? "Hết thời gian giữ lệnh"
+              : trade.exit_reason === "OPPOSING_SIGNAL"
+                ? "Tín hiệu đảo chiều"
+                : trade.exit_reason === "CHANNEL_EXIT"
+                  ? "Chạm biên kênh"
+                  : trade.exit_reason === "FEATURE_EXIT"
+                    ? "Thoát theo chỉ báo"
+                    : trade.exit_reason === "DELIST_EXIT"
+                      ? "Sàn sắp hủy niêm yết"
+                      : trade.exit_reason || "Chưa rõ";
 
       // Vẽ đường giá vào, dừng lỗ (SL) và chốt lời (TP) khi hậu kiểm có số liệu; tên đường
       // lấy từ từ điển chú giải phía máy chủ (thuộc tính data-* của vùng biểu đồ).
@@ -306,31 +326,19 @@
         const finalExit = !entry && fill.position_event_type === "CLOSED";
         const upward = entry ? isLong : !isLong;
         const pnlColor = net > 0 ? colors.up : net < 0 ? colors.down : colors.flat;
+        const priceText = formatNumber(fill.price);
+        const pnlText = `${formatSigned(net, 2, 2)} ${trade.quote_asset}`;
         const text = entry
-          ? `🟢 Vào ${isLong ? "LONG" : "SHORT"} @ ${fill.price}`
+          ? `Vào ${isLong ? "LONG" : "SHORT"} @ ${priceText}`
           : partialExit
             ? "Giảm vị thế"
             : finalExit
-              ? `${exitCode} @ ${fill.price} (${trade.net_pnl} ${trade.quote_asset})`
-              : "Đóng (chưa rõ)";
+              ? `${exitCode} @ ${priceText} (${pnlText})`
+              : "Đóng";
         const entryReason = trade.entry_reason || {};
-        const closeEvent = payload.close_event || {};
-        const closeProvenanceParts = [];
-        if (closeEvent.exit_fill_key) {
-          closeProvenanceParts.push(`Khóa khớp thoát: ${closeEvent.exit_fill_key}`);
-        }
-        if (closeEvent.bar_key) {
-          closeProvenanceParts.push(`Khóa nến: ${closeEvent.bar_key}`);
-        }
-        if (closeEvent.provenance) {
-          closeProvenanceParts.push(`Nguồn gốc: ${closeEvent.provenance}`);
-        }
-        const closeProvenanceSuffix = closeProvenanceParts.length
-          ? ` ${closeProvenanceParts.join("; ")}.`
-          : "";
         const explanation = entry
-          ? `Vào lệnh ${trade.symbol} lúc ${formatIsoDateTime(fill.occurred_at)}; Giá: ${fill.price}; Chiến thuật: ${entryReason.strategy_id || "chưa có dữ liệu"}; Tín hiệu: ${entryReason.detail_vi || "ledger chưa lưu lý do vào lệnh"}.`
-          : `Khớp đóng lệnh ${trade.symbol} lúc ${formatIsoDateTime(fill.occurred_at)}; Giá: ${fill.price}; Lý do đóng: ${trade.exit_reason || "Chưa rõ"}; PnL ròng: ${trade.net_pnl} ${trade.quote_asset}.${closeProvenanceSuffix}`;
+          ? `Vào ${isLong ? "LONG" : "SHORT"} ${trade.symbol} lúc ${formatIsoDateTime(fill.occurred_at)} · Giá: ${priceText} · Chiến thuật: ${entryReason.strategy_id || "—"} · ${entryReason.detail_vi || "Đã khớp mở vị thế"}.`
+          : `Đóng ${trade.symbol} lúc ${formatIsoDateTime(fill.occurred_at)} · Giá: ${priceText} · Lý do: ${exitReasonVi} · PnL ròng: ${pnlText}.`;
         markers.push({
           time,
           position: upward ? "belowBar" : "aboveBar",
@@ -439,7 +447,24 @@
         },
         { passive: true, capture: true }
       );
-      chart.timeScale().fitContent();
+      if (markers.length > 0 && bars.length > 0) {
+        const firstMarkerTime = markers[0].time;
+        const lastMarkerTime = markers[markers.length - 1].time;
+        const firstIdx = Math.max(0, bars.findIndex((b) => Number(b.time) >= firstMarkerTime));
+        const foundLast = bars.findIndex((b) => Number(b.time) >= lastMarkerTime);
+        const lastIdx = foundLast >= 0 ? foundLast : bars.length - 1;
+        const from = Math.max(0, firstIdx - 8);
+        const to = Math.min(bars.length - 1, Math.max(lastIdx + 10, from + 48));
+        if (typeof chart.timeScale().setVisibleLogicalRange === "function") {
+          chart.timeScale().setVisibleLogicalRange({ from, to });
+        } else {
+          chart.timeScale().fitContent();
+        }
+        updateCandleDetail(lastMarkerTime);
+      } else {
+        chart.timeScale().fitContent();
+        if (bars.length > 0) showBarLegend(bars[bars.length - 1].time);
+      }
       container.dataset.chartReady = "true";
     } catch (_error) {
       showFallback(container, "Không thể hiển thị biểu đồ lúc này; bảng khớp lệnh vẫn có đầy đủ dữ liệu.");
