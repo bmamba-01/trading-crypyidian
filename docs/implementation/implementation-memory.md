@@ -8514,3 +8514,14 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - `uv run ruff check`: đạt.
   - `uv run pytest tests/unit/test_admin_market_chart.py tests/unit/test_bot_reporting.py tests/unit/test_admin_all_pages_param_matrix.py tests/e2e/test_admin_market_chart_playwright.py -q`: **126 passed in 51.99s** (0 skipped).
   - Khởi động lại `crypidian-review-admin-web-1`: `http://127.0.0.1:8000/health/live` trả HTTP **200**.
+
+### 2026-12-13 — Style phong cách Binance cho dải thông tin nến OHLC & chỉ báo trên `/admin/chart`
+
+- **Triệu chứng & Nguyên nhân gốc:** Dải thông tin nến (`#mc-legend`) trong `market-chart.js` nối chuỗi bằng `legend.textContent = parts.join(" · ")` nên toàn bộ nhãn, giá trị OHLC, KL, Delta, VSA và các đường EMA/VWAP hiển thị cùng một màu xám/trắng, khó đọc nhanh.
+- **Thay đổi đã triển khai:**
+  - `src/trading_bot/static/admin.css`: bổ sung khung gọn kiểu Binance cho `.chart-ohlc-legend` (`tabular-nums`, viền/nền subtle) cùng các class màu `.chart-ohlc-legend__label`, `.chart-ohlc-legend__value--up` / `--down`, `--ema20` (`#f0b90b`), `--ema50` (`#3b82f6`), `--vwap`, và badge `--vsa` (hỗ trợ cả dark và light mode).
+  - `src/trading_bot/static/market-chart.js`: thay `legend.textContent` bằng `renderLegendForBar(...)` dựng DOM an toàn qua `createElement` + `textContent`: tô màu xanh/đỏ theo nến tăng/giảm (kèm `%` biến động nến), tô màu Delta dương/âm, badge VSA, tô màu `EMA20`/`EMA50`/`VWAP` trùng màu đường trên chart, và tự hiển thị nến mới nhất khi chưa rê chuột.
+- **Kiểm chứng:**
+  - `node --check src/trading_bot/static/market-chart.js`: đạt.
+  - `uv run pytest tests/e2e/test_admin_market_chart_playwright.py tests/unit/test_admin_market_chart.py -q`: **34 passed in 50.15s** (0 skipped).
+  - Khởi động lại `crypidian-review-admin-web-1`: `http://127.0.0.1:8000/health/live` trả HTTP **200**.

@@ -3315,29 +3315,60 @@ html:not(.metric-help-js) .metric-term:focus-within > .metric-help__bubble {
   margin: 0;
 }
 
-/* UI-1: chú giải tĩnh và chú giải theo con trỏ của biểu đồ. */
+/* UI-1: chú giải tĩnh và chú giải theo con trỏ của biểu đồ (phong cách Binance). */
 .chart-ohlc-legend {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.15rem 0.9rem;
-  min-height: 1.5rem;
-  margin: 0 0 0.5rem;
+  align-items: center;
+  gap: 0.25rem 0.85rem;
+  min-height: 2rem;
+  margin: 0 0 0.55rem;
+  padding: 0.35rem 0.7rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--bg-surface-subtle);
   font-size: 0.8125rem;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
 .chart-ohlc-legend__item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.3rem;
   white-space: nowrap;
+}
+.chart-ohlc-legend__label {
+  color: var(--text-muted);
+  font-weight: 500;
 }
 .chart-ohlc-legend__value {
   font-weight: 600;
   color: var(--text-main);
 }
 .chart-ohlc-legend__value--up {
-  color: var(--pnl-positive-text);
+  color: var(--pnl-positive-text, #0ecb81);
 }
 .chart-ohlc-legend__value--down {
-  color: var(--pnl-negative-text);
+  color: var(--pnl-negative-text, #f6465d);
+}
+.chart-ohlc-legend__value--ema20 {
+  color: #f0b90b;
+}
+.chart-ohlc-legend__value--ema50 {
+  color: #3b82f6;
+}
+.chart-ohlc-legend__value--vwap {
+  color: var(--text-main);
+}
+.chart-ohlc-legend__value--vsa {
+  padding: 0.05rem 0.42rem;
+  border-radius: 4px;
+  background: rgba(240, 185, 11, 0.14);
+  color: #f0b90b;
+}
+:root[data-theme="light"] .chart-ohlc-legend__value--ema20,
+:root[data-theme="light"] .chart-ohlc-legend__value--vsa {
+  color: #b45309;
 }
 .chart-key {
   display: flex;

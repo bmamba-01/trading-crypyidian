@@ -1153,35 +1153,81 @@
   }
   updateLayerCount();
 
-  // Chú giải OHLC + khối lượng theo con trỏ.
+  // Chú giải OHLC + khối lượng theo con trỏ (phong cách Binance).
   const legend = document.getElementById("mc-legend");
-  chart.subscribeCrosshairMove((param) => {
-    if (!legend || !param || param.time === undefined) return;
-    const bar = param.seriesData.get(candles);
-    const vol = payload.volume.find((item) => item.time === param.time);
-    if (!bar) return;
-    const parts = [
-      fmtTime(param.time),
-      `Mở ${fmtNumber(bar.open)}`,
-      `Cao ${fmtNumber(bar.high)}`,
-      `Thấp ${fmtNumber(bar.low)}`,
-      `Đóng ${fmtNumber(bar.close)}`,
-    ];
-    if (vol) parts.push(`KL ${fmtNumber(vol.value, 3)}`);
-    if (vol && vol.delta !== null && vol.delta !== undefined) parts.push(`Delta ${fmtNumber(vol.delta, 3)}`);
-    // Nhãn VSA bằng chữ để không chỉ dựa vào màu (CK-5).
-    const vsa = (payload.vsa || []).find((item) => item.time === param.time);
-    if (vsa) parts.push(`VSA: ${vsa.label}`);
-    // CK-8: giá trị chỉ báo đang bật tại con trỏ.
-    for (const [series, label, key] of [
-      [ema20, "EMA20", "ema"],
-      [ema50, "EMA50", "ema"],
-      [vwap, "VWAP", "vwap"],
-    ]) {
-      const point = param.seriesData.get(series);
-      if (layerOn(key) && point && point.value !== undefined) parts.push(`${label} ${fmtNumber(point.value, 2)}`);
+  const appendLegendItem = (label, value, tone) => {
+    const item = document.createElement("span");
+    item.className = "chart-ohlc-legend__item";
+    if (label) {
+      const lbl = document.createElement("span");
+      lbl.className = "chart-ohlc-legend__label";
+      lbl.textContent = label;
+      item.appendChild(lbl);
     }
-    legend.textContent = parts.join(" · ");
+    const val = document.createElement("span");
+    val.className = tone
+      ? `chart-ohlc-legend__value chart-ohlc-legend__value--${tone}`
+      : "chart-ohlc-legend__value";
+    val.textContent = value;
+    item.appendChild(val);
+    legend.appendChild(item);
+  };
+  const renderLegendForBar = (timeValue, bar, indicatorPoints) => {
+    if (!legend || !bar) return;
+    legend.replaceChildren();
+    const isUp = Number(bar.close) >= Number(bar.open);
+    const barTone = isUp ? "up" : "down";
+    const pct = Number(bar.open) ? ((Number(bar.close) - Number(bar.open)) / Number(bar.open)) * 100 : 0;
+    const pctText = `${pct >= 0 ? "+" : ""}${pct.toFixed(2).replace(".", ",")}%`;
+    appendLegendItem("", fmtTime(timeValue), "");
+    appendLegendItem("Mở", fmtNumber(bar.open), barTone);
+    appendLegendItem("Cao", fmtNumber(bar.high), barTone);
+    appendLegendItem("Thấp", fmtNumber(bar.low), barTone);
+    appendLegendItem("Đóng", `${fmtNumber(bar.close)} (${pctText})`, barTone);
+    const vol = (payload.volume || []).find((item) => item.time === timeValue);
+    if (vol) appendLegendItem("KL", fmtNumber(vol.value, 3), barTone);
+    if (vol && vol.delta !== null && vol.delta !== undefined) {
+      appendLegendItem("Delta", fmtNumber(vol.delta, 3), Number(vol.delta) >= 0 ? "up" : "down");
+    }
+    // Nhãn VSA bằng chữ để không chỉ dựa vào màu (CK-5).
+    const vsa = (payload.vsa || []).find((item) => item.time === timeValue);
+    if (vsa) appendLegendItem("VSA", vsa.label, "vsa");
+    // CK-8: giá trị chỉ báo đang bật tại con trỏ, tô trùng màu đường trên chart.
+    for (const [label, value, tone] of indicatorPoints) {
+      if (value !== null && value !== undefined) appendLegendItem(label, fmtNumber(value, 2), tone);
+    }
+  };
+  const latestBar = (payload.bars || [])[payload.bars.length - 1];
+  const latestIndicatorPoints = (timeValue) => {
+    const lines = payload.lines || {};
+    const pick = (arr) => {
+      const found = (arr || []).find((pt) => pt.time === timeValue);
+      return found ? found.value : undefined;
+    };
+    return [
+      ["EMA20", layerOn("ema") ? pick(lines.ema_20) : undefined, "ema20"],
+      ["EMA50", layerOn("ema") ? pick(lines.ema_50) : undefined, "ema50"],
+      ["VWAP", layerOn("vwap") ? pick(lines.vwap) : undefined, "vwap"],
+    ];
+  };
+  if (latestBar) renderLegendForBar(latestBar.time, latestBar, latestIndicatorPoints(latestBar.time));
+  chart.subscribeCrosshairMove((param) => {
+    if (!legend) return;
+    if (!param || param.time === undefined) {
+      if (latestBar) renderLegendForBar(latestBar.time, latestBar, latestIndicatorPoints(latestBar.time));
+      return;
+    }
+    const bar = param.seriesData.get(candles);
+    if (!bar) return;
+    const points = [
+      [ema20, "EMA20", "ema", "ema20"],
+      [ema50, "EMA50", "ema", "ema50"],
+      [vwap, "VWAP", "vwap", "vwap"],
+    ].map(([series, label, key, tone]) => {
+      const point = param.seriesData.get(series);
+      return [label, layerOn(key) && point ? point.value : undefined, tone];
+    });
+    renderLegendForBar(param.time, bar, points);
   });
 
   // ---- CK-7: điều khiển vùng nhìn, phím tắt, cỡ chart ----
