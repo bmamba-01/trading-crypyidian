@@ -401,7 +401,7 @@
 .ai-ingest-feedback[hidden] { display: none; }
 
 /* ---------- Tóm tắt: chỉ số chi tiết + lịch ---------- */
-.report-summary { display: grid; gap: 0.75rem; grid-template-columns: minmax(0, 1fr); align-items: start; }
+.report-summary { display: grid; gap: 0.75rem; grid-template-columns: minmax(0, 1fr); align-items: stretch; }
 @media (min-width: 1200px) {
   .report-summary:has(> .daily-performance) { grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); }
 }
