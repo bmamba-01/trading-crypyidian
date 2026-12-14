@@ -247,14 +247,82 @@ class AlgoProtectionCoordinator:
                     client_algo_id=old_link.client_algo_id,
                 )
                 if isinstance(cancel_res, AlgoOrderCanceled):
-                    updated_old = replace(
-                        old_link,
-                        algo_status=AlgoOrderStatus.CANCELED,
-                        confirmed_quantity=ZERO,
-                        updated_at=now,
-                    )
-                    self._store_link(updated_old)
-                    canceled_ids.append(old_link.algo_id)
+                    # Cancel thành công vẫn có thể đã trigger đúng lúc replace. Phải query
+                    # lại để không coi nhẹ fill/trigger đã xảy ra (tránh mất exposure).
+                    query_res = self._algo_port.query_algo_order(algo_id=old_link.algo_id)
+                    if isinstance(query_res, AlgoSubmissionFailed):
+                        self._entry_gate_open = False
+                        esc = ProtectionEscalation(
+                            symbol=symbol,
+                            position_side=position_side,
+                            reason_code="PROTECTION_STATE_UNKNOWN",
+                            detail=(
+                                f"Đã hủy algoId={old_link.algo_id} nhưng query trạng thái "
+                                f"thất bại ({query_res.failure.kind.value}); "
+                                "không giả định là canceled."
+                            ),
+                            occurred_at=now,
+                            entry_intent_id=entry_intent_id,
+                            algo_id=old_link.algo_id,
+                        )
+                        self._escalations.append(esc)
+                        new_escalations.append(esc)
+                        updated_old = replace(
+                            old_link,
+                            algo_status=AlgoOrderStatus.UNKNOWN,
+                            confirmed_quantity=ZERO,
+                            rejection_reason="PROTECTION_QUERY_UNAVAILABLE",
+                            updated_at=now,
+                        )
+                        self._store_link(updated_old)
+                        continue
+                    queried = query_res.order
+                    if queried.status is AlgoOrderStatus.TRIGGERED:
+                        updated_old = replace(
+                            old_link,
+                            algo_status=queried.status,
+                            confirmed_quantity=ZERO,
+                            triggered_order_id=queried.actual_order_id
+                            or old_link.triggered_order_id,
+                            triggered_quantity=queried.actual_quantity
+                            if queried.actual_quantity is not None
+                            else old_link.triggered_quantity,
+                            updated_at=now,
+                        )
+                        self._store_link(updated_old)
+                    elif queried.status is AlgoOrderStatus.CANCELED:
+                        updated_old = replace(
+                            old_link,
+                            algo_status=AlgoOrderStatus.CANCELED,
+                            confirmed_quantity=ZERO,
+                            updated_at=now,
+                        )
+                        self._store_link(updated_old)
+                        canceled_ids.append(old_link.algo_id)
+                    else:
+                        self._entry_gate_open = False
+                        esc = ProtectionEscalation(
+                            symbol=symbol,
+                            position_side=position_side,
+                            reason_code="PROTECTION_STATE_MISMATCH",
+                            detail=(
+                                f"Cancel algoId={old_link.algo_id} thành công nhưng query "
+                                f"trả trạng thái {queried.status.value}; giữ fail-closed."
+                            ),
+                            occurred_at=now,
+                            entry_intent_id=entry_intent_id,
+                            algo_id=old_link.algo_id,
+                        )
+                        self._escalations.append(esc)
+                        new_escalations.append(esc)
+                        updated_old = replace(
+                            old_link,
+                            algo_status=queried.status,
+                            confirmed_quantity=ZERO,
+                            rejection_reason="PROTECTION_CANCEL_STATE_MISMATCH",
+                            updated_at=now,
+                        )
+                        self._store_link(updated_old)
                 else:
                     # Hủy lệnh cũ thất bại (có thể lệnh cũ vừa trigger trong lúc replace):
                     # kiểm tra lại trạng thái lệnh cũ từ sàn để không bỏ sót trigger.

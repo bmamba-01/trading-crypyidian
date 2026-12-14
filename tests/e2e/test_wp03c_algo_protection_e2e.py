@@ -87,6 +87,7 @@ class _DrillAlgoTransport:
     def __init__(self) -> None:
         self._next_id = 5000
         self.open_orders: dict[int, dict[str, object]] = {}
+        self.canceled_orders: dict[int, dict[str, object]] = {}
 
     def send(self, req: BinanceHttpRequest) -> BinanceHttpResponse:
         parsed = urlparse(req.url)
@@ -109,6 +110,7 @@ class _DrillAlgoTransport:
         if req.method == "DELETE" and parsed.path == "/fapi/v1/algoOrder":
             aid = int(qs["algoId"][0])
             existing = self.open_orders.pop(aid)
+            self.canceled_orders[aid] = existing
             return BinanceHttpResponse(
                 200,
                 (),
@@ -116,6 +118,20 @@ class _DrillAlgoTransport:
                     {"algoId": aid, "clientAlgoId": existing["clientAlgoId"], "code": "200"}
                 ).encode("utf-8"),
             )
+        if req.method == "GET" and parsed.path == "/fapi/v1/algoOrder":
+            aid = int(qs["algoId"][0])
+            if aid in self.open_orders:
+                return BinanceHttpResponse(
+                    200, (), json.dumps(self.open_orders[aid]).encode("utf-8")
+                )
+            if aid in self.canceled_orders:
+                return BinanceHttpResponse(
+                    200,
+                    (),
+                    json.dumps(
+                        {**self.canceled_orders[aid], "algoStatus": "CANCELED"}
+                    ).encode("utf-8"),
+                )
         return BinanceHttpResponse(
             200, (), json.dumps(list(self.open_orders.values())).encode("utf-8")
         )
