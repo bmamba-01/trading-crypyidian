@@ -328,69 +328,6 @@
   </section>
   {% endif %}
 
-  {% set j_attr = journal_attribution if journal_attribution is defined else none %}
-  {% if j_attr %}
-  <section id="report-mistake-attribution" class="glass-card report-journal-attribution" aria-labelledby="mistake-attribution-heading">
-    <div class="report-journal-attribution__head">
-      <h3 id="mistake-attribution-heading">Phân Bổ Chi Phí Lỗi &amp; Tag Setup (Journal)</h3>
-      <span class="report-note">Đã ghi nhật ký {{ j_attr.journaled_trade_count }} lệnh · tách khỏi ledger bất biến</span>
-    </div>
-    <div class="report-journal-attribution__grid">
-      <div class="breakdown-card">
-        <h4>Chi phí theo Tag Lỗi (Mistake Attribution)</h4>
-        {% if j_attr.mistake_attribution %}
-        <div class="table-scroll">
-          <table class="journal-attr-table">
-            <thead>
-              <tr><th>Tag lỗi</th><th>Số lệnh</th><th>Lệnh lỗ</th><th>Chi phí lỗi</th><th>PnL ròng</th><th>% Tổng lỗ</th></tr>
-            </thead>
-            <tbody>
-              {% for row in j_attr.mistake_attribution %}
-              <tr data-mistake-row="{{ row.tag }}">
-                <td><span class="tag-pill tag-pill--mistake">{{ row.tag }}</span></td>
-                <td class="num">{{ row.trade_count }}</td>
-                <td class="num">{{ row.losing_trade_count }}</td>
-                <td class="num">{{ row.loss_cost }} {{ row.quote_asset }}</td>
-                <td class="num">{{ row.net_pnl }} {{ row.quote_asset }}</td>
-                <td class="num">{{ (row.share_of_total_loss_pct ~ '%') if row.share_of_total_loss_pct is not none else '—' }}</td>
-              </tr>
-              {% endfor %}
-            </tbody>
-          </table>
-        </div>
-        {% else %}
-        <p class="value-muted">Chưa có tag lỗi nào trong kỳ báo cáo.</p>
-        {% endif %}
-      </div>
-      <div class="breakdown-card">
-        <h4>Hiệu suất theo Tag Setup</h4>
-        {% if j_attr.setup_tag_breakdown %}
-        <div class="table-scroll">
-          <table class="journal-attr-table">
-            <thead>
-              <tr><th>Tag setup</th><th>Số lệnh</th><th>Tỷ lệ thắng</th><th>PnL ròng</th><th>Checklist</th></tr>
-            </thead>
-            <tbody>
-              {% for row in j_attr.setup_tag_breakdown %}
-              <tr data-setup-row="{{ row.tag }}">
-                <td><span class="tag-pill tag-pill--setup">{{ row.tag }}</span></td>
-                <td class="num">{{ row.trade_count }}</td>
-                <td class="num">{{ row.win_rate }}</td>
-                <td class="num">{{ row.net_pnl }} {{ row.quote_asset }}</td>
-                <td class="num">{{ (row.checklist_completion_pct ~ '%') if row.checklist_completion_pct is not none else '—' }}</td>
-              </tr>
-              {% endfor %}
-            </tbody>
-          </table>
-        </div>
-        {% else %}
-        <p class="value-muted">Chưa có tag setup nào trong kỳ báo cáo.</p>
-        {% endif %}
-      </div>
-    </div>
-  </section>
-  {% endif %}
-
   {#- KPI ngang theo từng tài sản định giá; không cộng lẫn các tài sản. -#}
   {% for asset, totals in report.get("totals", {}).items() %}
   <section class="report-asset" aria-label="Tổng quan {{ asset }}">
