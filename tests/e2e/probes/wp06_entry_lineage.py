@@ -23,7 +23,7 @@ def connect():
 
 with connect() as connection:
     heads = connection.execute("SELECT version_num FROM alembic_version").fetchall()
-    assert heads == [("f3a4b5c6d7e8",)]
+    assert heads == [("c4e6a8b0d2f4",)]
     connection.execute(
         "SELECT set_config('app.workspace_id', %s, true)",
         (str(workspace_id),),
@@ -41,10 +41,10 @@ with connect() as connection:
         "WHERE oid='public.backtest_trade_outcome'::regclass"
     ).fetchone()[0]
     for role, expected in (
-        ("crypidian_app", (False, True, False, False)),
+        ("crypidian_app", (False, False, False, False)),
         ("crypidian_trainer_worker", (False, False, False, False)),
         ("crypidian_replay_writer", (True, True, False, False)),
-        ("crypidian_admin_web", (False, True, False, False)),
+        ("crypidian_admin_web", (False, False, False, False)),
     ):
         privileges = connection.execute(
             "SELECT has_table_privilege(%s, 'backtest_trade_outcome', 'SELECT'), "

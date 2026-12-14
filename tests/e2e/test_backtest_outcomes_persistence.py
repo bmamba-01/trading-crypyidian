@@ -103,7 +103,7 @@ def test_sensitivity_scenario_and_replay_outcomes_are_persisted_and_reproducible
             import psycopg
             workspace_id = os.environ['CRYPIDIAN_E2E_WORKSPACE_ID']
             password = Path(os.environ['TRADING_BOT_DATABASE_PASSWORD_FILE']).read_text().strip()
-            with psycopg.connect(host='postgres', dbname='crypidian', user='crypidian_admin', password=password) as connection:
+            with psycopg.connect(host='postgres', dbname='crypidian', user='crypidian_migrator', password=password) as connection:
                 connection.execute(
                     "INSERT INTO workspace (id, name, slug, mode, status) VALUES (%s, 'Outcome E2E', %s, 'PAPER', 'ACTIVE')",
                     (workspace_id, 'outcome-' + workspace_id[:8]),
@@ -614,6 +614,7 @@ def test_sensitivity_scenario_and_replay_outcomes_are_persisted_and_reproducible
                     # Role migrator có quyền DML: lỗi phải đến từ trigger bất biến.
                     with psycopg.connect(host='postgres', dbname='crypidian',
                             user=os.environ['TRADING_BOT_DATABASE_USER'], password=password) as connection:
+                        connection.execute("SELECT set_config('app.workspace_id', %s, true)", (str(workspace_id),))
                         count = connection.execute(
                             'SELECT count(*) FROM backtest_run_dataset_rights WHERE workspace_id=%s AND run_id=%s',
                             (workspace_id, run_id),
@@ -763,7 +764,7 @@ def test_sensitivity_scenario_and_replay_outcomes_are_persisted_and_reproducible
             "-T",
             "-e",
             "WP07C_EXPECTED_RECEIPTS",
-            "migrator",
+            "db-provisioner",
             "python",
             "-c",
             privileged_probe_code,
@@ -860,7 +861,7 @@ def test_sensitivity_scenario_and_replay_outcomes_are_persisted_and_reproducible
             "-T",
             "-e",
             "CRYPIDIAN_E2E_WORKSPACE_ID",
-            "migrator",
+            "db-provisioner",
             "python",
             "-c",
             lineage_probe,
@@ -878,9 +879,7 @@ def test_sensitivity_scenario_and_replay_outcomes_are_persisted_and_reproducible
             "7a1d9e4c2b63",
             success=False,
         )
-        assert "WP06_ENTRY_PROVENANCE_DOWNGRADE_REQUIRES_NO_PROVENANCE" in (
-            downgrade.stdout + downgrade.stderr
-        )
+        assert "WP06_SCORING_SEED_DOWNGRADE_UNSUPPORTED" in (downgrade.stdout + downgrade.stderr)
     finally:
         _compose(
             repository_root, project_name, environment, "down", "--volumes", "--remove-orphans"

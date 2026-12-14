@@ -519,7 +519,7 @@ def test_batch3_postgres_e2e_roles_rls_breaker_block_and_signal_dataset() -> Non
             capture_output=True,
             text=True,
         )
-        assert "f3a4b5c6d7e8 (head)" in alembic_heads.stdout
+        assert "c4e6a8b0d2f4 (head)" in alembic_heads.stdout
 
         result = subprocess.run(
             [

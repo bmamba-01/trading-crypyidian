@@ -15,6 +15,7 @@ TRAINER = "crypidian_trainer_worker"
 BUILDER = "crypidian_candidate_builder"
 EVALUATOR = "crypidian_learning_evaluator"
 COMPARATOR = "crypidian_manifest_comparator"
+MIGRATOR = "crypidian_migrator"
 WORKSPACE = "workspace_id = NULLIF(pg_catalog.current_setting('app.workspace_id', true), '')::uuid"
 OUTCOME_LINEAGE = (
     "backtest_run",
@@ -67,8 +68,11 @@ def upgrade() -> None:
                 NOCREATEDB NOCREATEROLE NOREPLICATION;
         ELSIF EXISTS (SELECT 1 FROM pg_catalog.pg_roles r WHERE rolname='{COMPARATOR}' AND
             (rolcanlogin OR rolsuper OR rolbypassrls OR rolinherit OR rolcreatedb OR
-            rolcreaterole OR rolreplication OR EXISTS (SELECT 1 FROM
-                pg_catalog.pg_auth_members m WHERE m.roleid=r.oid OR m.member=r.oid))) THEN
+            rolcreaterole OR rolreplication OR EXISTS (
+                SELECT 1 FROM pg_catalog.pg_auth_members membership
+                 WHERE (membership.roleid=r.oid OR membership.member=r.oid)
+                   AND NOT (membership.roleid=r.oid AND membership.member=(
+                       SELECT oid FROM pg_catalog.pg_roles WHERE rolname='{MIGRATOR}'))))) THEN
             RAISE EXCEPTION 'WP06_MANIFEST_COMPARATOR_ROLE_UNSAFE';
         END IF;
     END $$""")
@@ -96,10 +100,32 @@ def upgrade() -> None:
         f'CREATE POLICY dataset_manifest_admin_insert ON public."dataset_manifest" '
         f"FOR INSERT TO {ADMIN} WITH CHECK ({WORKSPACE})"
     )
-    op.execute(
-        f'CREATE POLICY dataset_manifest_comparator_select ON public."dataset_manifest" '
-        f"FOR SELECT TO {COMPARATOR} USING ({WORKSPACE})"
-    )
+    op.execute(f"""DO $$ BEGIN
+        IF EXISTS (
+            SELECT 1 FROM pg_catalog.pg_policy policy
+             WHERE policy.polrelid = 'public.dataset_manifest'::pg_catalog.regclass
+               AND policy.polname = 'dataset_manifest_comparator_select'
+        ) THEN
+            IF NOT EXISTS (
+                SELECT 1 FROM pg_catalog.pg_policy policy
+                 WHERE policy.polrelid = 'public.dataset_manifest'::pg_catalog.regclass
+                   AND policy.polname = 'dataset_manifest_comparator_select'
+                   AND policy.polcmd = 'r'
+                   AND policy.polpermissive
+                   AND policy.polroles = ARRAY[(
+                       SELECT oid FROM pg_catalog.pg_roles WHERE rolname = '{COMPARATOR}'
+                   )]::oid[]
+            ) THEN
+                RAISE EXCEPTION 'WP06_MANIFEST_COMPARATOR_POLICY_UNSAFE';
+            END IF;
+            ALTER POLICY dataset_manifest_comparator_select
+                ON public."dataset_manifest" TO {COMPARATOR} USING ({WORKSPACE});
+        ELSE
+            CREATE POLICY dataset_manifest_comparator_select
+                ON public."dataset_manifest" FOR SELECT TO {COMPARATOR}
+                USING ({WORKSPACE});
+        END IF;
+    END $$""")
     op.execute(
         f'REVOKE SELECT ON TABLE public."dataset_manifest" FROM PUBLIC, {ADMIN}, {APP}, '
         f"{TRAINER}, {BUILDER}, {EVALUATOR}"
@@ -221,13 +247,8 @@ def downgrade() -> None:
         "TO crypidian_trainer_worker"
     )
 
-    op.execute(f"GRANT CREATE ON SCHEMA public TO {COMPARATOR}")
-    op.execute(
-        "ALTER FUNCTION public.enforce_dataset_manifest_source_ref() OWNER TO crypidian_admin"
-    )
-    op.execute("ALTER FUNCTION public.enforce_dataset_manifest_source_ref() SECURITY INVOKER")
-    op.execute(f"REVOKE CREATE ON SCHEMA public FROM {COMPARATOR}")
-
+    # Comparator vẫn sở hữu SECURITY DEFINER; không chuyển owner sang admin và không xóa role.
+    # Giữ policy, grant cột và schema USAGE mà hàm trigger cần để kiểm lineage.
     for table in reversed(OUTCOME_LINEAGE):
         op.execute(f"DROP POLICY learning_evaluator_{table}_select ON public.{table}")
         op.execute(f"REVOKE SELECT ON TABLE public.{table} FROM {EVALUATOR}")
@@ -237,14 +258,13 @@ def downgrade() -> None:
         f"FROM {ADMIN}, {APP}"
     )
 
-    op.execute(f"REVOKE EXECUTE ON FUNCTION {COMPARE_FUNCTION} FROM {ADMIN}, {BUILDER}")
+    # Hàm so payload chỉ được tạo trong revision này; xóa bằng đúng owner để upgrade lặp lại.
+    op.execute(f"SET LOCAL ROLE {COMPARATOR}")
     op.execute(f"DROP FUNCTION {COMPARE_FUNCTION}")
-    op.execute(
-        "REVOKE SELECT (workspace_id, id, manifest, manifest_hash, canonical_manifest) "
-        f'ON TABLE public."dataset_manifest" FROM {COMPARATOR}'
-    )
-    op.execute("REVOKE USAGE ON SCHEMA public FROM " + EVALUATOR + ", " + COMPARATOR)
-    op.execute('DROP POLICY dataset_manifest_comparator_select ON public."dataset_manifest"')
+    op.execute("RESET ROLE")
+    # Không drop policy dataset_manifest_comparator_select, quyền cột hoặc schema USAGE.
+    # Các policy workspace cũ vẫn được khôi phục cho những principal ứng dụng.
+    op.execute("REVOKE USAGE ON SCHEMA public FROM " + EVALUATOR)
     op.execute('DROP POLICY dataset_manifest_admin_insert ON public."dataset_manifest"')
     op.execute('DROP POLICY dataset_manifest_evaluator_select ON public."dataset_manifest"')
     op.execute('DROP POLICY dataset_manifest_trainer_identity_read ON public."dataset_manifest"')
@@ -266,4 +286,3 @@ def downgrade() -> None:
     op.execute('GRANT SELECT ON TABLE public."dataset_manifest" TO ' + TRAINER)
     op.execute('GRANT SELECT ON TABLE public."dataset_manifest" TO ' + APP)
     op.execute('GRANT SELECT ON TABLE public."dataset_manifest" TO ' + BUILDER)
-    op.execute(f"DROP ROLE {COMPARATOR}")

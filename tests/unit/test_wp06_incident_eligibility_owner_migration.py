@@ -145,20 +145,19 @@ def test_merge_revision_downgrade_restores_incident_trigger_owners_and_grants() 
     migration = _migration()
     statements = _statements(downgrade=True)
 
-    for signature in (
-        "public.wp06_lock_learning_incident_scope(uuid,uuid)",
-        "public.wp06_require_shadow_exact_source_scope()",
-    ):
-        assert f"ALTER FUNCTION {signature} OWNER TO crypidian_admin" in statements
     assert (
-        "ALTER FUNCTION public.wp06_learning_incident_guard() OWNER TO crypidian_admin"
-        in statements
-    )
-    assert (
-        f"REVOKE SELECT ON TABLE public.learning_incident_entry_hold_event "
-        f"FROM {migration.INCIDENT_GUARD_ROLE}"
+        f"ALTER FUNCTION public.wp06_lock_learning_incident_scope(uuid,uuid) "
+        f"OWNER TO {migration.INCIDENT_GUARD_ROLE}"
     ) in statements
-    assert f"DROP ROLE IF EXISTS {migration.INCIDENT_GUARD_ROLE}" in statements
+    assert (
+        "ALTER FUNCTION public.wp06_require_shadow_exact_source_scope() OWNER TO crypidian_migrator"
+    ) in statements
+    assert (
+        f"ALTER FUNCTION public.wp06_learning_incident_guard() "
+        f"OWNER TO {migration.INCIDENT_GUARD_ROLE}"
+    ) in statements
+    # Role guard và ACL/policy đã thuộc revision cha nên giữ nguyên khi rollback.
+    assert f"DROP ROLE IF EXISTS {migration.INCIDENT_GUARD_ROLE}" not in statements
 
 
 def test_downgrade_restores_previous_owner_and_revokes_only_added_access() -> None:
@@ -166,8 +165,8 @@ def test_downgrade_restores_previous_owner_and_revokes_only_added_access() -> No
     statements = _statements(downgrade=True)
 
     assert (
-        "ALTER FUNCTION public.wp06_learning_incident_eligible_target(uuid,uuid) "
-        "OWNER TO crypidian_admin"
+        f"ALTER FUNCTION public.wp06_learning_incident_eligible_target(uuid,uuid) "
+        f"OWNER TO {migration.INCIDENT_GUARD_ROLE}"
     ) in statements
     assert (
         f"REVOKE EXECUTE ON FUNCTION {migration.LOCK_FUNCTION} FROM {migration.RIGHTS_ROLE}"

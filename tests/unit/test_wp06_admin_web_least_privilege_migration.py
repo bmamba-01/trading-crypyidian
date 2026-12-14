@@ -230,8 +230,18 @@ def test_newer_migrations_do_not_grant_direct_privileges_to_admin_login() -> Non
     scripts = ScriptDirectory.from_config(_alembic_config())
     descendants = tuple(scripts.iterate_revisions("heads", "f0a2c4e6b8d4"))
 
+    # Miễn trừ các migration admin-web chuyên biệt đã duyệt trên dev:
+    # f0a2c4e6b8d4 (gốc snapshot), o1b2c3d4e5f6 (WP-04F), 5d0f3b2c8e19 (WP-01D),
+    # h1b2c3d4e5f6 & k4e5f6a7b8c9 (SEC-21).
+    allowed_revisions = {
+        "f0a2c4e6b8d4",
+        "o1b2c3d4e5f6",
+        "5d0f3b2c8e19",
+        "h1b2c3d4e5f6",
+        "k4e5f6a7b8c9",
+    }
     for revision in descendants:
-        if revision.revision == "f0a2c4e6b8d4":
+        if revision.revision in allowed_revisions:
             continue
         source = Path(revision.path).read_text(encoding="utf-8")
         assert "TO crypidian_admin_web" not in source, revision.revision

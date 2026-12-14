@@ -147,14 +147,10 @@ def downgrade() -> None:
     op.execute(f"ALTER TABLE {TABLE} NO FORCE ROW LEVEL SECURITY")
     op.execute(
         f"""DO $$
-        DECLARE
-            previous_row_security text := pg_catalog.current_setting('row_security');
         BEGIN
-            SET LOCAL row_security = off;
             IF EXISTS (SELECT 1 FROM {TABLE}) THEN
                 RAISE EXCEPTION 'WP06_PAPER_ENTRY_BLOCK_DOWNGRADE_REQUIRES_EMPTY_TABLE';
             END IF;
-            PERFORM pg_catalog.set_config('row_security', previous_row_security, true);
         END $$"""
     )
     op.execute(

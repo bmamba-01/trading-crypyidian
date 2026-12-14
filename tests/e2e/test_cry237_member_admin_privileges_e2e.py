@@ -21,7 +21,7 @@ from uuid import uuid4
 from scripts.docker_image import build_image_reference, ensure_image_available
 
 PREVIOUS_HEAD = "4c9e2a1b7d08"
-NEW_HEAD = "5d0f3b2c8e19"
+NEW_HEAD = "c4e6a8b0d2f4"
 
 VERIFY_SCRIPT = r"""
 import asyncio, hashlib, os

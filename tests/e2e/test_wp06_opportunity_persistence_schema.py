@@ -127,7 +127,7 @@ def test_opportunity_schema_persistence_roles_and_legacy_migration() -> None:
                 )
                 heads = compose("run", "--rm", "--no-deps", "migrator", "alembic", "heads").stdout
                 assert heads.count("(head)") == 1
-                assert "f3a4b5c6d7e8 (head)" in heads
+                assert "c4e6a8b0d2f4 (head)" in heads
                 print(
                     json.dumps(
                         {

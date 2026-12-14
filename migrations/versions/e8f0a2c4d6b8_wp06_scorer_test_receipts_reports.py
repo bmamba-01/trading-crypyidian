@@ -1441,7 +1441,12 @@ def downgrade() -> None:
         "public.learning_scorer_test_payload_consumption, "
         "public.learning_scorer_test_access_receipt IN ACCESS EXCLUSIVE MODE"
     )
-    op.execute("SET LOCAL row_security = off")
+    for table in (
+        "learning_scorer_test_evaluation_report",
+        "learning_scorer_test_payload_consumption",
+        "learning_scorer_test_access_receipt",
+    ):
+        op.execute(f"ALTER TABLE public.{table} NO FORCE ROW LEVEL SECURITY")
     op.execute("""DO $$ BEGIN
         IF EXISTS (SELECT 1 FROM public.learning_scorer_test_evaluation_report)
            OR EXISTS (SELECT 1 FROM public.learning_scorer_test_payload_consumption)

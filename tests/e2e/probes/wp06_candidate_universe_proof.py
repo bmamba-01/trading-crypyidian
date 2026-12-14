@@ -74,7 +74,59 @@ def builder_engine_and_sessions():
     return engine, create_session_factory(engine)
 
 
-async def seed_research_policy(sessions):
+def admin_web_engine_and_sessions():
+    """Dùng role identity có quyền tạo membership scoped cho workspace fixture."""
+    engine = create_database_engine(
+        database_url_from_secret(
+            username="crypidian_admin_web",
+            password_file=Path("/run/secrets/database_admin_web_password"),
+            host="postgres",
+            database="crypidian",
+        )
+    )
+    return engine, create_session_factory(engine)
+
+
+def ingestion_worker_engine_and_sessions():
+    """Dùng worker identity cho claim/ack outbox rights, không giả quyền migrator."""
+    engine = create_database_engine(
+        database_url_from_secret(
+            username="crypidian_ingestion_worker",
+            password_file=Path("/run/secrets/database_ingestion_worker_password"),
+            host="postgres",
+            database="crypidian",
+        )
+    )
+    return engine, create_session_factory(engine)
+
+
+def backtest_worker_engine_and_sessions():
+    """Dùng worker backtest để đọc market data và manifest theo ACL production."""
+    engine = create_database_engine(
+        database_url_from_secret(
+            username="crypidian_backtest_worker",
+            password_file=Path("/run/secrets/database_backtest_worker_password"),
+            host="postgres",
+            database="crypidian",
+        )
+    )
+    return engine, create_session_factory(engine)
+
+
+def replay_writer_engine_and_sessions():
+    """Dùng login replay-writer được cấp riêng để lưu ledger kết quả replay."""
+    engine = create_database_engine(
+        database_url_from_secret(
+            username="crypidian_replay_writer",
+            password_file=Path("/run/secrets/database_replay_writer_password"),
+            host="postgres",
+            database="crypidian",
+        )
+    )
+    return engine, create_session_factory(engine)
+
+
+async def seed_research_policy(sessions, consumer_sessions):
     """Policy BINANCE_USDM_REST chỉ BACKTEST_RESEARCH, có license evidence và đã qua consumer."""
     from trading_bot.domain.research.source_registry import SourceBudget, SourceRegistryEntry
 
@@ -133,10 +185,10 @@ async def seed_research_policy(sessions):
                 source_id="BINANCE_USDM_REST",
                 policy_id=revision.policy.policy_id,
             )
-    await consume_rights_events(sessions, workspace_id=WORKSPACE)
+    await consume_rights_events(consumer_sessions, workspace_id=WORKSPACE)
 
 
-async def seed_persisted_bundle(sessions):
+async def seed_persisted_bundle(ingestion_sessions, admin_sessions, backtest_sessions):
     """Persist nến synthetic H01 rồi dựng manifest v4/bundle qua rights gate + loader thật."""
     import hashlib
 
@@ -173,7 +225,7 @@ async def seed_persisted_bundle(sessions):
     frames = (("1h", timedelta(hours=1), 8, 4), ("4h", timedelta(hours=4), 2, 1))
     instrument = uuid4()
     raw = uuid4()
-    async with UnitOfWork(sessions, workspace_id=WORKSPACE) as uow:
+    async with UnitOfWork(ingestion_sessions, workspace_id=WORKSPACE) as uow:
         uow.session.add(
             MarketInstrument(
                 id=instrument,
@@ -241,15 +293,32 @@ async def seed_persisted_bundle(sessions):
                         is_closed=True,
                     )
                 )
+    async with UnitOfWork(ingestion_sessions, workspace_id=WORKSPACE) as uow:
+        ingested_bar_count = await uow.session.scalar(
+            text("SELECT count(*) FROM public.market_bar WHERE workspace_id=:workspace"),
+            {"workspace": WORKSPACE},
+        )
+        assert ingested_bar_count == sum(frame[2] for frame in frames), (
+            f"fixture_ingestion_market_bar_count:{ingested_bar_count}"
+        )
+    other_workspace = UUID(int=WORKSPACE.int + 1)
+    async with UnitOfWork(backtest_sessions, workspace_id=other_workspace) as uow:
+        visible_bars = await uow.session.scalar(text("SELECT count(*) FROM public.market_bar"))
+        visible_instruments = await uow.session.scalar(
+            text("SELECT count(*) FROM public.market_instrument")
+        )
+        assert (visible_bars, visible_instruments) == (0, 0), (
+            f"fixture_market_data_cross_workspace:{visible_bars}:{visible_instruments}"
+        )
     now = datetime.now(UTC)
-    async with UnitOfWork(sessions, workspace_id=WORKSPACE) as uow:
+    async with UnitOfWork(backtest_sessions, workspace_id=WORKSPACE) as uow:
         manifests = BacktestDatasetManifestRepository(uow.session)
         gate = SourceRegistryBackfillRightsGate(
             workspace_id=WORKSPACE, repository=SourceRegistryRepository(uow.session)
         )
         market = MarketDataRepository(uow.session)
-        inputs = []
-        for timeframe, _, _, warmup_bars in frames:
+        manifest_records = []
+        for timeframe, _, expected_bar_count, warmup_bars in frames:
             request = RestBackfillRequest(
                 symbol="BTCUSDT",
                 interval=timeframe,
@@ -267,6 +336,27 @@ async def seed_persisted_bundle(sessions):
                 closed_only=True,
                 source=source,
             )
+            if len(bars) != expected_bar_count:
+                visibility = await uow.session.execute(
+                    text("""
+                        SELECT current_user,
+                               NULLIF(current_setting('app.workspace_id', true), '')::text,
+                               has_table_privilege(current_user, 'public.market_bar', 'SELECT'),
+                               (SELECT string_agg(policyname || ':' || roles::text || ':' ||
+                                   coalesce(qual, ''), ';')
+                                  FROM pg_catalog.pg_policies WHERE schemaname='public'
+                                   AND tablename='market_bar'),
+                               (SELECT count(*) FROM public.market_bar
+                                 WHERE workspace_id=:workspace AND symbol='BTCUSDT'
+                                   AND timeframe=:timeframe)
+                    """),
+                    {"workspace": WORKSPACE, "timeframe": timeframe},
+                )
+                raise AssertionError(
+                    "fixture_market_bar_count:"
+                    f"{timeframe}:{len(bars)}:{expected_bar_count}:{ingested_bar_count}:"
+                    f"{visibility.one()}"
+                )
             manifest = build_backtest_dataset_manifest(
                 request,
                 evaluation_start=evaluation_start,
@@ -276,7 +366,21 @@ async def seed_persisted_bundle(sessions):
                 prepared_at=now,
                 schema_version=4,
             )
+            manifest_records.append((timeframe, manifest))
+
+    async with UnitOfWork(admin_sessions, workspace_id=WORKSPACE) as uow:
+        manifests = BacktestDatasetManifestRepository(uow.session)
+        for _, manifest in manifest_records:
             await manifests.append(workspace_id=WORKSPACE, manifest=manifest)
+
+    async with UnitOfWork(backtest_sessions, workspace_id=WORKSPACE) as uow:
+        manifests = BacktestDatasetManifestRepository(uow.session)
+        gate = SourceRegistryBackfillRightsGate(
+            workspace_id=WORKSPACE, repository=SourceRegistryRepository(uow.session)
+        )
+        market = MarketDataRepository(uow.session)
+        inputs = []
+        for _, manifest in manifest_records:
             inputs.append(
                 await BacktestDatasetReplayLoader(
                     repository=manifests, rights_gate=gate, market_data=market
@@ -284,7 +388,8 @@ async def seed_persisted_bundle(sessions):
                     workspace_id=WORKSPACE, dataset_hash=manifest.dataset_hash, now=now
                 )
             )
-        bundle = build_backtest_dataset_replay_bundle(tuple(inputs))
+    bundle = build_backtest_dataset_replay_bundle(tuple(inputs))
+    async with UnitOfWork(admin_sessions, workspace_id=WORKSPACE) as uow:
         await BacktestDatasetReplayBundleRepository(uow.session).append(
             workspace_id=WORKSPACE, bundle=bundle
         )
@@ -292,17 +397,17 @@ async def seed_persisted_bundle(sessions):
 
 
 async def seed():
-    import json
 
-    from trading_bot.adapters.database.models.backtest_job_entities import BacktestReplayJobRecord
+    from trading_bot.adapters.database.repositories.backtest_replay_jobs import (
+        BacktestReplayJobRepository,
+    )
     from trading_bot.application.backtest_replay_jobs import BacktestReplayJobSubmission
     from trading_bot.domain.strategy.contracts import DecisionSnapshot
 
-    engine, sessions = engine_and_sessions()
+    identity_engine, identity_sessions = admin_web_engine_and_sessions()
     membership_id = uuid4()
     account_id = uuid4()
-    job_ids = tuple(uuid4() for _ in range(7))
-    async with sessions() as session, session.begin():
+    async with identity_sessions() as session, session.begin():
         await session.execute(
             text(
                 "INSERT INTO workspace (id,name,slug,mode,status) VALUES (:id,'Proof "
@@ -328,10 +433,71 @@ async def seed():
             ),
             {"id": membership_id, "workspace": WORKSPACE, "user_id": account_id},
         )
-    await seed_research_policy(sessions)
+    await identity_engine.dispose()
+    identity_engine, identity_sessions = admin_web_engine_and_sessions()
+    consumer_engine, consumer_sessions = ingestion_worker_engine_and_sessions()
+    backtest_engine, backtest_sessions = backtest_worker_engine_and_sessions()
+    await seed_research_policy(identity_sessions, consumer_sessions)
+    # Ingestion ghi OHLCV; backtest đọc qua rights gate; admin-web ghi manifest/bundle.
+    bundle = await seed_persisted_bundle(consumer_sessions, identity_sessions, backtest_sessions)
+    await consumer_engine.dispose()
+    requests = tuple(
+        BacktestReplayJobSubmission(
+            bundle_hash=bundle.dataset_hash,
+            strategy_release_id="h01-v1",
+            execution_interval="1h",
+            starting_equity=Decimal("10000"),
+            per_trade_risk_fraction=Decimal("0.01"),
+            fee_rate=Decimal("0.001"),
+            slippage_rate=Decimal("0"),
+            seed=index,
+            learning_intent="TRAINING_BASE",
+        )
+        for index in range(7)
+    )
+    job_ids = []
+    async with UnitOfWork(identity_sessions, workspace_id=WORKSPACE) as uow:
+        repository = BacktestReplayJobRepository(uow.session)
+        for request in requests:
+            job = await repository.enqueue(
+                workspace_id=WORKSPACE,
+                requested_by=membership_id,
+                request=request,
+            )
+            job_ids.append(job.id)
+    await identity_engine.dispose()
+    # Tạo lease thật bằng worker role; chỉ role này được phép cập nhật trạng thái job.
+    worker_id = "candidate-proof-e2e"
+    lease_duration = timedelta(minutes=5)
+    claimed_jobs = {}
+    claim_time = datetime.now(UTC)
+    async with UnitOfWork(backtest_sessions, workspace_id=WORKSPACE) as uow:
+        repository = BacktestReplayJobRepository(uow.session)
+        for _ in range(len(requests)):
+            job = await repository.claim_next(
+                workspace_id=WORKSPACE,
+                worker_id=worker_id,
+                now=claim_time,
+                lease_duration=lease_duration,
+            )
+            assert job is not None, "Backtest worker không claim được job fixture."
+            seed_value = int(job.request_payload["seed"])
+            assert seed_value not in claimed_jobs
+            claimed_jobs[seed_value] = (job.id, job.lease_generation)
+            assert await repository.update_progress(
+                workspace_id=WORKSPACE,
+                job_id=job.id,
+                worker_id=worker_id,
+                generation=job.lease_generation,
+                stage="persist",
+                progress=80,
+                now=claim_time,
+                lease_duration=lease_duration,
+            )
+    assert set(claimed_jobs) == set(range(len(requests)))
+    replay_engine, replay_sessions = replay_writer_engine_and_sessions()
     # Gate TRAINING (b7d9f1a3c5e8) đếm lại MarketBar và child manifest v4 thật, nên bundle
     # phải dựng từ nến đã persist qua rights gate + loader như luồng backfill sản phẩm.
-    bundle = await seed_persisted_bundle(sessions)
     bundle, comparison = build_h01_dataset_runtime_replay(
         WORKSPACE,
         bundle=bundle,
@@ -372,87 +538,45 @@ async def seed():
         entry_symbol=snapshot.symbol,
     )
     trial_ids = []
-    async with sessions() as session, session.begin():
-        await session.execute(
-            text("SELECT set_config('app.workspace_id', :workspace, true)"),
-            {"workspace": str(WORKSPACE)},
-        )
-        for index in range(7):
-            learning_job_id = job_ids[index]
-            trial_manifest = replace(manifest, seed=index, learning_job_id=str(learning_job_id))
-            request = BacktestReplayJobSubmission(
-                bundle_hash=bundle.dataset_hash,
-                strategy_release_id="h01-v1",
-                execution_interval="1h",
-                starting_equity=Decimal("10000"),
-                per_trade_risk_fraction=Decimal("0.01"),
-                fee_rate=Decimal("0.001"),
-                slippage_rate=Decimal("0"),
-                seed=index,
-                learning_intent="TRAINING_BASE",
-            )
-            request_payload = request.to_payload()
-            job = BacktestReplayJobRecord(
-                id=learning_job_id,
-                workspace_id=WORKSPACE,
-                requested_by=membership_id,
-                bundle_hash=request.bundle_hash,
-                strategy_release_id=request.strategy_release_id,
-                execution_interval=request.execution_interval,
-                request_payload=request_payload,
-                canonical_request=json.dumps(
-                    request_payload,
-                    ensure_ascii=False,
-                    sort_keys=True,
-                    separators=(",", ":"),
-                ),
-                status="RUNNING",
-                stage="persist",
-                progress=80,
-                cancel_requested=False,
-                attempt_count=1,
-                lease_owner="fixture-worker",
-                lease_generation=1,
-                lease_until=datetime.now(UTC) + timedelta(minutes=5),
-                result_run_ids=[],
-            )
-            session.add(job)
-            await session.flush()
-            closed_trade = replace(trade, trade_id=f"proof-trade-{index}")
-            observations = (observation,)
-            trades = (closed_trade,)
-            if index == 6:
-                observations_list = []
-                trades_list = []
-                for ordinal, minutes in enumerate((0, 70, 130, 190)):
-                    at = bundle.evaluation_start + timedelta(minutes=minutes)
-                    entry = replace(snapshot, decision_time=at, snapshot_id=f"split:{ordinal}")
-                    observations_list.append(ReplayObservation(str(ordinal), at, at, entry))
-                    trades_list.append(
-                        replace(
-                            trade,
-                            trade_id=f"split-trade-{ordinal}",
-                            opened_at=at + timedelta(seconds=1),
-                            closed_at=at + timedelta(minutes=1),
-                            entry_decision_at=at,
-                            entry_decision_snapshot_id=entry.snapshot_id,
-                            entry_features_hash=calculate_entry_features_hash(
-                                entry.snapshot_id, at, manifest.feature_schema_hash, feature_values
-                            ),
-                        )
+    for index in range(7):
+        learning_job_id, lease_generation = claimed_jobs[index]
+        trial_manifest = replace(manifest, seed=index, learning_job_id=str(learning_job_id))
+        closed_trade = replace(trade, trade_id=f"proof-trade-{index}")
+        observations = (observation,)
+        trades = (closed_trade,)
+        if index == 6:
+            observations_list = []
+            trades_list = []
+            for ordinal, minutes in enumerate((0, 70, 130, 190)):
+                at = bundle.evaluation_start + timedelta(minutes=minutes)
+                entry = replace(snapshot, decision_time=at, snapshot_id=f"split:{ordinal}")
+                observations_list.append(ReplayObservation(str(ordinal), at, at, entry))
+                trades_list.append(
+                    replace(
+                        trade,
+                        trade_id=f"split-trade-{ordinal}",
+                        opened_at=at + timedelta(seconds=1),
+                        closed_at=at + timedelta(minutes=1),
+                        entry_decision_at=at,
+                        entry_decision_snapshot_id=entry.snapshot_id,
+                        entry_features_hash=calculate_entry_features_hash(
+                            entry.snapshot_id, at, manifest.feature_schema_hash, feature_values
+                        ),
                     )
-                observations = tuple(observations_list)
-                trades = tuple(trades_list)
-            by_event = dict(
-                zip((item.snapshot.snapshot_id for item in observations), trades, strict=True)
-            )
-            report = BacktestRunner().run(
-                observations,
-                manifest=trial_manifest,
-                evaluator=lambda item, values=by_event: values[item.snapshot_id],
-            )
-            assert isinstance(report, EvaluationReport), report
-            receipt = await BacktestOutcomeRepository(session).append_sensitivity_run(
+                )
+            observations = tuple(observations_list)
+            trades = tuple(trades_list)
+        by_event = dict(
+            zip((item.snapshot.snapshot_id for item in observations), trades, strict=True)
+        )
+        report = BacktestRunner().run(
+            observations,
+            manifest=trial_manifest,
+            evaluator=lambda item, values=by_event: values[item.snapshot_id],
+        )
+        assert isinstance(report, EvaluationReport), report
+        async with UnitOfWork(replay_sessions, workspace_id=WORKSPACE) as uow:
+            receipt = await BacktestOutcomeRepository(uow.session).append_sensitivity_run(
                 workspace_id=WORKSPACE,
                 sensitivity_run=SensitivityRun(
                     SensitivityScenario("base", "BASE"), trial_manifest, report
@@ -460,14 +584,22 @@ async def seed():
                 trade_outcomes=trades,
                 dataset_bundle=bundle,
             )
-            job.status = "SUCCEEDED"
-            job.stage = "completed"
-            job.progress = 100
-            job.lease_owner = None
-            job.lease_until = None
-            job.result_run_ids = [str(receipt.run_id)]
-            trial_ids.append(str(receipt.trial_record_id))
-    await engine.dispose()
+        async with UnitOfWork(backtest_sessions, workspace_id=WORKSPACE) as uow:
+            finished = await BacktestReplayJobRepository(uow.session).finish(
+                workspace_id=WORKSPACE,
+                job_id=learning_job_id,
+                worker_id=worker_id,
+                generation=lease_generation,
+                status="SUCCEEDED",
+                stage="complete",
+                progress=100,
+                now=datetime.now(UTC),
+                result_run_ids=(str(receipt.run_id),),
+            )
+            assert finished, "Backtest worker không thể hoàn tất job fixture."
+        trial_ids.append(str(receipt.trial_record_id))
+    await replay_engine.dispose()
+    await backtest_engine.dispose()
     return {
         "trial_ids": trial_ids,
         "membership_id": str(membership_id),
@@ -476,8 +608,9 @@ async def seed():
 
 
 async def grant_training():
-    engine, sessions = engine_and_sessions()
-    async with UnitOfWork(sessions, workspace_id=WORKSPACE) as uow:
+    admin_engine, admin_sessions = admin_web_engine_and_sessions()
+    consumer_engine, consumer_sessions = ingestion_worker_engine_and_sessions()
+    async with UnitOfWork(admin_sessions, workspace_id=WORKSPACE) as uow:
         registry = SourceRegistryRepository(uow.session)
         history = await registry.get_entry(workspace_id=WORKSPACE, source_id="BINANCE_USDM_REST")
         now = await registry.database_clock(workspace_id=WORKSPACE)
@@ -490,13 +623,13 @@ async def grant_training():
             **pending_license_kwargs(LICENSE_SCOPE, LICENSE_REF),
         )
         await registry.append_revision(workspace_id=WORKSPACE, revision=pending.current)
-    async with UnitOfWork(sessions, workspace_id=WORKSPACE) as uow:
+    async with UnitOfWork(admin_sessions, workspace_id=WORKSPACE) as uow:
         await SourceRegistryRepository(uow.session).finalize_policy(
             workspace_id=WORKSPACE,
             source_id="BINANCE_USDM_REST",
             policy_id=pending.current.policy.policy_id,
         )
-    async with UnitOfWork(sessions, workspace_id=WORKSPACE) as uow:
+    async with UnitOfWork(admin_sessions, workspace_id=WORKSPACE) as uow:
         registry = SourceRegistryRepository(uow.session)
         history = await registry.get_entry(workspace_id=WORKSPACE, source_id="BINANCE_USDM_REST")
         now = await registry.database_clock(workspace_id=WORKSPACE)
@@ -516,14 +649,15 @@ async def grant_training():
             uow.session, workspace_id=WORKSPACE, revision=updated.current
         )
         await registry.append_revision(workspace_id=WORKSPACE, revision=updated.current)
-    async with UnitOfWork(sessions, workspace_id=WORKSPACE) as uow:
+    async with UnitOfWork(admin_sessions, workspace_id=WORKSPACE) as uow:
         await SourceRegistryRepository(uow.session).finalize_policy(
             workspace_id=WORKSPACE,
             source_id="BINANCE_USDM_REST",
             policy_id=updated.current.policy.policy_id,
         )
-    await consume_rights_events(sessions, workspace_id=WORKSPACE)
-    await engine.dispose()
+    await consume_rights_events(consumer_sessions, workspace_id=WORKSPACE)
+    await admin_engine.dispose()
+    await consumer_engine.dispose()
     return {"training_granted": True}
 
 
@@ -626,6 +760,7 @@ async def verify():
     # `wp06_authorize_replay_training_bundle` từ chối session_user khác.
     engine, sessions = engine_and_sessions()
     builder_engine, builder_sessions = builder_engine_and_sessions()
+    writer_engine, writer_sessions = replay_writer_engine_and_sessions()
     service = CandidateUniverseProofService(builder_sessions)
     trial = UUID(STATE["trial_ids"][0])
     first = await service.build(workspace_id=WORKSPACE, trial_record_id=trial)
@@ -633,10 +768,9 @@ async def verify():
     assert retry.duplicate
     assert retry.record_id == first.record_id
     assert retry.proof == first.proof
-    # Probe privileged điều phối writers; actual builder login được kiểm riêng.
-    # Cùng khóa trial/query với bytes khác bị unique constraint từ chối, không ghi đè.
+    # Builder là product writer; cùng khóa trial/query với bytes khác phải bị unique key chặn.
     try:
-        async with UnitOfWork(sessions, workspace_id=WORKSPACE) as uow:
+        async with UnitOfWork(builder_sessions, workspace_id=WORKSPACE) as uow:
             await uow.session.execute(
                 text("""INSERT INTO candidate_universe_proof
                 SELECT (jsonb_populate_record(NULL::candidate_universe_proof,
@@ -662,13 +796,12 @@ async def verify():
     assert not any(
         key in json.loads(first.proof.canonical_json) for key in ("features", "labels", "samples")
     )
-    async with UnitOfWork(sessions, workspace_id=WORKSPACE) as uow:
+    async with UnitOfWork(builder_sessions, workspace_id=WORKSPACE) as uow:
         count = await uow.session.scalar(
             text("SELECT count(*) FROM candidate_training_rights WHERE proof_id=:id"),
             {"id": first.record_id},
         )
         assert count == 2
-        await uow.session.execute(text("SET LOCAL ROLE crypidian_candidate_builder"))
         privileges = (
             await uow.session.execute(
                 text(
@@ -678,8 +811,7 @@ async def verify():
             )
         ).one()
         assert privileges == (True, True, False, False)
-    async with UnitOfWork(sessions, workspace_id=UUID(int=WORKSPACE.int + 1)) as uow:
-        await uow.session.execute(text("SET LOCAL ROLE crypidian_candidate_builder"))
+    async with UnitOfWork(builder_sessions, workspace_id=UUID(int=WORKSPACE.int + 1)) as uow:
         assert (
             await uow.session.scalar(
                 text("SELECT count(*) FROM candidate_universe_proof WHERE workspace_id=:id"),
@@ -688,7 +820,7 @@ async def verify():
             == 0
         )
     try:
-        async with UnitOfWork(sessions, workspace_id=WORKSPACE) as uow:
+        async with UnitOfWork(writer_sessions, workspace_id=WORKSPACE) as uow:
             await insert_extra(uow.session, trial)
     except DBAPIError as error:
         if "WP06_OUTCOME_TRIAL_SEALED_BY_PROOF" not in str(error):
@@ -717,11 +849,12 @@ async def verify():
     await asyncio.wait_for(locked.wait(), 10)
 
     async def append_after():
-        async with UnitOfWork(sessions, workspace_id=WORKSPACE) as uow:
+        async with UnitOfWork(writer_sessions, workspace_id=WORKSPACE) as uow:
+            await uow.session.execute(text("SET LOCAL lock_timeout = '30s'"))
             await insert_extra(uow.session, trial_two)
 
     insert_task = await start_and_confirm_lock_wait(
-        engine, sessions, "INSERT INTO backtest_trade_outcome", append_after
+        writer_engine, writer_sessions, "INSERT INTO backtest_trade_outcome", append_after
     )
     release.set()
     await proof_task
@@ -738,11 +871,11 @@ async def verify():
         BacktestOutcomeRepository.load_trade_outcome_rows = original
     # INSERT giữ parent lock trước; proof chờ commit rồi thấy extra outcome và fail count.
     trial_three = UUID(STATE["trial_ids"][2])
-    async with UnitOfWork(sessions, workspace_id=WORKSPACE) as writer:
+    async with UnitOfWork(writer_sessions, workspace_id=WORKSPACE) as writer:
         await insert_extra(writer.session, trial_three)
         proof_task = await start_and_confirm_lock_wait(
             builder_engine,
-            sessions,
+            builder_sessions,
             "wp06_lock_candidate_trial",
             lambda: service.build(workspace_id=WORKSPACE, trial_record_id=trial_three),
         )
@@ -761,6 +894,7 @@ async def verify():
             == 0
         )
     await builder_engine.dispose()
+    await writer_engine.dispose()
     await engine.dispose()
     return {
         "counts": [1, 1, 0],
@@ -1181,6 +1315,90 @@ async def empty_downgrade():
     return {"locker_role_removed": True}
 
 
+async def comparator_state():
+    """Đọc trạng thái role/policy comparator sau mỗi bước migration riêng."""
+    engine, sessions = engine_and_sessions()
+    async with sessions() as session:
+        role_secure = await session.scalar(
+            text("""
+                SELECT NOT rolcanlogin AND NOT rolinherit AND NOT rolbypassrls
+                    AND NOT rolsuper AND NOT rolcreatedb AND NOT rolcreaterole
+                    AND NOT rolreplication
+                  FROM pg_catalog.pg_roles WHERE rolname='crypidian_manifest_comparator'
+            """)
+        )
+        unsafe_membership = await session.scalar(
+            text("""
+                SELECT EXISTS (
+                    SELECT 1
+                      FROM pg_catalog.pg_auth_members membership
+                      JOIN pg_catalog.pg_roles comparator ON comparator.oid=membership.roleid
+                      JOIN pg_catalog.pg_roles member_role ON member_role.oid=membership.member
+                     WHERE comparator.rolname='crypidian_manifest_comparator'
+                       AND member_role.rolname <> 'crypidian_migrator'
+                )
+            """)
+        )
+        policy = await session.execute(
+            text("""
+                SELECT policy.polcmd='r' AND policy.polpermissive
+                    AND policy.polroles = ARRAY[comparator.oid]::oid[]
+                    AND pg_catalog.pg_get_expr(policy.polqual, policy.polrelid)
+                        LIKE '%app.workspace_id%'
+                  FROM pg_catalog.pg_policy policy
+                  JOIN pg_catalog.pg_roles comparator
+                    ON comparator.rolname='crypidian_manifest_comparator'
+                 WHERE policy.polrelid='public.dataset_manifest'::pg_catalog.regclass
+                   AND policy.polname='dataset_manifest_comparator_select'
+            """)
+        )
+        policy_workspace_scoped = policy.scalar_one_or_none() is True
+        function_owner = await session.scalar(
+            text("""
+                SELECT owner.rolname
+                  FROM pg_catalog.pg_proc function
+                  JOIN pg_catalog.pg_namespace namespace ON namespace.oid=function.pronamespace
+                  JOIN pg_catalog.pg_roles owner ON owner.oid=function.proowner
+                 WHERE namespace.nspname='public'
+                   AND function.proname='wp06_manifest_payload_matches'
+            """)
+        )
+    await engine.dispose()
+    return {
+        "role_secure": role_secure is True,
+        "unsafe_membership": unsafe_membership is True,
+        "policy_workspace_scoped": policy_workspace_scoped,
+        "payload_function_owner": function_owner,
+    }
+
+
+async def market_data_policy_state():
+    """Kiểm tra allowlist market-data và predicate theo workspace."""
+    engine, sessions = engine_and_sessions()
+    async with sessions() as session:
+        policies = (
+            await session.execute(
+                text("""
+                    SELECT tablename, array_to_string(roles, ',') AS roles, qual
+                    FROM pg_catalog.pg_policies
+                    WHERE schemaname='public'
+                      AND tablename IN ('market_instrument', 'market_bar')
+                      AND policyname='workspace_isolation'
+                    ORDER BY tablename
+                """)
+            )
+        ).all()
+    await engine.dispose()
+    assert [row.tablename for row in policies] == ["market_bar", "market_instrument"]
+    role_sets = {row.tablename: set(row.roles.split(",")) for row in policies}
+    assert all("app.workspace_id" in row.qual for row in policies)
+    return {
+        "market_bar_roles": sorted(role_sets["market_bar"]),
+        "market_instrument_roles": sorted(role_sets["market_instrument"]),
+        "workspace_predicate": True,
+    }
+
+
 async def assert_acl_denied(sessions, statement):
     """Xác nhận DB từ chối truy vấn thật bằng SQLSTATE quyền truy cập."""
     try:
@@ -1472,6 +1690,8 @@ async def main():
         "trainer": trainer,
         "lease-boundary": lease_boundary,
         "empty-downgrade": empty_downgrade,
+        "comparator-state": comparator_state,
+        "market-data-policy-state": market_data_policy_state,
         "grant-training": grant_training,
         "denied": denied,
         "verify": verify,

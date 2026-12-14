@@ -38,7 +38,7 @@ def test_backtest_market_rls_revision_chain_and_single_head() -> None:
     alembic_cfg = Config(str(ROOT / "alembic.ini"))
     alembic_cfg.set_main_option("script_location", str(ROOT / "migrations"))
     heads = ScriptDirectory.from_config(alembic_cfg).get_heads()
-    assert heads == ["5d0f3b2c8e19"]
+    assert heads == ["c4e6a8b0d2f4"]
 
 
 def test_backtest_market_rls_upgrade_adds_worker_without_extra_grants(
