@@ -1019,6 +1019,7 @@
   const applyLayers = () => {
     const p = payload;
     paintVolume(p);
+    if (typeof updateExpectedVolatility === "function") updateExpectedVolatility(p.expected_volatility);
     zigzagLine.set(p.zigzag || null, layerOn("zigzag"));
     drawSignal(p);
     drawQuote();
@@ -1061,6 +1062,52 @@
   };
 
   let firstRender = true;
+  const formatBandNum = (v) => {
+    if (typeof v !== "number" || !Number.isFinite(v)) return "—";
+    if (Math.abs(v) >= 1000) return v.toLocaleString("vi-VN", { maximumFractionDigits: 2 });
+    if (Math.abs(v) >= 1) return v.toLocaleString("vi-VN", { maximumFractionDigits: 4 });
+    return v.toLocaleString("vi-VN", { maximumFractionDigits: 6 });
+  };
+  const updateExpectedVolatility = (ev) => {
+    const box = document.querySelector("[data-sig9-band]");
+    if (!box || !ev) return;
+    let regimeEl = box.querySelector("[data-sig9-regime]");
+    if (ev.regime_label) {
+      if (!regimeEl) {
+        regimeEl = document.createElement("span");
+        regimeEl.className = "badge badge-neutral";
+        regimeEl.setAttribute("data-sig9-regime", "");
+        box.querySelector(".mc-sig9-band__head")?.appendChild(regimeEl);
+      }
+      regimeEl.textContent = ev.regime_label;
+    } else if (regimeEl) {
+      regimeEl.remove();
+    }
+    const disclaimerEl = box.querySelector("[data-sig9-disclaimer]");
+    if (disclaimerEl && ev.disclaimer) disclaimerEl.textContent = ev.disclaimer;
+    const noteEl = box.querySelector("[data-sig9-note]");
+    const metricsEl = box.querySelector("[data-sig9-metrics]");
+    if (ev.status === "OK") {
+      if (noteEl) noteEl.hidden = true;
+      if (metricsEl) {
+        metricsEl.hidden = false;
+        const setTxt = (sel, txt) => {
+          const el = metricsEl.querySelector(sel);
+          if (el) el.textContent = txt;
+        };
+        setTxt("[data-sig9-move]", `±${Number(ev.expected_move_pct).toLocaleString("vi-VN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%`);
+        setTxt("[data-sig9-band50]", `${formatBandNum(ev.band_50_low)} – ${formatBandNum(ev.band_50_high)}`);
+        setTxt("[data-sig9-band80]", `${formatBandNum(ev.band_80_low)} – ${formatBandNum(ev.band_80_high)}`);
+        setTxt("[data-sig9-samples]", `${ev.sample_count} nến · ${ev.bootstrap_paths} đường`);
+      }
+    } else {
+      if (metricsEl) metricsEl.hidden = true;
+      if (noteEl) {
+        noteEl.hidden = false;
+        noteEl.textContent = ev.note || "Chưa đủ dữ liệu nến đóng để ước lượng dải biến động 4 giờ.";
+      }
+    }
+  };
   const render = (p) => {
     payload = p;
     barTimes = p.bars.map((bar) => bar.time);
@@ -1068,6 +1115,7 @@
     const c = palette();
     candles.setData(p.bars);
     paintVolume(p);
+    if (typeof updateExpectedVolatility === "function") updateExpectedVolatility(p.expected_volatility);
     ema20.setData(p.lines.ema_20 || []);
     ema50.setData(p.lines.ema_50 || []);
     vwap.setData(p.lines.session_vwap || []);

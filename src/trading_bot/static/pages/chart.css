@@ -833,6 +833,9 @@
 .mc-r-buckets > div { border: 1px solid var(--border-subtle, rgba(148, 163, 184, 0.25)); border-radius: 0.45rem; padding: 0.35rem 0.25rem; background: var(--bg-surface-subtle); }
 .mc-r-buckets dt { font-size: 0.66rem; opacity: 0.8; }
 .mc-r-buckets dd { margin: 0; font-weight: 700; font-size: 0.82rem; font-variant-numeric: tabular-nums; }
+.mc-sig9-band { border: 1px solid var(--border-subtle, rgba(148, 163, 184, 0.25)); border-radius: 0.55rem; padding: 0.55rem 0.65rem; background: var(--bg-surface-subtle); display: grid; gap: 0.4rem; margin-bottom: 0.6rem; }
+.mc-sig9-band__head { display: flex; align-items: center; justify-content: space-between; gap: 0.4rem; flex-wrap: wrap; }
+.mc-sig9-band__head .mc-insights__subhead { margin: 0; }
 .mc-setup-stats-table { width: 100%; border-collapse: collapse; font-size: 0.78rem; font-variant-numeric: tabular-nums; }
 .mc-setup-stats-table th, .mc-setup-stats-table td { padding: 0.25rem 0.3rem; border-bottom: 1px solid var(--border-subtle, rgba(148, 163, 184, 0.2)); text-align: right; }
 .mc-setup-stats-table th:first-child, .mc-setup-stats-table td:first-child { text-align: left; }

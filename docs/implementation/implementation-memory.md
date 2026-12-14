@@ -2,6 +2,21 @@
 
 Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗi vòng phải đọc toàn bộ phần liên quan; sau vòng phải ghi nhật ký, rồi đọc lại mục vừa ghi để xác minh. Lưu quyết định, lỗi và bài học có ích cho vòng sau; không ghi secret, credential, dữ liệu cá nhân hoặc thông tin tài khoản sàn.
 
+## 2026-12-14 — CRY-54 `[SIG-9]`: Dải biến động dự kiến 4 giờ bằng bootstrap lợi suất theo chế độ
+
+- **Nguyên tắc triển khai:** Sau khi owner xác nhận làm `CRY-54`, xây dựng hoàn toàn tách biệt khỏi điều kiện vào lệnh (`used_in_entry_rules=False`, `is_directional_forecast=False`) và ghi rõ không phải dự báo hướng.
+- **Thay đổi:**
+  - `src/trading_bot/domain/strategy/expected_volatility.py`: `compute_expected_volatility_band` phân loại chế độ biến động (`LOW_VOL`/`NORMAL_VOL`/`HIGH_VOL`) từ rolling std 20 nến, rút bootstrap tất định 500 đường (`random.Random(20261214)`) dài 4 giờ, trả về khoảng 50% (`p25–p75`), khoảng 80% (`p10–p90`) và `expected_move_pct`; fail-closed (`INSUFFICIENT_DATA` nếu `< 30` lợi suất, `TIMEFRAME_TOO_WIDE` nếu khung > 4h).
+  - `src/trading_bot/application/market_chart.py`: gắn `expected_volatility` và phiên bản `sig9-bootstrap-v1` vào `build_market_chart_payload`.
+  - `src/trading_bot/templates/admin/market_chart.html`, `src/trading_bot/static/market-chart.js`, `src/trading_bot/static/pages/chart.css`: hiển thị khối `#mc-sig9-band` trong tab **Thống kê** trên `/admin/chart` (cập nhật an toàn qua `textContent` khi polling/đổi khung).
+  - `docs/research/glossary-vi.md`: bổ sung thuật ngữ `Expected volatility band (SIG-9)`.
+  - `tests/unit/test_cry54_sig9_expected_volatility.py`: kiểm chứng tính tất định, nhãn phi hướng/không dùng vào entry, fail-closed và tích hợp `build_market_chart_payload`.
+- **Kiểm chứng:**
+  - `uv run pytest tests/unit/test_cry54_sig9_expected_volatility.py -q` → **3 passed in 0.09s**.
+  - `uv run python scripts/run_regression.py --suite chart --with-ruff` → `ruff check` sạch lỗi; **131 passed in 55.32s** (4 tệp unit + Playwright E2E).
+  - `uv run ruff format --check` → đạt.
+  - `docker compose -p crypidian-review up -d --build --no-deps admin-web` + `GET http://127.0.0.1:8000/health/live` → `HEALTH_HTTP=200`.
+
 ## 2026-12-14 — CRY-120 `[MB-04/deferred]`: Đối soát 4 mục review MB-04 & thêm partial expression index `idempotency_key` trên `risk_decision`
 
 - **Đối soát từng mục trong `CRY-120` với code hiện hành:**

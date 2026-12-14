@@ -1259,6 +1259,12 @@ Bảng nguồn cho bộ fixture `tests/unit/test_cry241_golden_feature_formulas.
 |---|---|---|---|
 | Attention score (relative activity) | Điểm mức độ chú ý tương đối | `attention-v1` xếp hạng phân vị mid-rank riêng cho quote volume, độ lớn thay đổi OI 24h và độ lớn funding rate; sau đó lấy trung bình các metric hợp lệ trong cùng symbol/source/window/seasonality bucket với Decimal precision 28 và `ROUND_HALF_EVEN`. Cần tối thiểu 20 mẫu baseline/metric; thiếu snapshot hoặc coverage thấp trả `DEGRADED`/`UNKNOWN`, không thay bằng 0. Đây chỉ là mô tả hoạt động tương đối, chưa được đánh giá hiệu quả và không thể hiện hướng giá, chất lượng tín hiệu hay khuyến nghị giao dịch. | [attention.py](../../src/trading_bot/domain/research/attention.py) · [NIST Percentiles](https://itl.nist.gov/div898/handbook/prc/section2/prc262.htm) (kiểm tra 10/12/2026) |
 
+## BY. Expected volatility band — SIG-9 (CRY-54, 14/12/2026)
+
+| Thuật ngữ (EN) | Tiếng Việt | Định nghĩa và giới hạn | Nguồn |
+|---|---|---|---|
+| Expected volatility band (regime bootstrap) | Dải biến động dự kiến (bootstrap theo chế độ) | `sig9-bootstrap-v1` ước lượng khoảng giá có thể dao động trong 4 giờ (`band_50_low`–`band_50_high` cho phân vị 25–75% và `band_80_low`–`band_80_high` cho phân vị 10–90%) bằng bootstrap tất định 500 đường đi từ lợi suất lịch sử cùng chế độ biến động (`LOW_VOL`/`NORMAL_VOL`/`HIGH_VOL`, cửa sổ rolling std 20 nến). Yêu cầu tối thiểu 30 lợi suất; khung > 4 giờ trả `TIMEFRAME_TOO_WIDE`. **Chỉ là thước đo độ lớn dao động, KHÔNG phải dự báo hướng và KHÔNG dùng làm điều kiện vào lệnh.** | [expected_volatility.py](../../src/trading_bot/domain/strategy/expected_volatility.py) · [WBS SIG-9](../superpowers/plans/2026-11-15-sig-market-structure-scalping-chart-wbs.md#sig-9--d%E1%BA%A3i-bi%E1%BA%BFn-%C4%91%E1%BB%99ng-d%E1%BB%B1-ki%E1%BA%BFn-t%C3%B9y-ch%E1%BB%8Dn-%C6%B0u-ti%C3%AAn-th%E1%BA%A5p) |
+
 
 
 Bảng này đã phủ golden fixture cho mọi công thức `FeatureCalculator` (kể cả MACD và z-score inclusive). Chữ ký semantic review của owner vẫn chờ — fixture này chỉ là bằng chứng đối chiếu kỹ thuật, không thay thế reviewers.
