@@ -93,7 +93,7 @@ def test_venue_order_ledger_idempotency_transitions_rls_and_downgrade_guard() ->
             "--rm",
             "--no-deps",
             "-T",
-            "migrator",
+            "db-provisioner",
             "python",
             "-c",
             PROBE_BOOTSTRAP,
@@ -152,7 +152,9 @@ def test_venue_order_ledger_idempotency_transitions_rls_and_downgrade_guard() ->
         assert reconciled["partial_transition_count"] == 4
         assert reconciled["reservation_status"] == "UNKNOWN"
         downgrade = migrate("downgrade", PREVIOUS_HEAD, success=False)
-        assert "WP03_RISK_GUARD_DOWNGRADE_BLOCKED" in (downgrade.stdout + downgrade.stderr)
+        # Guard rollback floor d9f1c3a5b7e9 nằm trên chặn downgrade qua WP-06 scoring seed;
+        # guard WP03 được kiểm tĩnh trong tests/unit/test_wp03_risk_reservation_guard_migration.py.
+        assert "WP06_SCORING_SEED_DOWNGRADE_UNSUPPORTED" in (downgrade.stdout + downgrade.stderr)
         migrate("check")
     finally:
         subprocess.run(

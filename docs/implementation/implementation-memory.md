@@ -2,6 +2,18 @@
 
 Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗi vòng phải đọc toàn bộ phần liên quan; sau vòng phải ghi nhật ký, rồi đọc lại mục vừa ghi để xác minh. Lưu quyết định, lỗi và bài học có ích cho vòng sau; không ghi secret, credential, dữ liệu cá nhân hoặc thông tin tài khoản sàn.
 
+## 2026-12-14 — WP-03 (`CRY-17`, `CRY-151..153`, `CRY-156` / Task9): Hoàn thiện & xác minh toàn bộ nền tảng thực thi Binance USDⓈ-M (offline + DB + fake-venue E2E)
+
+- **Nguyên nhân & quyết định:**
+  1. Kiểm kê cho thấy toàn bộ phần kỹ thuật của `WP-03A` (`CRY-287..289`), `WP-03B` (`CRY-290..291`), `WP-03C` (`CRY-292..293`) và `WP-03D` (`CRY-294..295`) đã có đầy đủ trên `dev`, chỉ còn `test_wp03_venue_order_ledger.py` dùng service `migrator` (không còn quyền `SET ROLE` / seed `workspace` sau hardening least-privilege) và kỳ vọng guard downgrade cũ dưới rollback floor `d9f1c3a5b7e9`.
+  2. Đã chuyển `run_probe(...)` trong `tests/e2e/test_wp03_venue_order_ledger.py` sang service `db-provisioner` (`crypidian_admin`, giữ nguyên `migrator` cho `alembic`) và đồng bộ kỳ vọng rollback floor `d9f1c3a5b7e9` (`WP06_SCORING_SEED_DOWNGRADE_UNSUPPORTED`), giữ kiểm tĩnh `WP03_RISK_GUARD_DOWNGRADE_BLOCKED` trong `test_wp03_risk_reservation_guard_migration.py`.
+  3. Phần `WP-03E` (`CRY-155`, `CRY-296`, `CRY-297`) vẫn giữ trạng thái `Blocked` do chờ tài khoản/credential Binance Futures Demo thật; `LIVE` luôn bị khóa mặc định.
+- **Kiểm chứng:**
+  - `uv run ruff check src tests` → `All checks passed!`, `git diff --check` sạch, `alembic heads` → duy nhất `c4e6a8b0d2f4 (head)`.
+  - `PYTHONPATH=. uv run mypy` trên 14 tệp domain/application WP-03 → `Success: no issues found in 14 source files`.
+  - Unit WP-03 (18 tệp `test_binance_*`, `test_venue_*`, `test_wp03*`) → **339 passed in 1.74s**.
+  - E2E Compose PostgreSQL WP-03 (`test_wp03c_user_stream_e2e.py`, `test_wp03c_algo_protection_e2e.py`, `test_wp03d_venue_reconciliation_e2e.py` và `test_wp03_venue_order_ledger.py` `1 passed in 53.21s`) → cả 4 file đều **passed** (0 failed, 0 skipped).
+
 ## 2026-12-14 — CRY-164 (`WP-05G`) & CRY-309: Xác minh vận hành quyền dữ liệu, sửa backfill RLS `c5e7a9b1d3f5` và probe E2E WP-05
 
 - **Nguyên nhân & quyết định:**
