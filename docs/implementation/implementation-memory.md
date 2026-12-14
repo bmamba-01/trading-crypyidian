@@ -2,6 +2,20 @@
 
 Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗi vòng phải đọc toàn bộ phần liên quan; sau vòng phải ghi nhật ký, rồi đọc lại mục vừa ghi để xác minh. Lưu quyết định, lỗi và bài học có ích cho vòng sau; không ghi secret, credential, dữ liệu cá nhân hoặc thông tin tài khoản sàn.
 
+## 2026-12-14 — CRY-536 `[SEC-01b]`: Bổ sung `crypidian_backtest_worker` vào policy RLS `workspace_isolation` của bảng market
+
+- **Nguyên nhân:** Migration `o8c9d0e1f2a3` thu hẹp policy `workspace_isolation` trên các bảng market về `crypidian_trading_runtime, crypidian_trainer_worker, crypidian_ingestion_worker`, bỏ sót `crypidian_backtest_worker` dù role này đã có `SELECT` grant trên `market_bar`, `market_instrument` (`f7a9c1e3d5b7`) và `market_funding` (`d8f1b3a5c7e9`).
+- **Thay đổi:**
+  - `migrations/versions/4c9e2a1b7d08_sec01b_backtest_worker_market_rls.py` (head mới kế tiếp `3b8d5f2a9c14`): `ALTER POLICY workspace_isolation ON public."{table}" TO ... crypidian_backtest_worker` cho `market_bar`, `market_instrument`, `market_funding`, giữ nguyên workspace predicate và không cấp quyền ghi; `downgrade()` khôi phục đúng danh sách role của `o8c9d0e1f2a3`.
+  - `tests/unit/test_sec01b_backtest_worker_market_rls_migration.py`: kiểm tra Alembic 1 head (`4c9e2a1b7d08`), kiểm tra SQL `upgrade()`/`downgrade()`.
+  - `tests/e2e/test_sec01b_backtest_worker_market_rls_e2e.py`: kiểm chứng trên PostgreSQL Compose thật với 2 workspace (`WS_A`, `WS_B`): `ingestion-worker` nạp dữ liệu, `backtest-worker` (`MarketDataRepository.list_bars` & SQL) đọc đúng workspace đã bind, cô lập chéo, `DELETE` bị từ chối, `downgrade 3b8d5f2a9c14` bị RLS chặn (0 dòng) và `upgrade head` khôi phục bình thường.
+  - `tests/e2e/test_wp06_candidate_universe_proof.py`: chuyển kiểm tra `alembic heads`/`current` sang lấy `expected_head` động từ `ScriptDirectory` thay vì hardcode `f3a4b5c6d7e8` (lưu ý: `test_wp06_candidate_universe_proof.py` vẫn còn vướng lỗi downgrade cũ `WP06_DRIFT_SOURCE_RIGHTS_HASH_DOWNGRADE_POPULATED_DENIED` thuộc `CRY-525`).
+- **Kiểm chứng:**
+  - `uv run alembic heads` → `4c9e2a1b7d08 (head)`.
+  - `uv run pytest tests/unit/test_sec01b_backtest_worker_market_rls_migration.py tests/unit/test_sec01b_direct_operational_grants_migration.py -q` → **6 passed in 0.24s**.
+  - `uv run pytest tests/e2e/test_sec01b_backtest_worker_market_rls_e2e.py -q` → **1 passed in 41.56s**.
+  - `uv run ruff format --check` & `uv run ruff check` trên 4 tệp sửa/thêm → đạt.
+
 ## 2026-12-14 — Chạy toàn bộ regression suite (`--all --with-ruff`) và xử lý 3 lỗi tồn đọng
 
 - **Phát hiện khi chạy `uv run python scripts/run_regression.py --all --with-ruff` (38 tệp unit + Playwright E2E trên 5 nhóm `admin_ui`, `chart`, `reports`, `learning`, `security`):**

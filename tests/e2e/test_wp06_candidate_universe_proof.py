@@ -7,6 +7,8 @@ import sys
 from pathlib import Path
 from uuid import uuid4
 
+from alembic.config import Config
+from alembic.script import ScriptDirectory
 from scripts.docker_image import build_image_reference, ensure_image_available
 
 from tests.e2e.test_learning_fold_outcome_verifier import _compose
@@ -28,6 +30,11 @@ def test_database_candidate_proof_and_training_rights_boundaries():
     }
     ensure_image_available(root, image)
     probe = "/e2e-tests/e2e/probes/wp06_candidate_universe_proof.py"
+    alembic_cfg = Config(str(root / "alembic.ini"))
+    alembic_cfg.set_main_option("script_location", str(root / "migrations"))
+    heads_list = ScriptDirectory.from_config(alembic_cfg).get_heads()
+    assert len(heads_list) == 1
+    expected_head = heads_list[0]
 
     def run_probe(role, mode, state=None):
         env = environment | {"WP06_STATE": json.dumps(state or {})}
@@ -93,7 +100,7 @@ def test_database_candidate_proof_and_training_rights_boundaries():
             root, project, environment, "run", "--rm", "--no-deps", "migrator", "alembic", "heads"
         )
         assert heads.stdout.count("(head)") == 1
-        assert "f3a4b5c6d7e8 (head)" in heads.stdout
+        assert f"{expected_head} (head)" in heads.stdout
         _compose(
             root,
             project,
@@ -281,6 +288,6 @@ def test_database_candidate_proof_and_training_rights_boundaries():
         current = _compose(
             root, project, environment, "run", "--rm", "--no-deps", "migrator", "alembic", "current"
         )
-        assert "f3a4b5c6d7e8 (head)" in current.stdout
+        assert f"{expected_head} (head)" in current.stdout
     finally:
         _compose(root, project, environment, "down", "--volumes", "--remove-orphans")
