@@ -664,3 +664,7 @@ Bọc `bot_decision` kèm `{window}` (`LIMIT`) vào subquery trước khi `LEFT 
 ### Sửa TomSelect Dark Mode & tối ưu `/admin/chart` full-width — 12/12/2026
 
 Sửa `src/trading_bot/static/admin.css`, `src/trading_bot/static/pages/chart.css` và `src/trading_bot/templates/admin/market_chart.html`: khắc phục TomSelect nền trắng khi focus, nâng `z-index` thanh công cụ, đưa biểu đồ về 100% chiều ngang (`540px` cao) và chuyển danh sách vùng ICT xuống dưới canvas. Kiểm chứng: `pytest tests/unit/test_admin_market_chart.py tests/unit/test_dark_mode_theme_sync.py -q` đạt (0 skipped).
+
+### CRY-512, CRY-513, CRY-514 (`Done`) — Khắc phục 3 nhóm QA regression unit tests — 14/12/2026
+
+Cập nhật `proposal_backtest.WARMUP_BARS = 600` cùng fixture `700` nến trong `tests/unit/test_ai3_proposal_backtest.py` (đáp ứng warm-up 3x EMA200 từ `CRY-445`), đồng bộ tập 6 recipe exit `1h/4h` FX-8 trong `tests/unit/test_backtest_dataset_replay_context.py`, và cô lập `compose.yaml` + `.secrets/garage.env` giả lập trong `tmp_path` cho `tests/unit/test_candidate_builder_boundary.py` & `tests/unit/test_backtest_replay_writer_boundary.py`. Kiểm chứng: `ruff check`, `ruff format --check` đạt; `pytest` 4 file **25 passed in 82.15s** (0 failed, 0 skipped). Chuyển `CRY-512`, `CRY-513`, `CRY-514` sang `Done`.

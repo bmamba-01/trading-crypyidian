@@ -126,11 +126,20 @@ def test_context_provider_emits_point_in_time_exit_evidence_for_v2_recipes() -> 
     provider(observations[0].snapshot)
     second = provider(observations[1].snapshot)
 
-    # Bundle có nến 1h/4h, không có 15m: recipe khung 1h (H03 v2, v3-1h) và v3-4h nhận bằng
-    # chứng; H06 v2 và H03 v3-15m (khung 15m) thì không.
+    # Bundle có nến 1h/4h, không có 15m: mọi recipe exit khung 1h/4h nhận bằng chứng;
+    # các recipe khung 15m (H06 v2, H03 v3-15m, H03 v4-15m) thì không.
+    expected_recipes = {
+        "h03-exit-v2",
+        "h03-exit-v3-1h",
+        "h03-exit-v3-4h",
+        "h03-exit-v4-1h",
+        "h03-exit-v4-4h",
+        "h06-exit-v3-1h",
+    }
     recipes = {item.recipe_id for item in second.exit_evidence_by_bar}
-    assert recipes == {"h03-exit-v2", "h03-exit-v3-1h", "h03-exit-v3-4h"}
-    assert len(second.exit_evidence_by_bar) == 3 * len(second.execution_events)
+    assert recipes == expected_recipes
+    assert recipes.isdisjoint({"h06-exit-v2", "h03-exit-v3-15m", "h03-exit-v4-15m"})
+    assert len(second.exit_evidence_by_bar) == len(expected_recipes) * len(second.execution_events)
     events = {event.bar_key: event for event in second.execution_events}
     v2_items = [e for e in second.exit_evidence_by_bar if e.recipe_id == "h03-exit-v2"]
     v3_items = {

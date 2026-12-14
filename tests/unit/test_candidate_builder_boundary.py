@@ -2,17 +2,24 @@
 
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
 
 
-def test_compose_builder_secret_is_exclusive_and_opt_in():
+def test_compose_builder_secret_is_exclusive_and_opt_in(tmp_path: Path):
     root = Path(__file__).parents[2]
+    # Tạo bản sao compose.yaml kèm .secrets/garage.env giả lập trong tmp_path để chạy độc lập.
+    shutil.copy2(root / "compose.yaml", tmp_path / "compose.yaml")
+    secrets_dir = tmp_path / ".secrets"
+    secrets_dir.mkdir(exist_ok=True)
+    (secrets_dir / "garage.env").write_text("GARAGE_ADMIN_TOKEN=synthetic\n", encoding="utf-8")
+
     result = subprocess.run(
         ["docker", "compose", "--profile", "*", "config", "--format", "json"],
-        cwd=root,
+        cwd=tmp_path,
         capture_output=True,
         text=True,
         check=True,
