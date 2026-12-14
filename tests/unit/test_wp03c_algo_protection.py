@@ -51,6 +51,8 @@ class _FakeAlgoTransport:
         self.triggered_on_cancel_ids: set[int] = set()
         self.triggered_orders: dict[int, dict[str, object]] = {}
         self.canceled_orders: dict[int, dict[str, object]] = {}
+        self.query_mode: str = "ok"
+        self.mismatch_algo_id: int | None = None
 
     def send(self, request: BinanceHttpRequest) -> BinanceHttpResponse:
         self.requests.append(request)
@@ -129,6 +131,27 @@ class _FakeAlgoTransport:
 
         if request.method == "GET" and parsed.path == "/fapi/v1/algoOrder":
             aid = int(qs["algoId"][0])
+            if self.query_mode == "fail" and (
+                aid in self.triggered_orders or aid in self.canceled_orders
+            ):
+                return BinanceHttpResponse(500, (), b'{"code": 1000, "msg": "internal error"}')
+            if self.query_mode == "mismatch" and aid == self.mismatch_algo_id:
+                return BinanceHttpResponse(
+                    200,
+                    (),
+                    json.dumps(
+                        {
+                            "algoId": aid,
+                            "clientAlgoId": f"mismatch-{aid}",
+                            "algoType": "CONDITIONAL",
+                            "orderType": "STOP_MARKET",
+                            "algoStatus": "NEW",
+                            "symbol": "BTCUSDT",
+                            "triggerPrice": "60000",
+                            "updateTime": 1_730_000_002_000,
+                        }
+                    ).encode("utf-8"),
+                )
             if aid in self.triggered_orders:
                 return BinanceHttpResponse(
                     200, (), json.dumps(self.triggered_orders[aid]).encode("utf-8")
@@ -417,6 +440,84 @@ def test_trigger_on_cancel_during_replace_keeps_link_and_coverage() -> None:
     assert linked is not None
     assert linked.triggered_quantity == Decimal("1.0")
     assert "trade-trigger-cancel" in linked.linked_fill_ids
+
+
+def test_query_after_cancel_failure_opens_fail_closed() -> None:
+    """Cancel thành công nhưng query lỗi -> không coi canceled, đóng gate và leo thang."""
+    transport = _FakeAlgoTransport()
+    adapter = _make_adapter(transport)
+    coordinator = AlgoProtectionCoordinator(
+        algo_port=adapter, clock=lambda: datetime(2026, 11, 26, 4, 3, tzinfo=UTC)
+    )
+    intent_id = uuid4()
+
+    res1 = coordinator.on_confirmed_entry_fill(
+        entry_intent_id=intent_id,
+        symbol="BTCUSDT",
+        protective_side="SELL",
+        confirmed_position_qty=Decimal("0.4"),
+        trigger_price=Decimal("60000"),
+    )
+    assert res1.placed_algo_id == 5001
+
+    transport.query_mode = "fail"
+    res2 = coordinator.on_confirmed_entry_fill(
+        entry_intent_id=intent_id,
+        symbol="BTCUSDT",
+        protective_side="SELL",
+        confirmed_position_qty=Decimal("1.0"),
+        trigger_price=Decimal("60000"),
+    )
+
+    assert res2.placed_algo_id == 5002
+    assert res2.canceled_algo_ids == ()  # Không thể xác nhận 5001 đã canceled.
+    assert res2.entry_gate_open is False
+    assert res2.escalations[0].reason_code == "PROTECTION_STATE_UNKNOWN"
+    assert "5001" in res2.escalations[0].detail
+
+    links = {link.algo_id: link for link in coordinator.links_for(symbol="BTCUSDT")}
+    assert links[5001].algo_status is AlgoOrderStatus.UNKNOWN
+    assert links[5001].rejection_reason == "PROTECTION_QUERY_UNAVAILABLE"
+    assert links[5002].confirmed_quantity == Decimal("1.0")
+
+
+def test_query_after_cancel_mismatch_opens_fail_closed() -> None:
+    """Cancel thành công nhưng query trả NEW -> bất khớp, đóng gate và leo thang."""
+    transport = _FakeAlgoTransport()
+    adapter = _make_adapter(transport)
+    coordinator = AlgoProtectionCoordinator(
+        algo_port=adapter, clock=lambda: datetime(2026, 11, 26, 4, 4, tzinfo=UTC)
+    )
+    intent_id = uuid4()
+
+    res1 = coordinator.on_confirmed_entry_fill(
+        entry_intent_id=intent_id,
+        symbol="BTCUSDT",
+        protective_side="SELL",
+        confirmed_position_qty=Decimal("0.4"),
+        trigger_price=Decimal("60000"),
+    )
+    assert res1.placed_algo_id == 5001
+
+    transport.query_mode = "mismatch"
+    transport.mismatch_algo_id = 5001
+    res2 = coordinator.on_confirmed_entry_fill(
+        entry_intent_id=intent_id,
+        symbol="BTCUSDT",
+        protective_side="SELL",
+        confirmed_position_qty=Decimal("1.0"),
+        trigger_price=Decimal("60000"),
+    )
+
+    assert res2.placed_algo_id == 5002
+    assert res2.canceled_algo_ids == ()
+    assert res2.entry_gate_open is False
+    assert res2.escalations[0].reason_code == "PROTECTION_STATE_MISMATCH"
+
+    links = {link.algo_id: link for link in coordinator.links_for(symbol="BTCUSDT")}
+    assert links[5001].algo_status is AlgoOrderStatus.NEW
+    assert links[5001].rejection_reason == "PROTECTION_CANCEL_STATE_MISMATCH"
+    assert links[5002].confirmed_quantity == Decimal("1.0")
 
 
 def test_algo_rejection_and_triggered_order_fill_linkage() -> None:
