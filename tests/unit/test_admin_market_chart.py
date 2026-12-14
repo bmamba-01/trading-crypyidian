@@ -10,10 +10,16 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID, uuid4
 
+import pytest
 from fastapi.testclient import TestClient
 
+from trading_bot.adapters.database.repositories.bot_reports import ReportChartBot
 from trading_bot.app import create_app
-from trading_bot.application.bot_reporting import BotReportError
+from trading_bot.application.bot_reporting import (
+    NOT_FOUND_MESSAGE,
+    BotReportError,
+    MarketChartScope,
+)
 from trading_bot.application.market_chart import (
     NOTICE_NO_TAKER,
     NOTICE_SESSIONS_HIDDEN,
@@ -175,27 +181,6 @@ SIGNAL_VIEW = {
 }
 
 
-class _AdminService:
-    def __init__(self) -> None:
-        self.bots = [
-            {
-                "id": str(BOT_ID),
-                "name": "Bot BTC",
-                "status": "ENABLED",
-                "account": {"mode": "PAPER", "status": "ACTIVE"},
-            },
-            {
-                "id": str(OTHER_BOT),
-                "name": "Bot khác",
-                "status": "PAUSED",
-                "account": {"mode": "PAPER", "status": "ACTIVE"},
-            },
-        ]
-
-    async def list_bots(self, principal: Principal) -> list[dict[str, Any]]:
-        return self.bots
-
-
 class _Reporting:
     def __init__(
         self,
@@ -206,16 +191,31 @@ class _Reporting:
         self.bars = bars
         self.error = error
         self.series = series if series is not None else {"BTCUSDT": ["1m", "5m", "1h"]}
+        self.bots = [
+            ReportChartBot(BOT_ID, "Bot BTC", "ENABLED"),
+            ReportChartBot(OTHER_BOT, "Bot khác", "DISABLED"),
+        ]
+        self.open_symbols: dict[UUID, list[str]] = {}
         self.calls: list[dict[str, Any]] = []
         self.overview_calls: list[dict[str, Any]] = []
         self.setup_calls: list[dict[str, Any]] = []
         self.decision_calls: list[dict[str, Any]] = []
         self.history_calls: list[dict[str, Any]] = []
 
-    async def list_market_series(self, principal: Principal, *, bot_id: UUID) -> dict:
+    async def get_market_chart_scope(
+        self, principal: Principal, *, bot_id: UUID | None, symbol: str | None, timeframe: str
+    ) -> MarketChartScope:
         if self.error is not None:
             raise self.error
-        return self.series
+        if bot_id is not None and bot_id not in {bot.bot_id for bot in self.bots}:
+            raise BotReportError(404, "REPORT_NOT_FOUND", NOT_FOUND_MESSAGE)
+        positions = {
+            bot: [
+                code for code in codes if timeframe in self.series[code] and symbol in (None, code)
+            ]
+            for bot, codes in self.open_symbols.items()
+        }
+        return MarketChartScope(self.bots, self.series, positions)
 
     async def get_latest_signal(self, principal: Principal, *, bot_id: UUID) -> dict:
         return SIGNAL_VIEW
@@ -379,7 +379,6 @@ def _client(reporting: _Reporting) -> TestClient:
     app.dependency_overrides[current_identity] = lambda: AuthIdentity(
         principal=principal, email="owner@crypidian.test"
     )
-    app.state.bot_admin_service = _AdminService()
     app.state.bot_reporting_service = reporting
     return TestClient(app)
 
@@ -1138,43 +1137,17 @@ def test_ck10_timeline_api_r_distribution_by_setup_and_h06_source() -> None:
     )
 
 
-def test_chart_defaults_to_active_bot_and_open_position_symbol() -> None:
-    """Mặc định ưu tiên bot đang chạy, coin đang mở lệnh và hiển thị 3 chỉ số mua/bán."""
-    paused_bot = uuid4()
-    active_bot = BOT_ID
+def test_chart_defaults_to_enabled_bot_and_open_position_symbol() -> None:
+    """Mặc định ưu tiên bot được bật, mã đang giữ vị thế và hiển thị 3 chỉ số mua/bán."""
     reporting = _Reporting(_bars(200, start=START, step=timedelta(minutes=5)))
+    reporting.bots.reverse()
     reporting.series = {"BTCUSDT": ["5m", "1h"], "ETHUSDT": ["5m", "1h"]}
-
-    async def _list_open_position_symbols(principal: Principal, *, bot_id: UUID) -> list[str]:
-        del principal
-        return ["ETHUSDT"] if bot_id == active_bot else []
-
-    reporting.list_open_position_symbols = _list_open_position_symbols  # type: ignore[attr-defined]
+    reporting.open_symbols = {BOT_ID: ["ETHUSDT"], OTHER_BOT: ["BTCUSDT"]}
     client = _client(reporting)
 
-    async def _list_bots(principal: Principal) -> list[dict[str, object]]:
-        del principal
-        return [
-            {
-                "id": paused_bot,
-                "name": "Paused Bot",
-                "status": "PAUSED",
-                "symbol": "BTCUSDT",
-                "account": {"mode": "PAPER", "status": "ACTIVE"},
-            },
-            {
-                "id": active_bot,
-                "name": "Active Bot",
-                "status": "ACTIVE",
-                "symbol": "BTCUSDT",
-                "account": {"mode": "PAPER", "status": "ACTIVE"},
-            },
-        ]
-
-    client.app.state.bot_admin_service.list_bots = _list_bots  # type: ignore[attr-defined]
     response = client.get("/admin/chart?timeframe=5m")
     assert response.status_code == 200
-    assert reporting.calls[0]["bot_id"] == active_bot
+    assert reporting.calls[0]["bot_id"] == BOT_ID
     assert reporting.calls[0]["symbol"] == "ETHUSDT"
     html = response.text
     assert "RSI 14" in html
@@ -1183,3 +1156,38 @@ def test_chart_defaults_to_active_bot_and_open_position_symbol() -> None:
     assert "Điểm coin" in html
     payload = _embedded_payload(html)
     assert set(payload["signal_metrics"]) == {"rsi_14", "macd_hist", "ema_trend", "consensus"}
+
+
+@pytest.mark.parametrize(
+    ("query", "expected_bot", "expected_symbol", "expected_timeframe"),
+    [
+        ("", OTHER_BOT, "ETHUSDT", "5m"),
+        ("?timeframe=1h", BOT_ID, "SOLUSDT", "1h"),
+        ("?symbol=BTCUSDT&timeframe=5m", BOT_ID, "BTCUSDT", "5m"),
+        (f"?bot_id={BOT_ID}", BOT_ID, "BTCUSDT", "5m"),
+        (f"?bot_id={OTHER_BOT}&symbol=SOLUSDT&timeframe=5m", OTHER_BOT, "SOLUSDT", "5m"),
+    ],
+)
+def test_chart_default_accounts_for_position_series_and_keeps_explicit_filters(
+    query: str, expected_bot: UUID, expected_symbol: str, expected_timeframe: str
+) -> None:
+    reporting = _Reporting([], series={"BTCUSDT": ["5m"], "SOLUSDT": ["1h"], "ETHUSDT": ["5m"]})
+    reporting.bots = [
+        ReportChartBot(BOT_ID, "Bot A", "ENABLED"),
+        ReportChartBot(OTHER_BOT, "Bot B", "ENABLED"),
+    ]
+    reporting.open_symbols = {BOT_ID: ["SOLUSDT"], OTHER_BOT: ["ETHUSDT"]}
+    response = _client(reporting).get(f"/admin/chart{query}")
+    assert response.status_code == 200
+    assert reporting.calls[0]["bot_id"] == expected_bot
+    assert reporting.calls[0]["symbol"] == expected_symbol
+    assert reporting.calls[0]["timeframe"] == expected_timeframe
+
+
+def test_chart_empty_report_scope_is_valid() -> None:
+    reporting = _Reporting([], series={})
+    reporting.bots = []
+    response = _client(reporting).get("/admin/chart")
+    assert response.status_code == 200
+    assert 'id="mc-bot"' not in response.text
+    assert "market-chart-data" not in response.text

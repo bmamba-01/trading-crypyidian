@@ -4,11 +4,14 @@
 (() => {
   const toast = (options) => window.crypidianToast?.show(options);
 
-  // Phạm vi "toàn không gian làm việc" không dùng bot: ẩn ô chọn bot (máy chủ cũng ẩn sẵn).
+  // Phạm vi "toàn không gian làm việc" không dùng bot: ẩn và vô hiệu hóa ô chọn bot để tránh gửi bot_id thừa.
   const scope = document.getElementById("scope");
   const botWrap = document.getElementById("bot-select-wrap");
+  const botSelect = document.getElementById("bot_id");
   const syncScope = () => {
-    if (scope && botWrap) botWrap.hidden = scope.value === "workspace";
+    const isWorkspace = scope?.value === "workspace";
+    if (scope && botWrap) botWrap.hidden = isWorkspace;
+    if (scope && botSelect) botSelect.disabled = isWorkspace;
   };
   if (scope) {
     scope.addEventListener("change", syncScope);

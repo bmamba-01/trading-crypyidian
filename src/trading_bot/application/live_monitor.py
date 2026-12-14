@@ -8,6 +8,7 @@ hàng và không gọi runtime/sàn, nên không chặn runtime.
 
 from __future__ import annotations
 
+import inspect
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -113,11 +114,14 @@ class LiveMonitorService:
                 allowed.append(bot_id)
             repository = self._repository(unit.session)
             now = self._clock()
-            rows = await repository.events(
-                workspace_id=principal.workspace_id,
-                bot_ids=allowed,
-                since=since.query_floor() if since else None,
-            )
+            event_kwargs: dict[str, Any] = {
+                "workspace_id": principal.workspace_id,
+                "bot_ids": allowed,
+                "since": since.query_floor() if since else None,
+            }
+            if "cursor" in inspect.signature(repository.events).parameters:
+                event_kwargs["cursor"] = since
+            rows = await repository.events(**event_kwargs)
             state = (
                 await self._state(repository, principal, allowed, runtime, now)
                 if include_state
@@ -272,26 +276,35 @@ def _text(value: Decimal | None) -> str | None:
 def _next_cursor(
     rows: Sequence[Mapping[str, Any]], since: LiveCursor | None, db_now: datetime
 ) -> str:
-    """Con trỏ kế tiếp: thời điểm ghi lớn nhất đã đọc; nguồn chạm LIMIT kéo con trỏ lùi lại.
+    """Con trỏ kế tiếp: thời điểm ghi lớn nhất đã đọc; nguồn chạm LIMIT giữ điểm nối.
 
-    Không có sự kiện mới thì giữ con trỏ cũ (lần đầu dùng giờ DB) để không nhảy qua hàng
-    của transaction còn đang mở.
+    Nếu nguồn chạm ``EVENT_SOURCE_LIMIT`` có nhiều bản ghi trùng mốc ``created_at`` cuối cùng,
+    lưu thêm ``(source, at, last_id)`` để đọc nốt mà không chặn tiến độ các nguồn khác.
     """
     latest: datetime | None = None
     cap: datetime | None = None
-    by_source: dict[str, list[datetime]] = {}
+    source_ties: list[tuple[str, datetime, str]] = []
+    by_source: dict[str, list[tuple[datetime, str]]] = {}
     for row in rows:
         recorded = row.get("recorded_at")
         if not isinstance(recorded, datetime):
             continue
-        by_source.setdefault(str(row.get("source")), []).append(recorded)
+        source = str(row.get("source"))
+        row_id = str(row.get("id") or "")
+        by_source.setdefault(source, []).append((recorded, row_id))
         latest = recorded if latest is None or recorded > latest else latest
     if since is not None:
-        for values in by_source.values():
-            if len(values) >= EVENT_SOURCE_LIMIT:
-                last = max(values)
-                cap = last if cap is None or last < cap else cap
+        for source, items in by_source.items():
+            if len(items) >= EVENT_SOURCE_LIMIT:
+                last_at, last_id = max(items, key=lambda item: (item[0], item[1]))
+                tied_at_last = sum(1 for item_at, _ in items if item_at == last_at)
+                if tied_at_last > 1 and last_id:
+                    source_ties.append((source, last_at, last_id))
+                else:
+                    cap = last_at if cap is None or last_at < cap else cap
     if latest is None:
+        if since is not None and since.source_ties:
+            return LiveCursor(since.recorded_at).encode()
         return (since or LiveCursor(db_now)).encode()
     if since is None:
         # Lượt đầu chỉ lấy N hàng gần nhất mỗi nguồn; từ đây trở đi đọc theo giờ DB hiện tại.
@@ -300,4 +313,4 @@ def _next_cursor(
         latest = cap
     if since is not None and latest < since.recorded_at:
         latest = since.recorded_at
-    return LiveCursor(latest).encode()
+    return LiveCursor(latest, tuple(sorted(source_ties))).encode()

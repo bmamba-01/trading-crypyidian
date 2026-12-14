@@ -150,7 +150,12 @@ class LiveMonitorRepository:
         return (await self._session.execute(text("SELECT clock_timestamp()"))).scalar_one()
 
     async def events(
-        self, *, workspace_id: UUID, bot_ids: Sequence[UUID], since: datetime | None
+        self,
+        *,
+        workspace_id: UUID,
+        bot_ids: Sequence[UUID],
+        since: datetime | None,
+        cursor: Any | None = None,
     ) -> list[dict[str, Any]]:
         """Hàng sự kiện mọi nguồn; ``since=None`` → các hàng gần nhất của mỗi nguồn."""
         if not bot_ids:
@@ -158,20 +163,34 @@ class LiveMonitorRepository:
         rows: list[dict[str, Any]] = []
         for source, template in _EVENT_QUERIES.items():
             alias = _ALIAS[source]
-            if since is None:
+            params: dict[str, Any] = {"workspace_id": workspace_id, "bot_ids": list(bot_ids)}
+            tie = cursor.tie_for(source) if cursor is not None else None
+            if tie is not None:
+                tie_at, tie_id = tie
+                window = (
+                    f"AND ({alias}.created_at > :since "
+                    f"OR ({alias}.created_at = :since AND {alias}.id > :since_id)) "
+                    f"ORDER BY {alias}.created_at, {alias}.id LIMIT {EVENT_SOURCE_LIMIT}"
+                )
+                params["since"] = tie_at
+                params["since_id"] = UUID(tie_id)
+            elif since is None:
                 lookback = INITIAL_LOOKBACK.get(source, INITIAL_LOOKBACK_DEFAULT)
                 window = (
                     f"AND {alias}.created_at > clock_timestamp() - interval '{lookback}' "
                     f"ORDER BY {alias}.created_at DESC, {alias}.id LIMIT {INITIAL_EVENT_LIMIT}"
                 )
             else:
+                effective_since = (
+                    cursor.recorded_at
+                    if cursor is not None and getattr(cursor, "source_ties", ())
+                    else since
+                )
                 window = (
                     f"AND {alias}.created_at > :since "
                     f"ORDER BY {alias}.created_at, {alias}.id LIMIT {EVENT_SOURCE_LIMIT}"
                 )
-            params: dict[str, Any] = {"workspace_id": workspace_id, "bot_ids": list(bot_ids)}
-            if since is not None:
-                params["since"] = since
+                params["since"] = effective_since
             for row in await self._rows(template.format(window=window), params):
                 rows.append(row | {"source": source})
         return rows

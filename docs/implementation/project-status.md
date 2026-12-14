@@ -672,3 +672,7 @@ Cập nhật `proposal_backtest.WARMUP_BARS = 600` cùng fixture `700` nến tro
 ### CRY-237 (`Done`) — `[WP-01D/member-admin]` Quản trị thành viên, lời mời & ma trận phân quyền — 14/12/2026
 
 Hoàn thiện API & giao diện `/admin/members` cho ma trận phân quyền RBAC (`GET /api/v1/members/permission-matrix`), thu hồi thành viên tức thì (`POST /api/v1/members/{id}/revoke` & form HTML với guard cấm tự thu hồi và cấm thu hồi/hạ Owner ACTIVE cuối cùng), nối `mfa_secret_provider` trên `create_app()`, áp `validate_password_policy` + ghi `accepted_at` khi chấp nhận lời mời, và bổ sung migration `5d0f3b2c8e19` cấp quyền DB tối thiểu + forced RLS cho `user_invitation`, `user_membership.status`, `role_binding`. Kiểm chứng: unit **34 passed**, migration **14 passed**, Compose PostgreSQL E2E **1 passed (27.30s)**, Playwright E2E **1 passed (4.74s)**. Chuyển `CRY-237` sang `Done`.
+
+### CRY-537 (`Done`) — `[WP-04C/admin-p2]` Sửa độ chính xác Báo cáo, Biểu đồ, Live và quyền Admin — 14/12/2026
+
+Đồng bộ bộ lọc HTML/CSV & drilldown `/admin/reports` (bỏ/disable `bot_id` khi `scope=workspace`), chọn bot mặc định đúng quyền `REPORT_READ`/trạng thái `ENABLED` trên `/admin/chart`, mở rộng `LiveCursor` đọc hết sự kiện trùng `created_at` trên `/admin/live`, tắt làm mới `last_seen_at` cho các lượt đọc nền polling/SSE, và ẩn thao tác không có quyền trên `/admin/bots/{id}`. Kiểm chứng: `ruff` đạt; unit **81 passed**; Playwright E2E (`/admin/reports`, `/admin/live`, `/admin/chart` 6 passed/41.96s). Chuyển `CRY-537` sang `Done`.

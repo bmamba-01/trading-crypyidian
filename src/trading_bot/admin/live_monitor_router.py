@@ -13,6 +13,7 @@ và số luồng đồng thời mỗi membership bị giới hạn để chịu 
 from __future__ import annotations
 
 import asyncio
+import inspect
 import time
 from collections.abc import AsyncIterator
 from typing import Annotated, Any, cast
@@ -242,7 +243,15 @@ async def live_stream(
             include_state = tick % STREAM_STATE_EVERY_TICKS == 0
             if now - last_auth >= STREAM_AUTH_RECHECK_SECONDS:
                 try:
-                    await _auth_service(request).authenticate(read_session_cookie(request))
+                    auth_service = _auth_service(request)
+                    cookie_val = read_session_cookie(request)
+                    if (
+                        "refresh_last_seen"
+                        in inspect.signature(auth_service.authenticate).parameters
+                    ):
+                        await auth_service.authenticate(cookie_val, refresh_last_seen=False)
+                    else:
+                        await auth_service.authenticate(cookie_val)
                 except AuthenticationFailure:
                     yield ServerSentEvent(event="auth", data={"status": 401})
                     return

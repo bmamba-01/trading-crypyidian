@@ -3,12 +3,18 @@
 from __future__ import annotations
 
 import asyncio
+import sqlite3
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
-from trading_bot.adapters.database.repositories.live_monitor import EVENT_SOURCE_LIMIT
+import pytest
+
+from trading_bot.adapters.database.repositories.live_monitor import (
+    EVENT_SOURCE_LIMIT,
+    LiveMonitorRepository,
+)
 from trading_bot.application.live_monitor import LiveMonitorService
 from trading_bot.auth.policy import Principal, Role
 from trading_bot.domain.monitoring.live_monitor import LiveCursor
@@ -207,6 +213,64 @@ def test_cursor_is_capped_by_source_that_hit_limit() -> None:
     capped = base + timedelta(seconds=EVENT_SOURCE_LIMIT - 1)
     assert result["cursor"] == LiveCursor(capped).encode()
     assert len(result["events"]) == EVENT_SOURCE_LIMIT + 1
+
+
+def test_cursor_resumes_tied_rows_without_holding_back_another_source(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    snapshot_at = NOW - timedelta(seconds=5)
+    with sqlite3.connect(":memory:") as conn:
+        conn.row_factory = sqlite3.Row
+        conn.executescript(
+            "CREATE TABLE order_intent (id, workspace_id, bot_id, created_at, symbol, side, "
+            "quantity, status, mode); "
+            "CREATE TABLE risk_reservation (id, workspace_id, bot_id, created_at, symbol, "
+            "reserved_risk, status);"
+        )
+        conn.execute(
+            "INSERT INTO risk_reservation VALUES (?, ?, ?, ?, 'BTCUSDT', '1', 'RESERVED')",
+            (str(UUID(int=500)), str(WORKSPACE), str(BOT_A), NOW.isoformat()),
+        )
+        order_at = snapshot_at + timedelta(seconds=1)
+        conn.executemany(
+            "INSERT INTO order_intent VALUES (?, ?, ?, ?, 'BTCUSDT', 'LONG', '1', "
+            "'ACCEPTED', 'PAPER')",
+            [
+                (str(UUID(int=n)), str(WORKSPACE), str(BOT_A), order_at.isoformat())
+                for n in range(1, 222)
+            ],
+        )
+
+        async def rows(_repository: object, query: str, params: dict[str, Any]) -> list[dict]:
+            if "FROM order_intent o" not in query and "FROM risk_reservation r" not in query:
+                return []
+            query = query.replace("ANY(:bot_ids)", ":bot_id")
+            bindings = {
+                key: value.isoformat() if isinstance(value, datetime) else str(value)
+                for key, value in params.items()
+            }
+            bindings["bot_id"] = str(BOT_A)
+            return [
+                dict(row)
+                | {
+                    "id": UUID(row["id"]),
+                    "recorded_at": datetime.fromisoformat(row["recorded_at"]),
+                    "occurred_at": datetime.fromisoformat(row["occurred_at"]),
+                }
+                for row in conn.execute(query, bindings)
+            ]
+
+        monkeypatch.setattr(FakeRepository, "_rows", rows, raising=False)
+        monkeypatch.setattr(FakeRepository, "events", LiveMonitorRepository.events)
+        first = _read(since=LiveCursor(snapshot_at))
+        assert [event["id"] for event in first["events"]] == [
+            *(f"order:{UUID(int=n)}" for n in range(1, 201)),
+            f"reservation:{UUID(int=500)}",
+        ]
+        second = _read(since=LiveCursor.parse(first["cursor"]))
+        assert [event["id"] for event in second["events"]] == [
+            f"order:{UUID(int=n)}" for n in range(201, 222)
+        ]
 
 
 def test_state_combines_positions_equity_health_and_bots() -> None:
