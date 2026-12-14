@@ -1,5 +1,7 @@
 # Project plan và trạng thái triển khai
 
+**14/12/2026 — CRY-523 `[QA/e2e-regression]` Done:** Khôi phục `min-height: 44px` cho toàn bộ input/select/button trên `.bt-page` (`/admin/backtests`) trong `admin-density.css`. `test_backtest_admin_ui.py` + `test_dark_mode_theme_sync.py` đạt **3 passed / 0 skipped**. Chi tiết [implementation memory](./implementation-memory.md).
+
 **14/12/2026 — Rà soát & tinh chỉnh toàn bộ `/admin/reports`:** Chuẩn hóa `.report-filter__row--sub` thành lưới 3 cột đối xứng, `.metric-grid` thành 3–4 cột dễ đọc theo breakpoint, và đưa form `Bối cảnh thị trường` lên cùng 1 hàng gọn gàng. Unit + Playwright desktop/mobile **13 passed / 0 skipped**; đã kiểm tra trực quan toàn bộ tab & khung. Chi tiết [implementation memory](./implementation-memory.md).
 
 **14/12/2026 — Tối ưu `/admin/reports` (xóa lặp, đồng bộ font & lưới 3–4 cột):** Xóa khối `#report-mistake-attribution` bị lặp đôi trong `reports.html`, chuẩn hóa cỡ chữ `h3`/`h4` (`--fs-md`/`--fs-sm`) và mở rộng lưới desktop 3–4 cột (`.report-comparison-grid`, `.report-breakdown-grid`, `.metric-grid`) trong `reports.css`. Unit + Playwright desktop/mobile **13 passed / 0 skipped**. Chi tiết [implementation memory](./implementation-memory.md).
