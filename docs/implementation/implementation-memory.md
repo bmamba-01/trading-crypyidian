@@ -8671,3 +8671,14 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - `node --check src/trading_bot/static/chart-insights.js`: đạt.
   - `uv run pytest tests/unit/test_admin_market_chart.py tests/e2e/test_admin_market_chart_playwright.py -q`: **34 passed in 49.39s** (0 skipped).
   - Khởi động lại `crypidian-review-admin-web-1`: `http://127.0.0.1:8000/health/live` trả HTTP **200**.
+
+### 2026-12-14 — Đồng bộ nền subtle & tương phản nhãn/giá trị cho các component tương tự trên toàn Admin Web
+
+- **Phát hiện sau rà soát:** Các lưới thông số dùng chung (`.kv-grid`, `.ops-kv-grid`), thẻ so sánh/phân rã báo cáo (`.report-comparison-card`, `.report-breakdown-card`), danh sách vùng ICT (`.mc-zones__list`) và ô phân phối R (`.mc-r-buckets`) đang thiếu nền subtle và phân cấp rõ giữa nhãn (`dt`) với giá trị (`dd`).
+- **Thay đổi đã triển khai:**
+  - `src/trading_bot/static/pages/admin-density.css`: bổ sung style `:where(.kv-grid, .ops-kv-grid) > div:not(.kv)` có nền `var(--bg-surface-subtle)`, viền `1px`, bo góc `0.5rem`, `dt` mờ và `dd` `font-weight: 600` + `tabular-nums`.
+  - `src/trading_bot/static/pages/reports.css`: bổ sung `background: var(--bg-surface-subtle)` cho `.report-comparison-card, .report-breakdown-card`.
+  - `src/trading_bot/static/pages/chart.css`: chuyển `.mc-zones__list` sang lưới responsive 2 cột trên desktop với nền subtle cho từng `.mc-zones__row`, và bổ sung nền subtle cho `.mc-r-buckets > div`.
+- **Kiểm chứng:**
+  - `uv run pytest tests/e2e/test_admin_market_chart_playwright.py tests/e2e/test_cry371_reports_filters_playwright.py tests/e2e/test_wp06_learning_registry_scoring_playwright.py tests/e2e/test_admin_dashboard_playwright.py -q`: **12 passed in 81.78s** (0 skipped).
+  - Khởi động lại `crypidian-review-admin-web-1`: `http://127.0.0.1:8000/health/live` trả HTTP **200**.

@@ -645,7 +645,7 @@
 @media (min-width: 1360px) {
   .report-comparison-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
-.report-comparison-card, .report-breakdown-card { padding: 0.6rem 0.75rem; border-radius: 0.65rem; border: 1px solid var(--border-subtle, rgba(128, 128, 128, 0.22)); min-width: 0; }
+.report-comparison-card, .report-breakdown-card { padding: 0.6rem 0.75rem; border-radius: 0.65rem; border: 1px solid var(--border-subtle, rgba(128, 128, 128, 0.22)); background: var(--bg-surface-subtle); min-width: 0; }
 .report-comparison-label { display: block; font-size: 0.76rem; color: var(--text-muted); margin-bottom: 0.2rem; }
 .report-breakdown-card h4 { margin: 0 0 0.45rem; font-size: 0.85rem; }
 .report-breakdown-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.25rem; font-size: 0.82rem; }
