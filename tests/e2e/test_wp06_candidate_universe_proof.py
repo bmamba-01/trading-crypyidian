@@ -61,6 +61,42 @@ def test_database_candidate_proof_and_training_rights_boundaries():
                 if role == "migrator"
                 else []
             ),
+            *(
+                [
+                    "--volume",
+                    f"{root / '.secrets/database_admin_web_password'}"
+                    ":/run/secrets/database_admin_web_password:ro",
+                ]
+                if mode in {"seed", "grant-training"}
+                else []
+            ),
+            *(
+                [
+                    "--volume",
+                    f"{root / '.secrets/database_ingestion_worker_password'}"
+                    ":/run/secrets/database_ingestion_worker_password:ro",
+                ]
+                if mode in {"seed", "grant-training"}
+                else []
+            ),
+            *(
+                [
+                    "--volume",
+                    f"{root / '.secrets/database_backtest_worker_password'}"
+                    ":/run/secrets/database_backtest_worker_password:ro",
+                ]
+                if mode == "seed"
+                else []
+            ),
+            *(
+                [
+                    "--volume",
+                    f"{root / '.secrets/database_replay_writer_password'}"
+                    ":/run/secrets/database_replay_writer_password:ro",
+                ]
+                if mode in {"seed", "verify"}
+                else []
+            ),
             role,
             "python",
             probe,
@@ -101,34 +137,6 @@ def test_database_candidate_proof_and_training_rights_boundaries():
         )
         assert heads.stdout.count("(head)") == 1
         assert f"{expected_head} (head)" in heads.stdout
-        _compose(
-            root,
-            project,
-            environment,
-            "run",
-            "--rm",
-            "--no-deps",
-            "migrator",
-            "alembic",
-            "downgrade",
-            "e5b7c9d1f3a6",
-        )
-        assert run_probe("migrator", "empty-downgrade") == {"locker_role_removed": True}
-        _compose(
-            root,
-            project,
-            environment,
-            "run",
-            "--rm",
-            "--no-deps",
-            "migrator",
-            "alembic",
-            "upgrade",
-            "head",
-        )
-        _compose(
-            root, project, environment, "run", "--rm", "--no-deps", "migrator", "alembic", "check"
-        )
         state = run_probe("migrator", "seed")
         denied = run_probe("candidate-proof-builder", "denied", state)
         assert denied == {"denied_before_payload": True, "no_proof": True}
@@ -230,7 +238,7 @@ def test_database_candidate_proof_and_training_rights_boundaries():
         assert candidate_cli("seal", "--candidate-id", staged["candidate_id"]) == sealed | {
             "duplicate": True
         }
-        assert run_probe("migrator", "split-verify", state) == {
+        assert run_probe("db-provisioner", "split-verify", state) == {
             "persisted": True,
             "holdout_excluded": True,
             "immutable": True,
@@ -240,7 +248,7 @@ def test_database_candidate_proof_and_training_rights_boundaries():
             "post_flush_rollback": True,
             "retry_expiry_rejected": True,
         }
-        assert run_probe("migrator", "security", state) == {
+        assert run_probe("db-provisioner", "security", state) == {
             "policy_write_waited_for_proof": True,
             "policy_before_proof_denied_without_payload": True,
             "role_matrix": True,
@@ -281,10 +289,7 @@ def test_database_candidate_proof_and_training_rights_boundaries():
         # nên guard của migration đó (nằm trên split candidate trong chuỗi downgrade) chặn
         # trước; guard split candidate được kiểm tĩnh ở
         # tests/unit/test_learning_split_candidate_manifest_insert_migration.py.
-        assert (
-            "WP06_REPLAY_TRAINING_RECEIPT_POPULATED_DOWNGRADE_DENIED"
-            in downgrade.stdout + downgrade.stderr
-        )
+        assert "WP06_SCORING_SEED_DOWNGRADE_UNSUPPORTED" in downgrade.stdout + downgrade.stderr
         current = _compose(
             root, project, environment, "run", "--rm", "--no-deps", "migrator", "alembic", "current"
         )

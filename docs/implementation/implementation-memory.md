@@ -2,6 +2,22 @@
 
 Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗi vòng phải đọc toàn bộ phần liên quan; sau vòng phải ghi nhật ký, rồi đọc lại mục vừa ghi để xác minh. Lưu quyết định, lỗi và bài học có ích cho vòng sau; không ghi secret, credential, dữ liệu cá nhân hoặc thông tin tài khoản sàn.
 
+## 2026-12-14 — CRY-524..534: Khắc phục 11 lỗi hồi quy migration & Compose PostgreSQL E2E (head `c4e6a8b0d2f4`)
+
+- **Nguyên nhân & quyết định:**
+  1. `origin/dev` có trùng revision ID `5d0f3b2c8e19` (`wp01d` và `cry237`) cùng nhánh `6e1a4c3d9f20` (`mb04_risk_decision_idempotency_index`). Đã loại bỏ file trùng `5d0f3b2c8e19_cry237_member_admin_privileges.py` (giữ `5d0f3b2c8e19_wp01d_member_admin_invitation_rls_grants.py` làm cha của `6e1a4c3d9f20`) và nối `c4e6a8b0d2f4_wp06_replay_writer_persistence_rls.py` sau `6e1a4c3d9f20` để chuỗi Alembic có đúng 1 head `c4e6a8b0d2f4`.
+  2. `CRY-524`: `c4e6a8b0d2f4` mở rộng policy `workspace_isolation` trên `backtest_run`, `backtest_trial`, `backtest_report`, `backtest_scenario`, `backtest_trade_outcome` cho `crypidian_trainer_worker, crypidian_replay_writer` và bổ sung `crypidian_candidate_builder` vào policy `workspace_isolation` của `market_bar` (khôi phục lại trên downgrade); `wp06_entry_lineage.py` kiểm đúng quyền tối thiểu `(False, False, False, False)` cho `crypidian_app` và `crypidian_admin_web` trên `backtest_trade_outcome`.
+  3. `CRY-525..530, 532, 533`: Các guard downgrade dùng `LOCK TABLE ... IN ACCESS EXCLUSIVE MODE` + `NO FORCE ROW LEVEL SECURITY` / `FORCE ROW LEVEL SECURITY` dưới `crypidian_migrator` (không `SET LOCAL row_security = off` hay `SET ROLE crypidian_admin`); giữ least-privilege owner khi downgrade function (`crypidian_learning_incident_guard` / `crypidian_migrator`); `f4b6d8e0a2c5` tái sử dụng policy `dataset_manifest_comparator_select` an toàn cho PostgreSQL 18; `d9f1c3a5b7e9` là rollback floor (`WP06_SCORING_SEED_DOWNGRADE_UNSUPPORTED`) và cập nhật các E2E `test_backtest_persistence.py`, `test_backtest_outcomes_persistence.py`, `test_wp06_candidate_universe_proof.py` theo floor này.
+  4. `CRY-531, 534`: Đồng bộ các assertion `alembic heads` trong unit & 22 file E2E về `c4e6a8b0d2f4`; trong `wp06_candidate_universe_proof.py` dùng đúng principal cho seed/worker/replay, truyền đúng session role cho `start_and_confirm_lock_wait` để đọc `pg_stat_activity`, và chạy probe kiểm tra trigger/CHECK trên bảng có `FORCE ROW LEVEL SECURITY` bằng `db-provisioner` (`crypidian_admin`).
+- **Kiểm chứng:**
+  - `alembic heads` → `c4e6a8b0d2f4 (head)` (duy nhất, không cảnh báo trùng).
+  - `ruff format --check` & `ruff check` → đạt (`All checks passed!`).
+  - `pytest tests/unit/*migration*.py tests/unit/*downgrade*.py tests/unit/*rls*.py tests/unit/test_cry120_mb04_deferred.py tests/unit/test_cry237_member_*.py tests/unit/test_sec33_audit_hash_chain.py tests/unit/test_sig0_taker_flow.py tests/unit/test_wp06_*.py -q` → **399 passed** (0 failed, 0 skipped).
+  - Compose PostgreSQL E2E:
+    - `test_backtest_persistence.py`, `test_wp06_candidate_universe_proof.py`, `test_wp06_migration_branch_roundtrip.py` → pass (0 failed, 0 skipped).
+    - `test_cry237_member_admin_privileges_e2e.py`, `test_sec01b_backtest_worker_market_rls_e2e.py` → pass (0 failed, 0 skipped).
+    - `test_backtest_outcomes_persistence.py` → **1 passed in 47.35s** (0 failed, 0 skipped).
+
 ## 2026-12-14 — CRY-120 `[MB-04/deferred]`: Đối soát 4 mục review MB-04 & thêm partial expression index `idempotency_key` trên `risk_decision`
 
 - **Đối soát từng mục trong `CRY-120` với code hiện hành:**

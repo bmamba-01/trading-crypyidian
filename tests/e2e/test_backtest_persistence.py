@@ -113,7 +113,7 @@ def test_backtest_run_trial_report_persist_once_and_are_tenant_isolated() -> Non
             with psycopg.connect(
                 host='postgres',
                 dbname='crypidian',
-                user='crypidian_admin',
+                user='crypidian_migrator',
                 password=password,
             ) as connection:
                 connection.execute(
@@ -359,7 +359,7 @@ def test_backtest_run_trial_report_persist_once_and_are_tenant_isolated() -> Non
             "c42e8f1a7d30",
             success=False,
         )
-        assert "WP03_RISK_GUARD_DOWNGRADE_BLOCKED" in (downgrade.stdout + downgrade.stderr)
+        assert "WP06_SCORING_SEED_DOWNGRADE_UNSUPPORTED" in (downgrade.stdout + downgrade.stderr)
     finally:
         _compose(
             repository_root, project_name, environment, "down", "--volumes", "--remove-orphans"

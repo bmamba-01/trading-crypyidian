@@ -338,5 +338,6 @@ def downgrade() -> None:
     op.drop_table(DELIVERIES)
     op.drop_index("ix_telegram_signal_subscription_ready", table_name=SUBSCRIPTIONS)
     op.drop_table(SUBSCRIPTIONS)
-    op.execute(f"ALTER ROLE {WORKER} NOLOGIN PASSWORD NULL")
-    op.execute(f"DROP ROLE {WORKER}")
+    # Migrator không có CREATEROLE/ADMIN OPTION để sửa hoặc xóa role khác.
+    # Role còn lại đã được tạo NOLOGIN, NOBYPASSRLS, NOINHERIT và không có membership;
+    # các quyền dữ liệu cùng schema đã được thu hồi ở trên.

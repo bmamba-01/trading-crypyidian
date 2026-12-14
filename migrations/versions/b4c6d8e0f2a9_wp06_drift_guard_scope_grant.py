@@ -52,20 +52,29 @@ def downgrade() -> None:
         "LOCK TABLE public.learning_shadow_observation, public.learning_drift_assessment, "
         "public.learning_drift_assessment_member IN ACCESS EXCLUSIVE MODE"
     )
+    # Chủ bảng kiểm tra toàn bộ ledger trong khi giữ khóa độc quyền.
+    for table in (
+        "learning_shadow_observation",
+        "learning_drift_assessment",
+        "learning_drift_assessment_member",
+    ):
+        op.execute(f"ALTER TABLE public.{table} NO FORCE ROW LEVEL SECURITY")
     op.execute("""
         DO $$
-        DECLARE
-            previous_row_security text := pg_catalog.current_setting('row_security');
         BEGIN
-            SET LOCAL row_security = off;
             IF EXISTS (SELECT 1 FROM public.learning_shadow_observation)
                OR EXISTS (SELECT 1 FROM public.learning_drift_assessment)
                OR EXISTS (SELECT 1 FROM public.learning_drift_assessment_member) THEN
                 RAISE EXCEPTION 'WP06_DRIFT_GUARD_SCOPE_GRANT_DOWNGRADE_POPULATED_DENIED';
             END IF;
-            PERFORM pg_catalog.set_config('row_security', previous_row_security, true);
         END $$
     """)
+    for table in (
+        "learning_shadow_observation",
+        "learning_drift_assessment",
+        "learning_drift_assessment_member",
+    ):
+        op.execute(f"ALTER TABLE public.{table} FORCE ROW LEVEL SECURITY")
     op.execute(f"REVOKE EXECUTE ON FUNCTION {_RIGHTS_DIGEST} FROM {_GUARD_ROLE}")
     op.execute(f"REVOKE EXECUTE ON FUNCTION {_CURRENT_GATE} FROM {_GUARD_ROLE}")
     _replace_member_scope_gate(restore=True)

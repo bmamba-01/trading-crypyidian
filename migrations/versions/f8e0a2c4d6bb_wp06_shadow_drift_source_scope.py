@@ -15,6 +15,7 @@ ADMIN = "crypidian_admin_web"
 OBSERVER = "crypidian_learning_shadow_observer"
 RIGHTS_ROLE = "crypidian_scorer_deployment_rights_reader"
 SHADOW_GUARD = "crypidian_learning_shadow_integrity_guard"
+INCIDENT_GUARD_ROLE = "crypidian_learning_incident_guard"
 RESTORE_SCHEMA = "wp06_shadow_drift_source_scope"
 RESTORE_TABLE = f"{RESTORE_SCHEMA}.function_restore"
 
@@ -1935,12 +1936,45 @@ def downgrade() -> None:
                 RAISE EXCEPTION 'WP06_SHADOW_DRIFT_SOURCE_SCOPE_FUNCTION_BACKUP_INVALID';
             END IF;
             FOR backup_row IN
-                SELECT function_definition FROM {RESTORE_TABLE} ORDER BY signature
+                SELECT function_definition FROM {RESTORE_TABLE}
+                 WHERE pg_catalog.to_regprocedure(signature) IS DISTINCT FROM
+                       'public.wp06_learning_incident_eligible_target(uuid,uuid)'::regprocedure
+                 ORDER BY signature
             LOOP
                 EXECUTE backup_row.function_definition;
             END LOOP;
         END $$
     """)
+    # Hàm thuộc role guard ở revision cha; chỉ cấp quyền cần cho đoạn restore này.
+    op.execute(f"GRANT USAGE ON SCHEMA {RESTORE_SCHEMA} TO {INCIDENT_GUARD_ROLE}")
+    op.execute(f"GRANT SELECT ON TABLE {RESTORE_TABLE} TO {INCIDENT_GUARD_ROLE}")
+    op.execute(f"GRANT CREATE ON SCHEMA public TO {INCIDENT_GUARD_ROLE}")
+    op.execute(f"SET ROLE {INCIDENT_GUARD_ROLE}")
+    op.execute(f"""
+        DO $$
+        DECLARE function_definition text; function_owner name;
+        BEGIN
+            SELECT pg_catalog.pg_get_userbyid(procedure.proowner)
+              INTO function_owner
+              FROM pg_catalog.pg_proc AS procedure
+             WHERE procedure.oid =
+                   'public.wp06_learning_incident_eligible_target(uuid,uuid)'::regprocedure;
+            IF current_user IS DISTINCT FROM function_owner THEN
+                RAISE EXCEPTION 'WP06_SHADOW_DRIFT_RESTORE_OWNER_MISMATCH current=% owner=%',
+                    current_user, function_owner;
+            END IF;
+            SELECT restore.function_definition
+              INTO STRICT function_definition
+              FROM {RESTORE_TABLE} AS restore
+             WHERE pg_catalog.to_regprocedure(restore.signature) =
+                   'public.wp06_learning_incident_eligible_target(uuid,uuid)'::regprocedure;
+            EXECUTE function_definition;
+        END $$
+    """)
+    op.execute("RESET ROLE")
+    op.execute(f"REVOKE CREATE ON SCHEMA public FROM {INCIDENT_GUARD_ROLE}")
+    op.execute(f"REVOKE SELECT ON TABLE {RESTORE_TABLE} FROM {INCIDENT_GUARD_ROLE}")
+    op.execute(f"REVOKE USAGE ON SCHEMA {RESTORE_SCHEMA} FROM {INCIDENT_GUARD_ROLE}")
     op.execute(
         "DROP TRIGGER zz_wp06_shadow_observation_exact_source_scope "
         "ON public.learning_shadow_observation"

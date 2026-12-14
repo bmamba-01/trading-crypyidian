@@ -64,7 +64,7 @@ def test_downgrade_checks_unfiltered_rows_under_exclusive_lock() -> None:
     sql = _migration_sql("downgrade")
 
     lock = sql.index(f"LOCK TABLE {_TABLE} IN ACCESS EXCLUSIVE MODE")
-    fail_closed = sql.index("SET LOCAL row_security = off")
+    fail_closed = sql.index(f"ALTER TABLE {_TABLE} NO FORCE ROW LEVEL SECURITY")
     check = sql.index(f"IF EXISTS (SELECT 1 FROM {_TABLE})")
     drop = sql.index(f"DROP TABLE {_TABLE}")
     assert lock < fail_closed < check < drop

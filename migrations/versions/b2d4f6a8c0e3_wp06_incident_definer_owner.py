@@ -79,15 +79,8 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    for function in OWNED_FUNCTIONS:
-        op.execute(f"ALTER FUNCTION public.{function} OWNER TO {PREVIOUS_OWNER}")
+    # Không khôi phục owner login có quyền rộng: migrator không được assume crypidian_admin.
+    # Giữ owner NOLOGIN và ACL/policy tối thiểu để SECURITY DEFINER vẫn an toàn sau rollback.
     for function in OWNED_FUNCTIONS[:2]:
         op.execute(f"REVOKE ALL ON FUNCTION public.{function} FROM PUBLIC")
         op.execute(f"GRANT EXECUTE ON FUNCTION public.{function} TO crypidian_admin_web")
-    for function in CALLED_FUNCTIONS:
-        op.execute(f"REVOKE EXECUTE ON FUNCTION public.{function} FROM {GUARD}")
-    for table in TABLES:
-        op.execute(f'DROP POLICY IF EXISTS {POLICY} ON public."{table}"')
-        op.execute(f"REVOKE SELECT ON TABLE public.{table} FROM {GUARD}")
-    op.execute(f"REVOKE USAGE ON SCHEMA public FROM {GUARD}")
-    op.execute(f"DROP ROLE IF EXISTS {GUARD}")

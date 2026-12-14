@@ -155,12 +155,13 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    # Chặn ghi đồng thời và từ chối nếu RLS có thể che dữ liệu khỏi kiểm tra guard.
+    # Chủ bảng kiểm tra toàn bộ hai ledger trong khi giữ khóa độc quyền.
     op.execute(
         "LOCK TABLE public.backtest_dataset_replay_bundle, public.backtest_run_dataset_rights "
         "IN ACCESS EXCLUSIVE MODE"
     )
-    op.execute("SET LOCAL row_security = off")
+    for table in ("backtest_dataset_replay_bundle", "backtest_run_dataset_rights"):
+        op.execute(f"ALTER TABLE public.{table} NO FORCE ROW LEVEL SECURITY")
     op.execute(
         "DO $$ BEGIN "
         "IF EXISTS (SELECT 1 FROM public.backtest_dataset_replay_bundle) "

@@ -78,13 +78,14 @@ def downgrade() -> None:
     """Khôi phục owner/grants trước revision gộp khi thực hiện downgrade."""
     op.execute(f"GRANT CREATE ON SCHEMA public TO {INCIDENT_GUARD_ROLE}")
     op.execute(f"GRANT CREATE ON SCHEMA public TO {RIGHTS_ROLE}")
-    op.execute(f"ALTER FUNCTION {INCIDENT_GUARD_FUNCTION} OWNER TO crypidian_admin")
-    op.execute(f"ALTER FUNCTION {SHADOW_SCOPE_GUARD_FUNCTION} OWNER TO crypidian_admin")
-    op.execute(f"ALTER FUNCTION {LOCK_FUNCTION} OWNER TO crypidian_admin")
-    op.execute(f"ALTER FUNCTION {INCIDENT_ELIGIBILITY_FUNCTION} OWNER TO crypidian_admin")
+    # Khôi phục đúng owner của các revision cha, không chuyển về role đăng nhập đặc quyền.
+    op.execute(f"ALTER FUNCTION {INCIDENT_GUARD_FUNCTION} OWNER TO {INCIDENT_GUARD_ROLE}")
+    op.execute(f"ALTER FUNCTION {SHADOW_SCOPE_GUARD_FUNCTION} OWNER TO crypidian_migrator")
+    op.execute(f"ALTER FUNCTION {LOCK_FUNCTION} OWNER TO {INCIDENT_GUARD_ROLE}")
+    op.execute(f"ALTER FUNCTION {INCIDENT_ELIGIBILITY_FUNCTION} OWNER TO {INCIDENT_GUARD_ROLE}")
     op.execute(f"REVOKE CREATE ON SCHEMA public FROM {INCIDENT_GUARD_ROLE}")
     op.execute(f"REVOKE CREATE ON SCHEMA public FROM {RIGHTS_ROLE}")
-    _revoke_incident_guard_access()
+    # Role guard và ACL/policy này đã thuộc revision cha; giữ chúng để rollback nhất quán.
     op.execute(
         "REVOKE EXECUTE ON FUNCTION public.wp06_authorize_shadow_inference_source_scope"
         f"(uuid,uuid,timestamptz) FROM {RIGHTS_ROLE}"
@@ -355,30 +356,4 @@ def _grant_incident_guard_access() -> None:
     op.execute(
         "GRANT EXECUTE ON FUNCTION public.wp06_canonical_utc_timestamp_json(timestamptz) "
         f"TO {INCIDENT_GUARD_ROLE}"
-    )
-
-
-def _revoke_incident_guard_access() -> None:
-    """Thu hồi policy, quyền gọi và quyền đọc riêng của role guard."""
-    for table in (
-        "user_membership",
-        "role_binding",
-        "learning_incident_entry_hold_event",
-        "learning_retrain_proposal",
-        "learning_drift_assessment",
-    ):
-        op.execute(f"DROP POLICY IF EXISTS wp06_incident_guard_read ON public.{table}")
-        op.execute(f"REVOKE SELECT ON TABLE public.{table} FROM {INCIDENT_GUARD_ROLE}")
-    for signature in (
-        LOCK_FUNCTION,
-        INCIDENT_ELIGIBILITY_FUNCTION,
-        "public.wp06_learning_incident_canonical(jsonb)",
-        "public.wp06_compact_canonical_json(json)",
-        "public.wp06_canonical_utc_timestamp_json(timestamptz)",
-    ):
-        op.execute(f"REVOKE EXECUTE ON FUNCTION {signature} FROM {INCIDENT_GUARD_ROLE}")
-    op.execute(f"REVOKE USAGE ON SCHEMA public FROM {INCIDENT_GUARD_ROLE}")
-    op.execute(
-        f"DO $$ BEGIN DROP ROLE IF EXISTS {INCIDENT_GUARD_ROLE}; "
-        "EXCEPTION WHEN dependent_objects_still_exist THEN NULL; END $$;"
     )
