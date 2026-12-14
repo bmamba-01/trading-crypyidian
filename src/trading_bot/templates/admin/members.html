@@ -93,6 +93,19 @@
                       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                       <button type="submit" class="btn btn-secondary btn-sm">Thu hồi phiên</button>
                     </form>
+                    {% if m.status != "REVOKED" %}
+                    <details class="account-perms-details">
+                      <summary class="account-perms-summary">Thu hồi thành viên</summary>
+                      <form method="post" action="/admin/members/{{ m.membership_id }}/revoke" class="ops-form account-form">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                        <div class="ops-field">
+                          <label for="revoke-reason-{{ m.membership_id }}">Lý do thu hồi</label>
+                          <input id="revoke-reason-{{ m.membership_id }}" name="reason" minlength="3" maxlength="500" required placeholder="Thành viên rời nhóm">
+                        </div>
+                        <button type="submit" class="btn btn-danger btn-sm">Xác nhận thu hồi</button>
+                      </form>
+                    </details>
+                    {% endif %}
                     <details class="account-perms-details">
                       <summary class="account-perms-summary">Đặt lại MFA</summary>
                       <form method="post" action="/admin/members/{{ m.membership_id }}/mfa-reset" class="ops-form account-form">
@@ -172,6 +185,31 @@
           <button type="submit" class="btn btn-primary">Tạo lời mời</button>
         </div>
       </form>
+    </section>
+
+    <section class="glass-card ops-card" aria-labelledby="rbac-matrix-heading">
+      <h2 id="rbac-matrix-heading">Ma trận phân quyền vai trò</h2>
+      <p class="ops-muted">Dựng trực tiếp từ chính sách RBAC của backend; giao diện không thay thế kiểm tra phía server.</p>
+      <div class="table-responsive">
+        <table class="ops-table" data-testid="rbac-matrix">
+          <thead>
+            <tr>
+              <th scope="col">Quyền</th>
+              {% for role in matrix.roles %}<th scope="col">{{ role.label }}</th>{% endfor %}
+            </tr>
+          </thead>
+          <tbody>
+            {% for perm in matrix.permissions %}
+              <tr>
+                <th scope="row">{{ perm.label_vi }} <code>{{ perm.permission }}</code></th>
+                {% for role in matrix.roles %}
+                  <td>{% if role.role in perm.allowed_roles %}<span aria-label="Được phép">✔</span>{% else %}<span class="ops-muted" aria-label="Không có quyền">—</span>{% endif %}</td>
+                {% endfor %}
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
     </section>
 
     <section class="glass-card ops-card" aria-labelledby="invitations-list-heading">

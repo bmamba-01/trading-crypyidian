@@ -444,6 +444,8 @@ def create_app(
                 if active_session_factory is not None and active_secret_provider is not None
                 else None
             )
+            # CRY-237: /admin/invite cần provider lưu secret TOTP; trước đây không được nối nên 503.
+            application.state.mfa_secret_provider = active_secret_provider
             application.state.account_security_service = (
                 AccountSecurityService(
                     active_session_factory,
