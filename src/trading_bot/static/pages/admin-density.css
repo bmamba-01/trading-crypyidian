@@ -181,6 +181,9 @@ main .metric-term button.metric-help:not([role="switch"]):not([role="tab"]):not(
 main .tabs-bar [role="tab"] {
   min-height: 44px;
 }
+main .bt-page :is(input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]), select, button, .btn):not([role="switch"]):not([role="tab"]):not(.theme-switch) {
+  min-height: 44px;
+}
 
 @media (prefers-reduced-motion: reduce) {
   :is(.admin-disclosure, details.lx-details, .report-advanced-filters, .report-raw, .chart-event-list, .account-perms-details),

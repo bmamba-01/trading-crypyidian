@@ -2,6 +2,13 @@
 
 Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗi vòng phải đọc toàn bộ phần liên quan; sau vòng phải ghi nhật ký, rồi đọc lại mục vừa ghi để xác minh. Lưu quyết định, lỗi và bài học có ích cho vòng sau; không ghi secret, credential, dữ liệu cá nhân hoặc thông tin tài khoản sàn.
 
+## 2026-12-14 — CRY-523 `[QA/e2e-regression]`: Khôi phục vùng chạm tối thiểu 44px cho `/admin/backtests`
+
+- **Nguyên nhân:** `src/trading_bot/static/pages/admin-density.css` đặt `min-height: 2.5rem` (40px) cho `main :is(input, select, textarea)` và `2.25rem` (36px) cho `main :where(button, .btn)` trên desktop, khiến form trên `/admin/backtests` bị dưới ngưỡng 44px của `_assert_layout` ở viewport `1280×900`.
+- **Sửa:** Thêm rule `main .bt-page :is(input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]), select, button, .btn):not([role="switch"]):not([role="tab"]):not(.theme-switch) { min-height: 44px; }` trong `src/trading_bot/static/pages/admin-density.css`.
+- **Kiểm chứng:** `pytest tests/e2e/test_backtest_admin_ui.py tests/unit/test_dark_mode_theme_sync.py -v` → **3 passed in 5.2s, 0 skipped** (cả desktop `1280×900` và mobile).
+
+
 ## 2026-12-14 — Rà soát toàn diện & tinh chỉnh chi tiết `/admin/reports` (tất cả tab và khung)
 
 - **Phát hiện từ ảnh chụp toàn trang desktop/mobile:**
