@@ -8641,3 +8641,20 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - `uv run ruff format --check` và `uv run ruff check`: đạt.
   - `uv run pytest tests/unit/test_admin_all_pages_param_matrix.py tests/unit/test_admin_web_views.py tests/unit/test_admin_bot_pages_ui_kit.py tests/unit/test_admin_market_chart.py tests/unit/test_ck10_economic_calendar.py tests/e2e/test_admin_dashboard_playwright.py tests/e2e/test_wp06_learning_registry_scoring_playwright.py -q`: **83 passed in 47.03s** (0 skipped).
   - Khởi động lại `crypidian-review-admin-web-1`: `http://127.0.0.1:8000/health/live` trả HTTP **200**.
+
+### 2026-12-14 — Nâng cấp visual hierarchy, chip & highlight cho khung Phân tích (Insights) và toàn trang `/admin/chart`
+
+- **Triệu chứng & Nguyên nhân gốc:** Khung Insights (`Nhận định`, `Mức giá`, `Tin & Lịch`, `Thống kê`, `AI`) trên `/admin/chart` hiển thị loãng theo 1 cột dọc, chữ đều màu thiếu điểm nhấn; tab `AI` thiếu fallback `bot_id`/`symbol` khi mở URL `/admin/chart` mặc định nên không tải được MI-3/MI-4.
+- **Thay đổi đã triển khai:**
+  - `src/trading_bot/templates/admin/market_chart.html` & `src/trading_bot/static/pages/chart.css`:
+    - Tab `Nhận định`: chuyển sang lưới 2 cột card nền subtle có viền nhấn trái theo `data-source-kind`, kèm chip chủ đề (`Cấu trúc`, `Thanh khoản`, `VWAP`, `Đa khung`, `Phiên`, `ICT`, `Funding`, `Trendline`).
+    - Tab `Mức giá`: chuyển sang lưới 2–3 cột gọn mật độ, giá `tabular-nums` in đậm và `%` khoảng cách dạng pill màu xanh/đỏ.
+    - Tab `AI`: bọc 3 khối MI-3, MI-4, Trạng thái scorer vào `.mc-ai-grid` cân đối 3 cột, truyền `data-bot-id`/`data-symbol`/`data-timeframe` trên `[data-insights]`.
+    - Đồng bộ nền subtle, viền và tương phản nhãn/giá trị cho `Tin & Lịch` (`.mc-calendar-list`) và `Thống kê` (`.mc-stats`).
+  - `src/trading_bot/static/chart-insights.js`:
+    - Highlight từ khóa (`TĂNG`, `GIẢM`, `CHoCH`, `BOS`, `VWAP`, `Killzone`, `ICT`) và con số giá/% trong tab `Nhận định` bằng DOM API an toàn (không `innerHTML`).
+    - Fallback `bot_id`/`symbol`/`timeframe` từ `panel.dataset` khi URL không có query, và tô màu trạng thái trong tab `AI`.
+- **Kiểm chứng:**
+  - `node --check src/trading_bot/static/chart-insights.js`: đạt.
+  - `uv run pytest tests/unit/test_admin_market_chart.py tests/e2e/test_admin_market_chart_playwright.py -q`: **34 passed in 49.39s** (0 skipped).
+  - Khởi động lại `crypidian-review-admin-web-1`: `http://127.0.0.1:8000/health/live` trả HTTP **200**.

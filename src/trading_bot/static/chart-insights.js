@@ -30,6 +30,29 @@
     });
   }
 
+  // ---- Highlight từ khóa và con số trong Nhận định (dùng DOM API, không innerHTML) ----
+  const TOKEN_RE = /\b(TĂNG|GIẢM|CHoCH|BOS|VWAP|Killzone|ICT)\b|(\d+(?:[.,]\d+)?%?(?=\s|$|[.,;:)]))/g;
+  for (const el of panel.querySelectorAll(".mc-narrative__text")) {
+    const raw = el.textContent || "";
+    const frag = document.createDocumentFragment();
+    let last = 0;
+    for (const match of raw.matchAll(TOKEN_RE)) {
+      const idx = match.index ?? 0;
+      if (idx > last) frag.appendChild(document.createTextNode(raw.slice(last, idx)));
+      const token = match[0];
+      const span = document.createElement("span");
+      span.textContent = token;
+      if (token === "TĂNG") span.className = "mc-hl mc-hl--up";
+      else if (token === "GIẢM") span.className = "mc-hl mc-hl--down";
+      else if (match[1]) span.className = "mc-hl mc-hl--tag";
+      else span.className = "mc-hl mc-hl--num";
+      frag.appendChild(span);
+      last = idx + token.length;
+    }
+    if (last < raw.length) frag.appendChild(document.createTextNode(raw.slice(last)));
+    if (last > 0) el.replaceChildren(frag);
+  }
+
   // ---- Mức giá: cuộn chart tới thời điểm mức xuất hiện, giữ độ rộng vùng nhìn hiện tại ----
   for (const button of panel.querySelectorAll("[data-level-time]")) {
     button.addEventListener("click", () => {
@@ -72,20 +95,21 @@
   let aiLoaded = false;
   loaders.ai = async () => {
     if (!aiStatus || aiLoaded) return;
-    const row = (label, value) => {
+    const row = (label, value, tone = "") => {
       const div = document.createElement("div");
       const dt = document.createElement("dt");
       dt.textContent = label;
       const dd = document.createElement("dd");
       dd.textContent = value;
+      if (tone) dd.className = tone;
       div.append(dt, dd);
       return div;
     };
     try {
       const params = new URLSearchParams(window.location.search);
-      const botId = params.get("bot_id");
-      const symbol = params.get("symbol");
-      const tf = params.get("timeframe") || "15m";
+      const botId = params.get("bot_id") || panel.dataset.botId;
+      const symbol = params.get("symbol") || panel.dataset.symbol;
+      const tf = params.get("timeframe") || panel.dataset.timeframe || "15m";
       if ((mi3Box || mi4Box) && botId && symbol) {
         const diagResp = await fetch(
           `/admin/api/chart/strategy-diagnostics?bot_id=${encodeURIComponent(botId)}&symbol=${encodeURIComponent(symbol)}&timeframe=${encodeURIComponent(tf)}`,
@@ -95,8 +119,9 @@
           const diag = await diagResp.json();
           const rl = diag.regime_light;
           if (mi3Box && rl) {
+            const lightTone = rl.color === "GREEN" ? "is-up" : rl.color === "RED" ? "is-down" : "";
             mi3Box.replaceChildren(
-              row("Đèn chế độ (MI-3)", LIGHT_VI[rl.color] || rl.label_vi),
+              row("Đèn chế độ (MI-3)", LIGHT_VI[rl.color] || rl.label_vi, lightTone),
               row("Chiến lược", `${rl.strategy_id} (${rl.family_label_vi})`),
               row("Thời gian ở trạng thái", rl.duration_text_vi),
               row("Điều kiện đạt", `${rl.satisfied_count}/${rl.total_conditions}`)
@@ -130,9 +155,13 @@
       const body = await response.json();
       aiLoaded = true;
       aiStatus.replaceChildren(
-        row("Chế độ", MODE_VI[body.mode] || body.mode),
-        row("Sức khỏe", body.health),
-        row("Dùng được khi chạy", body.runtime_usable ? "Có" : "Không — bot giữ quyết định theo rule"),
+        row("Chế độ", MODE_VI[body.mode] || body.mode, body.mode === "DISABLED" ? "is-muted" : "is-up"),
+        row("Sức khỏe", body.health, body.health === "OK" || body.health === "HEALTHY" ? "is-up" : "is-down"),
+        row(
+          "Dùng được khi chạy",
+          body.runtime_usable ? "Có" : "Không — bot giữ quyết định theo rule",
+          body.runtime_usable ? "is-up" : "is-muted"
+        ),
         row("Phiên bản triển khai", String(body.deployment_revision))
       );
     } catch {

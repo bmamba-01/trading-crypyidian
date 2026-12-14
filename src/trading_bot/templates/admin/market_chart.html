@@ -251,7 +251,17 @@
   </section>
   {#- CK-10: cột phân tích — Nhận định, Mức giá, Tin & Lịch, Thống kê, AI. Chỉ xem. -#}
   {% if insights %}
-  <aside class="glass-card mc-insights" aria-label="Phân tích" data-insights>
+  {% set NARRATIVE_LABELS = {
+    "structure": "Cấu trúc",
+    "sweep": "Thanh khoản",
+    "vwap": "VWAP",
+    "mtf": "Đa khung",
+    "session": "Phiên",
+    "ict": "ICT",
+    "funding": "Funding",
+    "trendline": "Trendline",
+  } %}
+  <aside class="glass-card mc-insights" aria-label="Phân tích" data-insights data-bot-id="{{ selected_bot.id }}" data-symbol="{{ selected_symbol }}" data-timeframe="{{ timeframe }}">
     <div class="mc-dock__tabs" role="tablist" aria-label="Phân tích">
       <button type="button" role="tab" id="mc-itab-narrative" aria-controls="mc-ipanel-narrative" aria-selected="true" data-insight-tab="narrative">Nhận định</button>
       <button type="button" role="tab" id="mc-itab-levels" aria-controls="mc-ipanel-levels" aria-selected="false" tabindex="-1" data-insight-tab="levels">Mức giá <span class="mc-dock__count">{{ insights.levels | length }}</span></button>
@@ -262,7 +272,10 @@
     <div id="mc-ipanel-narrative" role="tabpanel" aria-labelledby="mc-itab-narrative" data-insight-panel="narrative">
       <ul class="mc-narrative">
         {% for sentence in insights.narrative %}
-        <li data-source-kind="{{ sentence.source.kind }}">{{ sentence.text }}</li>
+        <li data-source-kind="{{ sentence.source.kind }}">
+          <span class="mc-narrative__chip">{{ NARRATIVE_LABELS.get(sentence.source.kind, sentence.source.kind | upper) }}</span>
+          <span class="mc-narrative__text">{{ sentence.text }}</span>
+        </li>
         {% endfor %}
       </ul>
       <p class="sc-note">Câu ghép theo mẫu từ sự kiện đã tính (cấu trúc, quét thanh khoản, VWAP, đa khung, phiên, funding); không dùng AI sinh nội dung. Không phải khuyến nghị đầu tư.</p>
@@ -385,9 +398,11 @@
       {% endif %}
     </div>
     <div id="mc-ipanel-ai" role="tabpanel" aria-labelledby="mc-itab-ai" data-insight-panel="ai" hidden>
-      <dl class="mc-stats" data-mi3-regime><div><dt>Đèn chế độ (MI-3)</dt><dd>Chọn tab để tải.</dd></div></dl>
-      <dl class="mc-stats" data-mi4-ood><div><dt>Kiểm tra vùng kiểm thử (MI-4)</dt><dd>Chọn tab để tải.</dd></div></dl>
-      <dl class="mc-stats" data-ai-status><div><dt>Trạng thái scorer</dt><dd>Chọn tab để tải.</dd></div></dl>
+      <div class="mc-ai-grid">
+        <dl class="mc-stats" data-mi3-regime><div><dt>Đèn chế độ (MI-3)</dt><dd>Đang sẵn sàng tải…</dd></div></dl>
+        <dl class="mc-stats" data-mi4-ood><div><dt>Kiểm tra vùng kiểm thử (MI-4)</dt><dd>Đang sẵn sàng tải…</dd></div></dl>
+        <dl class="mc-stats" data-ai-status><div><dt>Trạng thái scorer</dt><dd>Đang sẵn sàng tải…</dd></div></dl>
+      </div>
       <p class="sc-note">Chỉ xem; đổi chế độ scorer ở trang Mô hình (cần MFA). Khi scorer từ chối chấm điểm (ABSTAIN), bot giữ quyết định theo rule.</p>
     </div>
   </aside>
