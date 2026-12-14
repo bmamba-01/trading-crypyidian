@@ -24,6 +24,7 @@ from trading_bot.adapters.binance_usdm.demo_rest import (
 )
 from trading_bot.adapters.binance_usdm.demo_target import BinanceDemoTarget
 from trading_bot.adapters.binance_usdm.order_schemas import (
+    AlgoOrderStatus,
     ConditionalAlgoOrderType,
     parse_algo_update,
 )
@@ -48,6 +49,8 @@ class _FakeAlgoTransport:
         self.fail_next_place: BinanceHttpResponse | None = None
         self.fail_cancel_algo_ids: set[int] = set()
         self.triggered_on_cancel_ids: set[int] = set()
+        self.triggered_orders: dict[int, dict[str, object]] = {}
+        self.canceled_orders: dict[int, dict[str, object]] = {}
 
     def send(self, request: BinanceHttpRequest) -> BinanceHttpResponse:
         self.requests.append(request)
@@ -81,11 +84,36 @@ class _FakeAlgoTransport:
                 return BinanceHttpResponse(
                     400, (), b'{"code": -2011, "msg": "Unknown order sent."}'
                 )
-            existing = self.open_orders.pop(aid, None)
+            existing = self.open_orders.get(aid)
             if existing is None:
                 return BinanceHttpResponse(
                     400, (), b'{"code": -2011, "msg": "Unknown order sent."}'
                 )
+            if aid in self.triggered_on_cancel_ids:
+                # Cancel được chấp nhận nhưng lệnh đã trigger ngay trong lúc replace.
+                self.open_orders.pop(aid, None)
+                self.triggered_orders[aid] = {
+                    **existing,
+                    "algoStatus": "TRIGGERED",
+                    "actualOrderId": "99887766",
+                    "actualType": "MARKET",
+                    "actualQty": "0.5",
+                    "updateTime": 1_730_000_001_000,
+                }
+                return BinanceHttpResponse(
+                    200,
+                    (),
+                    json.dumps(
+                        {
+                            "algoId": aid,
+                            "clientAlgoId": existing["clientAlgoId"],
+                            "code": "200",
+                            "msg": "success",
+                        }
+                    ).encode("utf-8"),
+                )
+            self.open_orders.pop(aid, None)
+            self.canceled_orders[aid] = existing
             return BinanceHttpResponse(
                 200,
                 (),
@@ -101,6 +129,18 @@ class _FakeAlgoTransport:
 
         if request.method == "GET" and parsed.path == "/fapi/v1/algoOrder":
             aid = int(qs["algoId"][0])
+            if aid in self.triggered_orders:
+                return BinanceHttpResponse(
+                    200, (), json.dumps(self.triggered_orders[aid]).encode("utf-8")
+                )
+            if aid in self.canceled_orders:
+                return BinanceHttpResponse(
+                    200,
+                    (),
+                    json.dumps({**self.canceled_orders[aid], "algoStatus": "CANCELED"}).encode(
+                        "utf-8"
+                    ),
+                )
             if aid in self.triggered_on_cancel_ids:
                 return BinanceHttpResponse(
                     200,
@@ -303,9 +343,10 @@ def test_partial_fill_successive_fill_conservative_replace_and_orphan_cleanup() 
     assert res2.canceled_algo_ids == (5001,)
     assert res2.entry_gate_open is True
     assert res2.assessment.confirmed_protective_qty == Decimal("1.0")
-    # Kiểm chứng thứ tự HTTP: POST 5002 xảy ra trước DELETE 5001
+    # Kiểm chứng thứ tự HTTP: POST 5002 trước DELETE 5001, rồi GET xác minh trạng thái.
     methods = [req.method for req in transport.requests]
-    assert methods == ["POST", "POST", "DELETE"]
+    assert methods[:3] == ["POST", "POST", "DELETE"]
+    assert methods[-1] == "GET"
 
     # 4. Full exit về 0 nhưng chưa xác nhận no_open_trigger -> KHÔNG được hủy mồ côi
     res_wait = coordinator.cleanup_orphan_protections(
@@ -326,6 +367,56 @@ def test_partial_fill_successive_fill_conservative_replace_and_orphan_cleanup() 
     assert res_clean.assessment.orphan_algo_ids == ()
     assert res_clean.entry_gate_open is True
     assert transport.open_orders == {}
+
+
+def test_trigger_on_cancel_during_replace_keeps_link_and_coverage() -> None:
+    """Race: algo cũ bị cancel nhưng vừa trigger; phải giữ link TRIGGERED và không mất exposure."""
+    transport = _FakeAlgoTransport()
+    adapter = _make_adapter(transport)
+    coordinator = AlgoProtectionCoordinator(
+        algo_port=adapter, clock=lambda: datetime(2026, 11, 26, 4, 2, tzinfo=UTC)
+    )
+    intent_id = uuid4()
+
+    res1 = coordinator.on_confirmed_entry_fill(
+        entry_intent_id=intent_id,
+        symbol="BTCUSDT",
+        protective_side="SELL",
+        confirmed_position_qty=Decimal("0.4"),
+        trigger_price=Decimal("60000"),
+    )
+    assert res1.placed_algo_id == 5001
+
+    # Cancel 5001 đúng lúc nó trigger -> fake trả TRIGGERED sau khi cancel thành công.
+    transport.triggered_on_cancel_ids.add(5001)
+    res2 = coordinator.on_confirmed_entry_fill(
+        entry_intent_id=intent_id,
+        symbol="BTCUSDT",
+        protective_side="SELL",
+        confirmed_position_qty=Decimal("1.0"),
+        trigger_price=Decimal("60000"),
+    )
+
+    assert res2.placed_algo_id == 5002
+    assert res2.canceled_algo_ids == ()  # 5001 không phải canceled; nó đã trigger.
+    assert res2.entry_gate_open is True
+    assert res2.assessment.confirmed_protective_qty == Decimal("1.0")
+
+    links = {link.algo_id: link for link in coordinator.links_for(symbol="BTCUSDT")}
+    old = links[5001]
+    assert old.algo_status is AlgoOrderStatus.TRIGGERED
+    assert old.triggered_order_id == "99887766"
+    assert old.triggered_quantity == Decimal("0.5")
+    assert links[5002].confirmed_quantity == Decimal("1.0")
+
+    linked = coordinator.on_triggered_order_fill(
+        actual_order_id="99887766",
+        trade_id="trade-trigger-cancel",
+        filled_qty=Decimal("0.5"),
+    )
+    assert linked is not None
+    assert linked.triggered_quantity == Decimal("1.0")
+    assert "trade-trigger-cancel" in linked.linked_fill_ids
 
 
 def test_algo_rejection_and_triggered_order_fill_linkage() -> None:

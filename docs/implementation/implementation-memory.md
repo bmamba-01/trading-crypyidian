@@ -8868,3 +8868,12 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - `ruff format --check` & `ruff check` trên toàn bộ 15 file sửa/mới + `git diff --check`: đạt.
   - Unit tests (`test_cry537_admin_p2.py`, `test_admin_market_chart.py`, `test_admin_reports_page_layout.py`, `test_live_monitor_domain.py`, `test_live_monitor_service.py`, `test_admin_live_monitor_router.py`): **81 passed** (0 failed, 0 skipped).
   - Playwright E2E (`test_cry371_reports_filters_playwright.py` + `test_admin_live_monitor_playwright.py` trong lượt chạy tổng hợp đạt 100%, `test_admin_market_chart_playwright.py` **6 passed in 41.96s**).
+
+### 2026-12-14 — `CRY-153` (`[WP-03C/Task6]`) Partial fill & lệnh bảo vệ Algo: race trigger/replace — In Progress
+
+- **Thay đổi đã triển khai:**
+  - `src/trading_bot/application/algo_protection_coordinator.py`: sau `DELETE` algo cũ thành công trong conservative replace, gọi `query_algo_order` thay vì giả định `CANCELED`; nếu `TRIGGERED` giữ link với `actualOrderId`/`actualQty`, nếu `CANCELED` mới cập nhật `canceled_algo_ids`, nếu query thất bại hoặc trạng thái bất khớp (`NEW`/`TRIGGERING`…) đóng entry gate + leo thang `PROTECTION_STATE_UNKNOWN`/`PROTECTION_STATE_MISMATCH` thay vì coi nhẹ fill.
+  - `tests/unit/test_wp03c_algo_protection.py`: thêm `test_trigger_on_cancel_during_replace_keeps_link_and_coverage` — fake HTTP đặt algo 5001 vào `triggered_on_cancel_ids`, sau replace 1.0 còn 5002, old link `TRIGGERED` 0.5 + `actualOrderId=99887766`, `canceled_algo_ids` rỗng, assessment đủ 1.0, fill linkage đổi 0.5 → 1.0; cập nhật fake `DELETE` ghi `canceled_orders` và `GET /fapi/v1/algoOrder` trả `CANCELED` cho mã đã hủy, đổi assertion HTTP thành `POST/POST/DELETE/GET` thay vì exact 3.
+  - `tests/e2e/test_wp03c_algo_protection_e2e.py`: fake `DELETE` giữ bản `CANCELED` và `GET /fapi/v1/algoOrder` trả order đơn (không phải list) cho ID cụ thể, để bù query sau cancel.
+- **Kiểm chứng:** `pytest tests/unit/test_wp03c_algo_protection.py tests/e2e/test_wp03c_algo_protection_e2e.py` → **6 passed in 17.73s** (0 failed); `ruff check`/`ruff format --check` 3 file và `mypy` trên coordinator → clean. Test này đã được xác nhận **fail trên code gốc** (`assert (5001,) == ()`), nên là regression test thực sự.
+- **Lưu ý:** mỗi lần cancel thành công sẽ thêm 1 GET; chấp nhận vì không thể biết realtime trigger/replace hay cancel dứt điểm. Còn chờ integration gateway thật, runbook và E2E Compose.
