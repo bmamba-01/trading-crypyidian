@@ -293,6 +293,42 @@ def test_realtime_api_delta_fingerprint_returns_unchanged() -> None:
     assert "bots" in data3
 
 
+def test_realtime_api_refreshes_breaker_without_reloading_unchanged_bots() -> None:
+    """Cầu dao phải cập nhật độc lập với phiên bản điều khiển của bot."""
+
+    class HealthService:
+        state = "CLOSED"
+
+        async def load_health_snapshot(self, **arguments: Any) -> dict[str, Any]:
+            assert arguments["actor_membership_id"] == MEMBERSHIP
+            is_closed = self.state == "CLOSED"
+            return {
+                "status": "HEALTHY" if is_closed else "HALTED",
+                "evaluated_at": arguments["now_utc"].isoformat(),
+                "breaker": {"state": self.state, "entry_allowed": is_closed},
+            }
+
+    reporting = MockReportingService()
+    client = _create_authenticated_client(reporting_service=reporting)
+    health = HealthService()
+    client.app.state.operational_health_service = health
+    full = client.get("/admin/api/dashboard/realtime").json()
+    assert full["operations_health"]["breaker"]["state"] == "CLOSED"
+    initial_query = reporting.called_query
+
+    health.state = "OPEN"
+    response = client.get("/admin/api/dashboard/realtime", params={"fp": full["fingerprint"]})
+    assert response.status_code == 200
+    delta = response.json()
+    assert delta["status"] == "unchanged"
+    assert delta["fingerprint"] == full["fingerprint"]
+    assert delta["operations_health"]["status"] == "HALTED"
+    assert delta["operations_health"]["breaker"] == {"state": "OPEN", "entry_allowed": False}
+    assert delta["operations_health"]["evaluated_at"] == delta["server_time"]["iso"]
+    assert "bots" not in delta
+    assert reporting.called_query is initial_query
+
+
 def test_bot_detail_realtime_api_delta_fingerprint() -> None:
     """Endpoint bot detail realtime trả về status: unchanged khi khớp fingerprint."""
     client = _create_authenticated_client()

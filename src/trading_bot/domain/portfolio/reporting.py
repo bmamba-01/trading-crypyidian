@@ -708,24 +708,24 @@ def _totals(trades: Iterable[LedgerTrade]) -> dict[str, ReportTotals]:
             max_drawdown=drawdown,
             drawdown_peak_trade_id=peak_id,
             drawdown_trough_trade_id=trough_id,
-            win_rate_percent=_rounded_ratio(Decimal(len(winners) * 100), Decimal(trade_count)),
+            win_rate_percent=rounded_ratio(Decimal(len(winners) * 100), Decimal(trade_count)),
             profit_factor=(
                 None
                 if losing_sum == 0
-                else _rounded_ratio(
+                else rounded_ratio(
                     sum((trade.net_pnl for trade in winners), Decimal(0)), abs(losing_sum)
                 )
             ),
-            expectancy_per_trade=_rounded_ratio(net_sum, Decimal(trade_count)),
+            expectancy_per_trade=rounded_ratio(net_sum, Decimal(trade_count)),
             average_winning_trade=(
                 None
                 if not winners
-                else _rounded_ratio(
+                else rounded_ratio(
                     sum((trade.net_pnl for trade in winners), Decimal(0)), Decimal(len(winners))
                 )
             ),
             average_losing_trade=(
-                None if not losers else _rounded_ratio(losing_sum, Decimal(len(losers)))
+                None if not losers else rounded_ratio(losing_sum, Decimal(len(losers)))
             ),
             max_consecutive_wins=max_wins,
             max_consecutive_losses=max_losses,
@@ -733,7 +733,7 @@ def _totals(trades: Iterable[LedgerTrade]) -> dict[str, ReportTotals]:
                 None
                 if not rows
                 else int(
-                    _rounded_ratio(
+                    rounded_ratio(
                         Decimal(holding_microseconds), Decimal(trade_count * 1_000_000), places=0
                     )
                 )
@@ -792,9 +792,10 @@ def _duration_microseconds(value: timedelta) -> int:
     return (value.days * 86_400 + value.seconds) * 1_000_000 + value.microseconds
 
 
-def _rounded_ratio(
+def rounded_ratio(
     numerator: Decimal, denominator: Decimal, *, places: int = ANALYTICS_DECIMAL_PLACES
 ) -> Decimal:
+    """Làm tròn tỷ số phân tích trong ngữ cảnh riêng, giữ nguyên ngữ cảnh đối soát tiền."""
     if denominator == 0:
         raise ReportIntegrityError("Mẫu số của chỉ số analytics không được bằng 0.")
     quantum = Decimal(1).scaleb(-places)

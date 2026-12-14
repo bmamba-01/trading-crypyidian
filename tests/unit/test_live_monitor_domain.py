@@ -248,7 +248,7 @@ def test_equity_view_carries_history_before_window() -> None:
     view = build_equity_view(
         seed_equity=Decimal("1000"),
         closed=[(NOW - timedelta(hours=1), Decimal("10"))],
-        unrealized=None,
+        unrealized=Decimal(0),
         now=NOW,
         realized_before=Decimal("-50"),
         peak_realized_before=Decimal("200"),
@@ -257,6 +257,21 @@ def test_equity_view_carries_history_before_window() -> None:
     assert view["realized_pnl"] == "-40"
     assert view["peak"] == "1200"
     assert view["drawdown_pct"] == "20.00"
+
+
+def test_equity_view_preserves_realized_history_without_unrealized_pnl() -> None:
+    view = build_equity_view(
+        seed_equity=Decimal("1000"),
+        closed=[(NOW - timedelta(hours=1), Decimal("10"))],
+        unrealized=None,
+        now=NOW,
+    )
+    assert view["equity"] is None
+    assert view["unrealized_pnl"] is None
+    assert view["drawdown"] is None
+    assert view["drawdown_pct"] is None
+    assert view["realized_pnl"] == "10"
+    assert [point[1] for point in view["curve"]] == ["1000", "1010"]
 
 
 def test_equity_view_without_seed_is_unknown() -> None:
@@ -291,7 +306,7 @@ def test_feed_health_statuses_and_breaker() -> None:
     assert breaker["state"] == "OPEN"
     # Nến 1m đóng mỗi 60 giây: breaker chỉ tính phần trễ vượt nhịp nến (150 - 60 = 90 > 30).
     assert set(breaker["reasons"]) == {"FEED_STALE", "CLOCK_SKEW", "MISSING_PROTECTION"}
-    assert breaker["entry_allowed"] is False
+    assert "entry_allowed" not in breaker
 
 
 def test_feed_health_fresh_bar_is_ok() -> None:
@@ -314,23 +329,82 @@ def test_feed_health_fresh_bar_is_ok() -> None:
     assert health["breaker"]["reasons"] == ["OUTBOX_QUEUE_LAG"]
 
 
-def test_feed_health_without_data_is_unknown_and_breaker_closed() -> None:
+def test_feed_health_without_data_reports_insufficient_telemetry() -> None:
     health = build_feed_health(
         now=NOW,
-        clock_skew_ms=0,
+        clock_skew_ms=None,
         latest_mark_at=None,
         latest_bar_close_at=None,
         outbox_oldest_pending_at=None,
         outbox_pending=0,
         outbox_unconsumed_pending=0,
-        daily_loss=Decimal("0"),
+        daily_loss=None,
         drawdown_pct=None,
-        api_error_count=0,
-        unprotected_positions=0,
+        api_error_count=None,
+        unprotected_positions=None,
     )
     assert health["feed"]["status"] == "unknown"
     assert health["outbox"]["lag_seconds"] == 0
+    assert health["clock"]["skew_ms"] is None
+    breaker = health["breaker"]
+    assert breaker["state"] == "UNKNOWN"
+    assert "entry_allowed" not in breaker
+    assert set(breaker["unknown_fields"]) == {
+        "feed_age_seconds",
+        "drawdown_pct",
+        "daily_loss",
+        "clock_skew_ms",
+        "consecutive_api_errors",
+        "reconciliation_discrepancy_count",
+        "unknown_order_count",
+        "unprotected_exposure_count",
+    }
+
+
+@pytest.mark.parametrize("pending", [None, 1])
+def test_feed_health_unknown_outbox_lag_is_distinct_from_zero(pending: int | None) -> None:
+    health = build_feed_health(
+        now=NOW,
+        clock_skew_ms=0,
+        latest_mark_at=None,
+        latest_bar_close_at=NOW - timedelta(seconds=70),
+        outbox_oldest_pending_at=None,
+        outbox_pending=pending,
+        outbox_unconsumed_pending=None,
+        daily_loss=Decimal("510"),
+        drawdown_pct=None,
+        api_error_count=None,
+        unprotected_positions=0,
+    )
+    assert health["outbox"]["status"] == "unknown"
+    assert health["outbox"]["lag_seconds"] is None
+    assert health["clock"]["skew_ms"] == 0
+    breaker = health["breaker"]
+    assert breaker["state"] == "OPEN"
+    assert breaker["reasons"] == ["DAILY_LOSS_BREACH"]
+    assert "outbox_lag_seconds" in breaker["unknown_fields"]
+
+
+def test_feed_health_with_verified_zero_metrics_has_no_triggers() -> None:
+    health = build_feed_health(
+        now=NOW,
+        clock_skew_ms=0,
+        latest_mark_at=None,
+        latest_bar_close_at=NOW,
+        outbox_oldest_pending_at=None,
+        outbox_pending=0,
+        outbox_unconsumed_pending=0,
+        daily_loss=Decimal(0),
+        drawdown_pct=Decimal(0),
+        api_error_count=0,
+        unprotected_positions=0,
+        reconciliation_discrepancy_count=0,
+        unknown_order_count=0,
+    )
     assert health["breaker"]["state"] == "CLOSED"
+    assert health["breaker"]["unknown_fields"] == []
+    assert health["outbox"]["lag_seconds"] == 0
+    assert health["feed"]["age_seconds"] == 0
 
 
 def test_measure_clock_skew_uses_round_trip_midpoint() -> None:

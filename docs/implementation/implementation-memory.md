@@ -8931,3 +8931,30 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - `ruff format --check` & `ruff check` trên toàn bộ 15 file sửa/mới + `git diff --check`: đạt.
   - Unit tests (`test_cry537_admin_p2.py`, `test_admin_market_chart.py`, `test_admin_reports_page_layout.py`, `test_live_monitor_domain.py`, `test_live_monitor_service.py`, `test_admin_live_monitor_router.py`): **81 passed** (0 failed, 0 skipped).
   - Playwright E2E (`test_cry371_reports_filters_playwright.py` + `test_admin_live_monitor_playwright.py` trong lượt chạy tổng hợp đạt 100%, `test_admin_market_chart_playwright.py` **6 passed in 41.96s**).
+
+### 2026-12-14 — CRY-535 `[WP-04C/admin-p1]` — Báo cáo, cầu dao Tổng quan và Theo dõi trực tiếp
+
+- **Phạm vi:** ba lỗi P1 trên nhánh `codex/admin-p1-fixes`, tách từ `dev@fc72e07b`. Kiểm thử dùng Chromium và các stack PAPER/PostgreSQL cô lập.
+- **Báo cáo HTML và CSV:** phép chia tỷ lệ trong `report_analytics.py` chạy trong ngữ cảnh đối soát tiền có bẫy `Inexact`, khiến ca một thắng trên ba giao dịch trả `500` ở cả hai đường đọc. Dùng chung `rounded_ratio` với báo cáo ledger, làm tròn tỷ lệ theo `ROUND_HALF_UP` đến 8 chữ số thập phân. Phép cộng tiền vẫn dùng ngữ cảnh Decimal nghiêm ngặt. Rà lại bội số R theo nhóm, dùng độ chính xác làm việc 76 chữ số cho trung bình để tránh mất phần sai khác sát ngưỡng làm tròn và giới hạn ảnh hưởng khi cộng các bội số chênh nhau lớn.
+- **Tổng quan:** `dashboard_realtime` trả sớm khi dấu vân tay bot trùng, trước lúc đọc cầu dao. Đọc trạng thái vận hành mỗi lượt và gửi trạng thái cầu dao, quyền vào lệnh, mốc đánh giá ngay cả khi phần bot trả `unchanged`. Chỉ tải báo cáo hiệu suất và dữ liệu worker khi cần bản đầy đủ. Giao diện cập nhật nhãn cầu dao độc lập và báo `Chưa cập nhật` khi lượt đọc lỗi.
+- **Theo dõi trực tiếp:** đánh giá tại màn hình đổi dữ liệu chưa biết thành `0` và từng trình bày trạng thái suy ra như quyền vào lệnh. Giữ `None` cho chỉ số chưa biết, trả `UNKNOWN` khi thiếu dữ liệu và chưa phát hiện điều kiện vượt ngưỡng, giữ các cảnh báo đã xác định ngay cả khi thiếu chỉ số khác. Trạng thái cho phép vào lệnh nằm trên thẻ từng bot, lấy từ bộ điều khiển bot. Thiếu giá của một vị thế làm tổng PnL chưa chốt, vốn hiện tại và mức sụt giảm chưa xác định. Trạng thái có số 0 hợp lệ và giá đóng nến dự phòng vẫn được kiểm thử.
+- **Nguồn tham chiếu:** [Python `decimal.Inexact`](https://docs.python.org/3/library/decimal.html#decimal.Inexact), kiểm tra 14/12/2026. Tài liệu xác nhận phép tính làm tròn có thể phát tín hiệu `Inexact`. Lần sửa dùng ngữ cảnh riêng đã có trong dự án để giữ bẫy này cho đối soát tiền.
+- **Xác nhận RED:** unit báo cáo lỗi `ReportIntegrityError`, Playwright báo cáo HTML/CSV trả `(500, 500)`. Unit và Playwright Compose của Tổng quan cùng thiếu `operations_health` trong phản hồi có dấu vân tay trùng. Unit Theo dõi trực tiếp tái hiện dữ liệu thiếu bị biểu diễn như số 0. Playwright Compose trên image gốc thấy `health.breaker` trả `CLOSED` và `entry_allowed=true` với dữ liệu thiếu.
+- **Unit, 361 đạt trong 30,56 giây, 0 bỏ qua:**
+  ```bash
+  uv run --locked pytest -q --tb=short \
+    tests/unit/test_cry371_report_filters_comparison.py tests/unit/test_cry81_r_multiple_grouping.py \
+    tests/unit/test_bot_reporting.py tests/unit/test_admin_reports_page_layout.py \
+    tests/unit/test_admin_reports_revamp.py tests/unit/test_admin_web_views.py \
+    tests/unit/test_admin_realtime_api.py tests/unit/test_admin_dashboard_ui.py \
+    tests/unit/test_admin_session_redirect.py tests/unit/test_admin_operations_health_and_csv.py \
+    tests/unit/test_admin_operational_telemetry_projection.py tests/unit/test_live_monitor_domain.py \
+    tests/unit/test_live_monitor_service.py tests/unit/test_admin_live_monitor_router.py \
+    tests/unit/test_circuit_breaker.py tests/unit/test_paper_runtime_application.py \
+    tests/unit/test_bot_operations_service.py tests/unit/test_cry274_operational_alert_outbox.py
+  ```
+- **Playwright hồi quy, 9 đạt trong 48,84 giây, 0 bỏ qua:** `uv run --locked pytest -q --tb=short tests/e2e/test_admin_dashboard_playwright.py tests/e2e/test_cry371_reports_filters_playwright.py tests/e2e/test_cry374_market_context_playwright.py`.
+- **Phạm vi kiểm tra kiểu:** mypy đạt ở 6 mô-đun Python thay đổi ngoài `web_router.py`. Lệnh `uv run --locked mypy --follow-imports=silent src/trading_bot/admin/web_router.py` còn 16 lỗi ở luồng flatten và biểu đồ, đối chiếu tái hiện đủ trên `git archive fc72e07b`. Unit mở rộng `tests/unit/test_bot_reports_api.py::test_report_router_is_read_only_get` cũng lỗi trên baseline vì danh sách kỳ vọng thiếu GET `/api/v1/reports/market-context` có sẵn. Hai khoản nợ ngoài phạm vi này tiếp tục mở.
+- **E2E PAPER Tổng quan và Báo cáo/CSV, 2 đạt trong 103,50 giây, 0 bỏ qua:** `PYTHONPATH="/tmp/crypidian-dashboard-e2e.YdSDoN:$PWD" uv run --locked pytest -q --tb=short -p dashboard_test_networks tests/e2e/test_admin_dashboard_breaker_playwright.py tests/e2e/test_admin_reports_fractional_paper.py`. Ca Tổng quan ghi chuyển đổi cầu dao trong PostgreSQL, giữ dấu vân tay bot và kiểm tra phục hồi giao diện sau lỗi `503`. Ca báo cáo ghi ba giao dịch qua ledger role `crypidian_trading_runtime`, so sánh mã băm HTML/CSV và đối soát PnL từ tệp tải xuống.
+- **E2E PAPER Theo dõi trực tiếp, 3 đạt trong 195,19 giây, 0 bỏ qua:** `PYTHONPATH="/tmp/crypidian-live-red.ZTl96t:$PWD" .venv/bin/pytest -p live_test_networks tests/e2e/test_admin_live_monitor_playwright.py -q -p no:randomly -x`. Chromium ở 390×844, 800×900 và 1280×800 kiểm tra SSE, poll dự phòng, quyền theo bot, thao tác PAPER tạm dừng, giá dự phòng, thiếu giá và cảnh báo outbox cùng lúc. Dải IP tự cấp của Docker đã cạn khi chạy song song. Hai plugin pytest tạm trong `/tmp` chỉ gắn cấu hình subnet riêng cho các stack kiểm thử.
+- **Rà soát và kiểm tra tĩnh:** rà diff độc lập, đã xử lý hai góc biên ở trung bình/tổng bội số R. Ruff check/format trên các tệp Python thay đổi, `node --check` cho `dashboard-realtime.js` và `live-monitor.js`, cùng `git diff --check` đều đạt.

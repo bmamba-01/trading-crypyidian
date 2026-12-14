@@ -39,11 +39,15 @@
 
 **Nghiệm thu:** config version conflict không mất dữ liệu; dashboard không gộp mode; audit có thể truy từ lệnh về config và người duyệt. Tất cả trang dùng được ở viewport mobile, không tràn ngang vì nav/form/table; chart chỉ nhận series authoritative có đơn vị, currency, time range và freshness.
 
+- **Cập nhật cầu dao (CRY-535):** `/admin/api/dashboard/realtime` đọc ảnh chụp sức khỏe trong mỗi lượt, độc lập với dấu vân tay của trạng thái bot. Phản hồi `unchanged` vẫn có trạng thái cầu dao trong phạm vi người xem được phép đọc. Giao diện báo `Chưa cập nhật` khi lượt đọc lỗi.
+- **Độ chính xác báo cáo (CRY-535):** tổng tiền, PnL và chi phí giữ nguyên độ chính xác của ledger. HTML và CSV dùng cùng quy tắc làm tròn tỷ lệ phân tích đến 8 chữ số thập phân.
+
 ### LIVE-MON — theo dõi bot trực tiếp (CRY-429, 17/11/2026)
 
 - **Màn hình:** `/admin/live?bot=<id>&bot=…` (mặc định mọi bot đang bật, tối đa 50). Dòng sự kiện (nến đóng → quyết định/lý do bỏ → reservation → lệnh → khớp → dời SL → đóng kèm PnL ròng, R, funding), vị thế mở (mark, % tới SL/TP, R hiện tại, thời gian giữ, funding), vốn/drawdown ước tính theo mark (gộp + từng bot), kill switch workspace, đánh giá ngắt mạch, độ trễ feed nến 1m/mark/outbox, lệch đồng hồ app↔DB, nhịp tim runtime.
 - **Đẩy dữ liệu:** SSE `GET /admin/api/live/stream` (`fastapi.sse`, sự kiện `events` có `id` = con trỏ `created_at`, `state` mỗi 2 nhịp × 1,5 s, `rotate` sau 300 s để trình duyệt kết nối lại + xác thực lại, `auth` khi phiên hết hạn); fallback `GET /admin/api/live/snapshot?since=` poll 4 s. Tối đa 4 luồng/membership (429 + `Retry-After`).
 - **Nguồn & phạm vi:** đọc ledger PAPER (`bot_decision`, `risk_reservation`, `order_intent`, `fill`, `position_event`, `trade`, `trade_cost`, `trade_plan`) + outbox `paper.order_intent.expired` trong **một** transaction READ ONLY/REPEATABLE READ ngắn mỗi nhịp; lọc `workspace_id` + `bot_id = ANY(...)` tường minh, RLS `bot_member_isolation`, grant `bot:report:read` từng bot. Không giữ kết nối giữa các nhịp, không khóa hàng, không gọi runtime/sàn.
+- **Thiếu dữ liệu (CRY-535):** phần kiểm tra ngưỡng hiển thị cảnh báo đo được và `Chưa đủ dữ liệu` khi còn chỉ số chưa biết. Vốn hiện tại và mức sụt giảm để trống nếu thiếu giá định giá vị thế đang mở. Nhãn vào lệnh theo từng bot lấy từ bộ điều khiển bot.
 - **Chỉ đọc:** điều khiển (tạm dừng, kill switch, đóng toàn bộ vị thế) vẫn qua form có CSRF + MFA; trang chỉ dẫn link. Telegram đã có tin mở/đóng lệnh PAPER (TG-3/TG-4) nên không thêm kênh đẩy mới.
 - **Highlight/âm thanh:** sự kiện `notice` (lệnh mới, khớp) và `alert` (chạm SL/TP) được tô sáng + vào dải cảnh báo; âm thanh WebAudio do người xem tự bật (mặc định tắt vì chính sách autoplay).
 

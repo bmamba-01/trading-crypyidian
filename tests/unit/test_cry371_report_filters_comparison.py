@@ -7,6 +7,7 @@ from decimal import Decimal
 from typing import Any
 from uuid import uuid4
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -21,6 +22,7 @@ from trading_bot.domain.portfolio.report_analytics import (
     compare_report_periods,
     filter_report_trades,
     filtered_report_hash,
+    r_multiples_by_dimensions,
     reconcile_filtered_totals,
 )
 
@@ -137,6 +139,102 @@ def test_filter_reconcile_breakdown_compare_and_hash() -> None:
     )
     assert len(h1) == 64
     assert h1 != h2
+
+
+def test_filtered_ratios_round_to_eight_places_with_exact_ledger_totals() -> None:
+    trades = [
+        {
+            "symbol": "BTCUSDT",
+            "net_pnl": "10000000000000000000.000000000000000001",
+            "gross_pnl": "10000000000000000000.000000000000000004",
+            "fees": "0.000000000000000001",
+            "funding": "0.000000000000000001",
+            "slippage": "0.000000000000000001",
+        },
+        {
+            "symbol": "BTCUSDT",
+            "net_pnl": "-30000000000000000000.000000000000000003",
+            "gross_pnl": "-30000000000000000000",
+            "fees": "0.000000000000000001",
+            "funding": "0.000000000000000001",
+            "slippage": "0.000000000000000001",
+        },
+        {
+            "symbol": "BTCUSDT",
+            "net_pnl": "0",
+            "gross_pnl": "0.000000000000000003",
+            "fees": "0.000000000000000001",
+            "funding": "0.000000000000000001",
+            "slippage": "0.000000000000000001",
+        },
+    ]
+
+    totals = reconcile_filtered_totals(trades)
+    assert totals == {
+        "trade_count": 3,
+        "winning_trades": 1,
+        "losing_trades": 1,
+        "breakeven_trades": 1,
+        "gross_pnl": "-19999999999999999999.999999999999999993",
+        "net_pnl": "-20000000000000000000.000000000000000002",
+        "fees": "0.000000000000000003",
+        "funding": "0.000000000000000003",
+        "slippage": "0.000000000000000003",
+        "win_rate": "0.33333333",
+        "profit_factor": "0.33333333",
+    }
+    assert breakdown_trades(trades)["by_symbol"] == [{"key": "BTCUSDT", **totals}]
+    assert compare_report_periods(trades, trades[:1])["delta"] == {
+        "trade_count_diff": 2,
+        "net_pnl_diff": "-30000000000000000000.000000000000000003",
+        "win_rate_diff": "-0.66666667",
+    }
+
+
+def test_average_r_multiple_rounds_half_up_at_eight_places() -> None:
+    trades = [{"net_pnl": "1.000000005", "entry_reason": {"planned_risk_amount": "1"}}]
+
+    row = r_multiples_by_dimensions(trades)["rows"][0]
+    assert row["sum_r"] == "1.000000005"
+    assert row["avg_r"] == "1.00000001"
+
+
+def test_average_r_multiple_keeps_precision_before_rounding() -> None:
+    trades = [
+        {
+            "net_pnl": "10000000050000000000.000000000000000001",
+            "entry_reason": {"planned_risk_amount": "10000000000000000000.000000000000000001"},
+        }
+    ]
+
+    row = r_multiples_by_dimensions(trades)["rows"][0]
+    assert row["avg_r"] == "1"
+    assert row["sum_r"] == "1.000000005"
+
+
+@pytest.mark.parametrize(
+    ("large_net", "large_risk", "expected_average"),
+    [
+        ("90000000000000000000", "30000000000000000000", "45000000000000000000000000000000000000"),
+        (
+            "99999999999999999999.999999999999999999",
+            "99999999999999999999.999999999999999999",
+            "49999999999999999999999999999999999999.5",
+        ),
+    ],
+)
+def test_average_r_multiple_accepts_repeating_ratios_at_different_magnitudes(
+    large_net: str, large_risk: str, expected_average: str
+) -> None:
+    small = "0.000000000000000001"
+    trades = [
+        {"net_pnl": large_net, "entry_reason": {"planned_risk_amount": small}},
+        {"net_pnl": small, "entry_reason": {"planned_risk_amount": large_risk}},
+    ]
+
+    row = r_multiples_by_dimensions(trades)["rows"][0]
+    assert row["priced_trade_count"] == 2
+    assert row["avg_r"] == expected_average
 
 
 class _FakeReport:

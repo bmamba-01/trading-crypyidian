@@ -1298,6 +1298,7 @@ async def _build_operations_health_data(
     request: Request | None = None,
     actor_membership_id: UUID | None = None,
     hide_scope_denied: bool = False,
+    include_workers: bool = True,
 ) -> dict[str, Any]:
     """Tổng hợp ảnh chụp sức khỏe vận hành thật từ runtime và workspace hiện hành."""
     health_service = (
@@ -1331,9 +1332,10 @@ async def _build_operations_health_data(
                     detail="Bạn chưa có quyền xem telemetry vận hành trong phạm vi này.",
                 ) from error
             return {}
-        result["workers"] = await _collect_worker_readiness(
-            request, workspace_id=UUID(workspace_id)
-        )
+        if include_workers:
+            result["workers"] = await _collect_worker_readiness(
+                request, workspace_id=UUID(workspace_id)
+            )
         return result
 
     total_api_errors = sum(int(item.get("error_count", 0) or 0) for item in runtime)
@@ -1372,7 +1374,10 @@ async def _build_operations_health_data(
         evaluated_at=now_utc,
     )
     payload = health_snapshot.to_dict()
-    payload["workers"] = await _collect_worker_readiness(request, workspace_id=UUID(workspace_id))
+    if include_workers:
+        payload["workers"] = await _collect_worker_readiness(
+            request, workspace_id=UUID(workspace_id)
+        )
     return payload
 
 
@@ -1563,8 +1568,8 @@ async def dashboard_realtime(
 ) -> dict[str, Any]:
     """Cung cấp dữ liệu cập nhật thời gian thực định kỳ (5s) cho Admin Dashboard.
 
-    Hỗ trợ delta fetching thông qua tham số `fp` (fingerprint) và `since`. Khi không
-    có thay đổi trạng thái, server trả về phản hồi siêu nhẹ `status: unchanged`.
+    `fp` chỉ đánh dấu phần trạng thái bot và workspace. Đọc cầu dao mỗi lượt, kể cả khi
+    phản hồi là `status: unchanged` đối với phần trạng thái bot và workspace.
     """
     response.headers["Cache-Control"] = "no-store"
     now_utc = datetime.now(UTC)
@@ -1595,17 +1600,42 @@ async def dashboard_realtime(
         current_fp_items.append(f"{b.id}:{b.control_revision}:{b.status}:{b.readiness}")
     current_fingerprint = hashlib.sha256(":".join(current_fp_items).encode()).hexdigest()[:16]
 
-    if fp is not None and fp == current_fingerprint:
-        return {
+    unchanged = fp == current_fingerprint
+    operations_health = await _build_operations_health_data(
+        workspace_id=str(principal.workspace_id),
+        runtime=runtime,
+        workspace=workspace,
+        correlation_id=f"rt-{uuid4().hex[:10]}",
+        now_utc=now_utc,
+        request=request,
+        actor_membership_id=principal.membership_id,
+        hide_scope_denied=True,
+        include_workers=not unchanged,
+    )
+    summary = {
+        "fingerprint": current_fingerprint,
+        "server_time": {
+            "iso": now_utc.isoformat(),
+            "vn": now_vn.strftime("%d/%m/%Y %H:%M:%S"),
+            "vn_time": now_vn.strftime("%H:%M:%S"),
+        },
+        "bot_count": len(bot_views),
+        "ready_count": sum(bot.readiness == "READY" for bot in bot_views),
+    }
+    if unchanged:
+        breaker = operations_health.get("breaker")
+        return summary | {
             "status": "unchanged",
-            "fingerprint": current_fingerprint,
-            "server_time": {
-                "iso": now_utc.isoformat(),
-                "vn": now_vn.strftime("%d/%m/%Y %H:%M:%S"),
-                "vn_time": now_vn.strftime("%H:%M:%S"),
-            },
-            "bot_count": len(bot_views),
-            "ready_count": sum(bot.readiness == "READY" for bot in bot_views),
+            "operations_health": {
+                "status": operations_health["status"],
+                "evaluated_at": operations_health["evaluated_at"],
+                "breaker": {
+                    "state": breaker["state"],
+                    "entry_allowed": breaker["entry_allowed"],
+                },
+            }
+            if breaker
+            else {},
         }
 
     # Thu thập tóm tắt hiệu suất nếu service báo cáo khả dụng
@@ -1660,17 +1690,9 @@ async def dashboard_realtime(
         except Exception:
             metrics = {}
 
-    return {
+    return summary | {
         "status": "updated",
-        "fingerprint": current_fingerprint,
-        "server_time": {
-            "iso": now_utc.isoformat(),
-            "vn": now_vn.strftime("%d/%m/%Y %H:%M:%S"),
-            "vn_time": now_vn.strftime("%H:%M:%S"),
-        },
         "workspace": workspace,
-        "bot_count": len(bot_views),
-        "ready_count": sum(bot.readiness == "READY" for bot in bot_views),
         "bots": [
             {
                 "id": b.id,
@@ -1684,16 +1706,7 @@ async def dashboard_realtime(
             for b in bot_views
         ],
         "metrics": metrics,
-        "operations_health": await _build_operations_health_data(
-            workspace_id=str(principal.workspace_id),
-            runtime=runtime,
-            workspace=workspace,
-            correlation_id=f"rt-{uuid4().hex[:10]}",
-            now_utc=now_utc,
-            request=request,
-            actor_membership_id=principal.membership_id,
-            hide_scope_denied=True,
-        ),
+        "operations_health": operations_health,
     }
 
 

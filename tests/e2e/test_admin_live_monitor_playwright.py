@@ -5,14 +5,15 @@ workspace khác và người không có grant không thấy gì), fallback poll 
 không gọi ra ngoài và không tràn ngang ở màn hình hẹp.
 """
 
+import re
 import time
+from pathlib import Path
 
 import pytest
 from playwright.sync_api import Page, expect
 
 from tests.e2e.test_admin_web_workflows import (
     _OVERFLOW_DIAGNOSTIC_JS,
-    PNL_EVIDENCE,
     AdminWebHarness,
 )
 from trading_bot.auth.cookies import session_cookie_name
@@ -45,6 +46,30 @@ async def live_monitor_close():
     assert result["closed"], result
     return {"live_close": result}
 PHASES["live_monitor_close"] = live_monitor_close
+
+def live_monitor_telemetry():
+    workspace = UUID(_ws("main")["workspace"])
+    available = STATE["bars_available"]
+    with _connect() as connection, connection.transaction():
+        # Cô lập nến của fixture khỏi ảnh chụp cho tới khi phép đo kết thúc.
+        connection.execute("ALTER TABLE market_bar DISABLE TRIGGER market_bar_immutable")
+        cursor = connection.execute(
+            "UPDATE market_bar SET is_closed = %s WHERE workspace_id = %s",
+            (available, workspace),
+        )
+        assert cursor.rowcount > 0
+        connection.execute("ALTER TABLE market_bar ENABLE TRIGGER market_bar_immutable")
+        if not available:
+            overdue_at = datetime.now(UTC) - timedelta(minutes=3)
+            _insert(
+                connection, "outbox_event", id=uuid4(), workspace_id=workspace,
+                event_type="test.live_monitor.delayed", aggregate_type="test",
+                aggregate_id=workspace, occurred_at=overdue_at, available_at=overdue_at,
+                correlation_id=uuid4(), idempotency_key="live-monitor-delayed",
+                schema_version=1, payload=Jsonb({}), status="PENDING", attempts=0,
+            )
+    return {}
+PHASES["live_monitor_telemetry"] = live_monitor_telemetry
 """
 
 
@@ -64,7 +89,7 @@ def _session_cookie(page: Page, base_url: str, session: dict[str, str]) -> None:
 
 @pytest.mark.parametrize("viewport", [(390, 844), (800, 900), (1280, 800)])
 def test_live_monitor_streams_paper_events_scoped_and_responsive(
-    browser_page: Page, viewport: tuple[int, int]
+    browser_page: Page, viewport: tuple[int, int], tmp_path: Path
 ) -> None:
     browser_page.set_viewport_size({"width": viewport[0], "height": viewport[1]})
     harness = AdminWebHarness()
@@ -97,7 +122,8 @@ def test_live_monitor_streams_paper_events_scoped_and_responsive(
         harness.state |= harness.probe("mb07a_auth_seed", "migrator")
         bots = harness.state["workspaces"]["main"]["bots"]
         foreign_bot = harness.state["workspaces"]["other"]["bots"]["a"]
-        _session_cookie(browser_page, base_url, harness.state["mb07a_sessions"]["owner"])
+        owner = harness.state["mb07a_sessions"]["owner"]
+        _session_cookie(browser_page, base_url, owner)
 
         # --- API poll dự phòng: phạm vi workspace + nội dung sự kiện/trạng thái ---------------
         snapshot = browser_page.request.get(
@@ -119,10 +145,13 @@ def test_live_monitor_streams_paper_events_scoped_and_responsive(
         (position,) = state["positions"]
         assert position["trade_id"] == harness.state["live_trade_id"]
         assert position["stop_price"] is not None
+        assert position["mark_source"] == "BAR_CLOSE_1M"
         assert position["hold_seconds"] > 0
         assert {bot["id"] for bot in state["bots"]} == {bots["a"], bots["b"]}
         assert all(bot["equity"]["equity"] is not None for bot in state["bots"])
         assert set(state["health"]) >= {"feed", "mark", "clock", "outbox", "breaker"}
+        assert "entry_allowed" not in state["health"]["breaker"]
+        assert "consecutive_api_errors" in state["health"]["breaker"]["unknown_fields"]
         assert "secret" not in snapshot.text().lower()
 
         # Thành viên không có grant bot (analyst_reviewer) không thấy bot nào.
@@ -137,6 +166,7 @@ def test_live_monitor_streams_paper_events_scoped_and_responsive(
         assert denied.status == 200, denied.text()
         assert denied.json()["bot_ids"] == []
         assert denied.json()["events"] == []
+        assert denied.json()["state"]["health"]["outbox"]["lag_seconds"] is None
 
         # --- Trang Live nhận dữ liệu qua SSE -------------------------------------------------
         browser_page.goto(
@@ -164,7 +194,62 @@ def test_live_monitor_streams_paper_events_scoped_and_responsive(
         assert columns == expected_columns, (columns, expected_columns, viewport)
         expect(browser_page.locator(f'[data-bot-row="{bots["a"]}"]')).to_be_visible()
         expect(browser_page.locator("[data-live-kill]")).to_contain_text("Đang hoạt động")
-        expect(browser_page.locator("[data-live-equity-value]")).not_to_have_text("—")
+        expect(browser_page.locator("[data-live-equity-value]")).not_to_have_text("Chưa đủ dữ liệu")
+
+        # Hai trạng thái cổng đến từ điều khiển runtime, kể cả khi đánh giá sức khỏe thiếu dữ liệu.
+        bot_a = bot_grid.locator(f'[data-bot-row="{bots["a"]}"]')
+        bot_b = bot_grid.locator(f'[data-bot-row="{bots["b"]}"]')
+        entry_a = bot_a.locator(".live-mon__bot-metric--entry dd")
+        entry_b = bot_b.locator(".live-mon__bot-metric--entry dd")
+        runtime_a = browser_page.request.get(f"{base_url}/api/v1/bots/{bots['a']}/runtime")
+        assert runtime_a.ok, runtime_a.text()
+        assert runtime_a.json()["bot"]["entry_allowed"] is True, runtime_a.text()
+        expect(entry_a).to_have_text("Cho phép")
+        csrf = browser_page.locator(
+            'form[action="/admin/logout"] [name="csrf_token"]'
+        ).input_value()
+        pause = browser_page.request.post(
+            f"{base_url}/api/v1/bots/{bots['b']}/runtime/pause",
+            headers={"X-CSRF-Token": csrf},
+            data={"reason": "Kiểm thử màn hình Live chỉ đọc"},
+        )
+        assert pause.ok, pause.text()
+        runtime_b = browser_page.request.get(f"{base_url}/api/v1/bots/{bots['b']}/runtime")
+        assert runtime_b.ok, runtime_b.text()
+        assert runtime_b.json()["bot"]["entry_allowed"] is False, runtime_b.text()
+        # Mở lại SSE để chụp điều khiển mới ngay thay vì chờ nhịp xác thực lại.
+        browser_page.reload(wait_until="domcontentloaded")
+        expect(connection).to_have_attribute("data-state", "sse", timeout=15_000)
+        expect(entry_b).to_contain_text("Chặn")
+
+        # Vị thế đang mở mất giá tham chiếu và outbox có sự kiện quá trễ trong DB thật.
+        harness.probe("live_monitor_telemetry", "migrator", bars_available=False)
+        unknown = browser_page.request.get(
+            f"{base_url}/admin/api/live/snapshot?bot={bots['a']}&bot={bots['b']}"
+        )
+        assert unknown.ok, unknown.text()
+        incomplete = unknown.json()["state"]
+        assert incomplete["health"]["feed"]["age_seconds"] is None
+        assert incomplete["health"]["breaker"]["state"] == "OPEN"
+        assert "OUTBOX_QUEUE_LAG" in incomplete["health"]["breaker"]["reasons"]
+        assert "feed_age_seconds" in incomplete["health"]["breaker"]["unknown_fields"]
+        assert "drawdown_pct" in incomplete["health"]["breaker"]["unknown_fields"]
+        assert incomplete["positions"][0]["mark_price"] is None
+        assert incomplete["equity"]["equity"] is None
+        assert incomplete["equity"]["drawdown_pct"] is None
+        expect(browser_page.locator("[data-live-feed-age]")).to_have_text("Chưa có nến")
+        expect(browser_page.locator("[data-live-equity-value]")).to_have_text("Chưa đủ dữ liệu")
+        expect(browser_page.locator("[data-live-dd]")).to_have_text("Chưa đủ dữ liệu")
+        expect(row).to_contain_text("Chưa đo khoảng cách")
+        expect(row).not_to_have_class(re.compile(r"\blive-mon__row--danger\b"))
+        breaker = browser_page.locator("[data-live-breaker]")
+        expect(breaker).to_have_attribute("data-status", "stale")
+        expect(breaker).to_contain_text("Outbox chờ quá lâu")
+        expect(breaker).to_contain_text("Chưa đủ dữ liệu")
+        expect(breaker).not_to_contain_text("cho phép vào lệnh")
+        expect(entry_a).to_have_text("Cho phép")
+        expect(entry_b).to_contain_text("Chặn")
+        harness.probe("live_monitor_telemetry", "migrator", bars_available=True)
 
         # --- Sự kiện PAPER mới: chạm SL → trang cập nhật trong vài giây ------------------------
         harness.state |= harness.probe("live_monitor_close")
@@ -243,10 +328,8 @@ def test_live_monitor_streams_paper_events_scoped_and_responsive(
         assert browser_page.evaluate("document.documentElement.scrollWidth <= innerWidth"), (
             browser_page.evaluate(_OVERFLOW_DIAGNOSTIC_JS)
         )
-        device = "mobile" if viewport[0] < 768 else "desktop"
-        PNL_EVIDENCE.mkdir(parents=True, exist_ok=True)
         browser_page.screenshot(
-            path=str(PNL_EVIDENCE / f"cry429-live-monitor-grid-{device}.png"), full_page=True
+            path=str(tmp_path / f"cry429-live-monitor-grid-{viewport[0]}.png"), full_page=True
         )
 
         # --- Fallback poll khi proxy/trình duyệt chặn SSE -------------------------------------

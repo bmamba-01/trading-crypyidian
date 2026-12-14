@@ -5,12 +5,17 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import Decimal, Inexact, localcontext
 from typing import Any
 
-from trading_bot.domain.portfolio.reporting import canonical_decimal, exact_decimal, report_hash
+from trading_bot.domain.portfolio.reporting import (
+    DECIMAL_PRECISION,
+    canonical_decimal,
+    exact_decimal,
+    report_hash,
+    rounded_ratio,
+)
 
-_RATIO_QUANT = Decimal("0.00000001")
 _WEEKDAYS_VI: tuple[str, ...] = (
     "Thứ 2",
     "Thứ 3",
@@ -193,16 +198,10 @@ def reconcile_filtered_totals(trades: Sequence[Mapping[str, Any]]) -> dict[str, 
         total_count = len(trades)
         win_rate: str | None = None
         if total_count > 0:
-            win_rate = canonical_decimal(
-                (Decimal(wins) / Decimal(total_count)).quantize(
-                    _RATIO_QUANT, rounding=ROUND_HALF_UP
-                )
-            )
+            win_rate = canonical_decimal(rounded_ratio(Decimal(wins), Decimal(total_count)))
         profit_factor: str | None = None
         if gross_losses > 0:
-            profit_factor = canonical_decimal(
-                (gross_wins / gross_losses).quantize(_RATIO_QUANT, rounding=ROUND_HALF_UP)
-            )
+            profit_factor = canonical_decimal(rounded_ratio(gross_wins, gross_losses))
 
         return {
             "trade_count": total_count,
@@ -304,48 +303,49 @@ def r_multiples_by_dimensions(
             or _positive_decimal(entry.get("risk_budget"))
         )
         net = _dec(trade.get("net_pnl"))
-        r_value = net / risk if risk is not None else None
-        if r_value is None:
+        if risk is None:
             unpriced += 1
-        buckets.setdefault(dimensions, []).append((net, r_value))
+        buckets.setdefault(dimensions, []).append((net, risk))
 
-    with exact_decimal():
-        rows: list[dict[str, Any]] = []
-        for dimensions in sorted(buckets):
-            items = buckets[dimensions]
-            priced = [r for _net, r in items if r is not None]
-            wins = sum(1 for r in priced if r > 0)
-            losses = sum(1 for r in priced if r < 0)
-            rows.append(
-                {
-                    "strategy": dimensions[0],
-                    "entry_reason": dimensions[1],
-                    "exit_reason": dimensions[2],
-                    "market_mode": dimensions[3],
-                    "trade_count": len(items),
-                    "priced_trade_count": len(priced),
-                    "winning_trades": wins,
-                    "losing_trades": losses,
-                    "sum_r": canonical_decimal(sum(priced, Decimal("0"))) if priced else None,
-                    "avg_r": (
-                        canonical_decimal(
-                            (sum(priced, Decimal("0")) / Decimal(len(priced))).quantize(
-                                _RATIO_QUANT, rounding=ROUND_HALF_UP
-                            )
-                        )
-                        if priced
-                        else None
-                    ),
-                    "best_r": canonical_decimal(max(priced)) if priced else None,
-                    "worst_r": canonical_decimal(min(priced)) if priced else None,
-                }
-            )
-        return {
-            "rows": rows,
-            "trade_count": len(trades),
-            "priced_trade_count": len(trades) - unpriced,
-            "unpriced_trade_count": unpriced,
-        }
+    rows: list[dict[str, Any]] = []
+    for dimensions in sorted(buckets):
+        items = buckets[dimensions]
+        priced = [(net, risk) for net, risk in items if risk is not None]
+        with localcontext() as context:
+            context.traps[Inexact] = False
+            # Giữ độ chính xác hiển thị hiện có và dùng nhiều chữ số hơn khi tính trung bình.
+            r_values = [net / risk for net, risk in priced]
+            context.prec = DECIMAL_PRECISION
+            sum_r = sum(r_values, Decimal("0"))
+            precise_sum_r = sum((net / risk for net, risk in priced), Decimal("0"))
+        wins = sum(1 for r in r_values if r > 0)
+        losses = sum(1 for r in r_values if r < 0)
+        rows.append(
+            {
+                "strategy": dimensions[0],
+                "entry_reason": dimensions[1],
+                "exit_reason": dimensions[2],
+                "market_mode": dimensions[3],
+                "trade_count": len(items),
+                "priced_trade_count": len(priced),
+                "winning_trades": wins,
+                "losing_trades": losses,
+                "sum_r": canonical_decimal(sum_r) if priced else None,
+                "avg_r": (
+                    canonical_decimal(rounded_ratio(precise_sum_r, Decimal(len(priced))))
+                    if priced
+                    else None
+                ),
+                "best_r": canonical_decimal(max(r_values)) if priced else None,
+                "worst_r": canonical_decimal(min(r_values)) if priced else None,
+            }
+        )
+    return {
+        "rows": rows,
+        "trade_count": len(trades),
+        "priced_trade_count": len(trades) - unpriced,
+        "unpriced_trade_count": unpriced,
+    }
 
 
 def compare_report_periods(
@@ -360,9 +360,7 @@ def compare_report_periods(
         win_rate_diff: str | None = None
         if primary["win_rate"] is not None and baseline["win_rate"] is not None:
             win_rate_diff = canonical_decimal(
-                (_dec(primary["win_rate"]) - _dec(baseline["win_rate"])).quantize(
-                    _RATIO_QUANT, rounding=ROUND_HALF_UP
-                )
+                _dec(primary["win_rate"]) - _dec(baseline["win_rate"])
             )
     return {
         "primary": primary,

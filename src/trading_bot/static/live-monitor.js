@@ -12,6 +12,17 @@
   const ALERT_MAX = 5;
   const SSE_FAILURES_BEFORE_POLL = 3;
   const SSE_RETRY_FROM_POLL_MS = 60000;
+  const INSUFFICIENT_DATA = 'Chưa đủ dữ liệu';
+  const BREAKER_REASON_LABELS = {
+    FEED_STALE: 'Dữ liệu nến quá cũ',
+    DAILY_LOSS_BREACH: 'Lỗ trong ngày vượt ngưỡng',
+    MAX_DRAWDOWN_BREACH: 'Drawdown vượt ngưỡng',
+    API_ERROR_BURST: 'Quá nhiều lỗi API liên tiếp',
+    OUTBOX_QUEUE_LAG: 'Outbox chờ quá lâu',
+    CLOCK_SKEW: 'Đồng hồ lệch quá ngưỡng',
+    MISSING_PROTECTION: 'Vị thế thiếu bảo vệ',
+    RECONCILIATION_DISCREPANCY: 'Sai lệch đối soát lệnh',
+  };
   const pollMs = Number(root.dataset.pollMs) || 4000;
   const botIds = (root.dataset.botIds || '').split(',').filter(Boolean);
   const nf = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 8 });
@@ -173,40 +184,54 @@
 
   function renderHealth(state) {
     const health = state.health || {};
-    const kill = (state.workspace || {}).kill_state || 'ACTIVE';
-    statusBadge($('[data-live-kill]'), kill === 'ACTIVE' ? 'Đang hoạt động' : `Đã kích hoạt (${kill})`, kill === 'ACTIVE' ? 'ok' : 'stale');
+    const kill = (state.workspace || {}).kill_state;
+    if (kill === 'ACTIVE') {
+      statusBadge($('[data-live-kill]'), 'Đang hoạt động', 'ok');
+    } else if (kill === 'KILLED') {
+      statusBadge($('[data-live-kill]'), 'Đã kích hoạt', 'stale');
+    } else {
+      statusBadge($('[data-live-kill]'), INSUFFICIENT_DATA, 'unknown');
+    }
     const breaker = health.breaker || {};
-    statusBadge(
-      $('[data-live-breaker]'),
-      breaker.state === 'CLOSED' ? 'Đóng — cho phép vào lệnh' : `${breaker.state || '—'}: ${(breaker.reasons || []).join(', ')}`,
-      breaker.state === 'CLOSED' ? 'ok' : 'stale',
-    );
+    const breakerTarget = $('[data-live-breaker]');
+    const reasons = (breaker.reasons || []).map((code) => BREAKER_REASON_LABELS[code] || code);
+    if (reasons.length > 0) {
+      if (breaker.unknown_fields?.length) reasons.push(INSUFFICIENT_DATA);
+      statusBadge(breakerTarget, reasons.join(' · '), 'stale');
+    } else if (breaker.state === 'CLOSED') {
+      statusBadge(breakerTarget, 'Chưa phát hiện vượt ngưỡng', 'ok');
+    } else {
+      statusBadge(breakerTarget, INSUFFICIENT_DATA, 'unknown');
+    }
     const feedInfo = health.feed || {};
     statusBadge($('[data-live-feed-age]'), feedInfo.age_seconds == null ? 'Chưa có nến' : `${feedInfo.age_seconds} s`, feedInfo.status);
     const mark = health.mark || {};
-    statusBadge($('[data-live-mark]'), mark.age_seconds == null ? 'Chưa có (dùng giá đóng nến 1m)' : `${mark.age_seconds} s`, mark.age_seconds == null ? 'unknown' : mark.status);
+    statusBadge($('[data-live-mark]'), mark.age_seconds == null ? 'Chưa có mark' : `${mark.age_seconds} s`, mark.status);
     const outbox = health.outbox || {};
-    statusBadge(
-      $('[data-live-outbox]'),
-      `${outbox.pending || 0} chờ (trễ ${outbox.lag_seconds || 0} s) · ${outbox.retrying || 0} thử lại · ${outbox.processing || 0} đang xử lý · ${outbox.dead_lettered || 0} lỗi cuối · ${outbox.unconsumed_pending || 0} chưa phân loại`,
-      outbox.status,
-    );
+    const lag = outbox.lag_seconds == null ? 'chưa đo độ trễ' : `trễ ${outbox.lag_seconds} s`;
+    const outboxText = outbox.pending == null
+      ? INSUFFICIENT_DATA
+      : `${outbox.pending} chờ (${lag}) · ${num(outbox.retrying)} thử lại · ${num(outbox.processing)} đang xử lý · ${num(outbox.dead_lettered)} lỗi cuối · ${num(outbox.unconsumed_pending)} chưa phân loại`;
+    statusBadge($('[data-live-outbox]'), outboxText, outbox.status);
     const clock = health.clock || {};
-    statusBadge($('[data-live-clock]'), clock.skew_ms == null ? '—' : `${clock.skew_ms} ms`, clock.status);
+    statusBadge($('[data-live-clock]'), clock.skew_ms == null ? INSUFFICIENT_DATA : `${clock.skew_ms} ms`, clock.status);
     $('[data-live-observed]').textContent = timeText(state.observed_at);
   }
 
   function renderEquity(state) {
     const equity = state.equity || {};
-    $('[data-live-equity-value]').textContent = num(equity.equity, true);
+    $('[data-live-equity-value]').textContent = equity.equity == null ? INSUFFICIENT_DATA : num(equity.equity, true);
     const upnl = $('[data-live-upnl]');
-    upnl.textContent = num(equity.unrealized_pnl, true);
+    upnl.textContent = equity.unrealized_pnl == null ? INSUFFICIENT_DATA : num(equity.unrealized_pnl, true);
     upnl.className = tone(equity.unrealized_pnl);
     const today = $('[data-live-today]');
     today.textContent = num(equity.net_today, true);
     today.className = tone(equity.net_today);
-    $('[data-live-dd]').textContent = equity.drawdown_pct == null ? '—' : `${num(equity.drawdown, true)} (${equity.drawdown_pct}%)`;
-    const values = (equity.curve || []).map((point) => Number(point[1])).filter(Number.isFinite);
+    $('[data-live-dd]').textContent = equity.drawdown_pct == null ? INSUFFICIENT_DATA : `${num(equity.drawdown, true)} (${equity.drawdown_pct}%)`;
+    const values = (equity.curve || [])
+      .filter((point) => point[1] != null)
+      .map((point) => Number(point[1]))
+      .filter(Number.isFinite);
     const line = $('[data-live-spark] polyline');
     if (values.length < 2) {
       line.setAttribute('points', '');
@@ -227,7 +252,12 @@
     (state.bots || []).forEach((bot) => {
       botNames.set(bot.id, bot.name || bot.id.slice(0, 8));
       const equity = bot.equity || {};
-      const entry = bot.entry_allowed ? 'Cho phép' : `Chặn (${bot.entry_state || '—'} / ${bot.readiness || '—'})`;
+      let entry = INSUFFICIENT_DATA;
+      if (bot.entry_allowed === true) {
+        entry = 'Cho phép';
+      } else if (bot.entry_allowed === false) {
+        entry = `Chặn (${bot.entry_state || '—'} / ${bot.readiness || '—'})`;
+      }
       const heartbeat = bot.heartbeat_age_seconds == null
         ? 'Chưa có'
         : `${bot.heartbeat_stale ? 'Chậm · ' : ''}${bot.heartbeat_age_seconds} s`;
@@ -251,12 +281,12 @@
             metric(
               'Vào lệnh',
               entry,
-              bot.entry_allowed ? 'live-mon__ok' : 'live-mon__warn',
+              bot.entry_allowed === true ? 'live-mon__ok' : 'live-mon__warn',
               'live-mon__bot-metric--entry',
             ),
             metric('Vị thế', String(bot.open_positions)),
-            metric('Vốn', num(equity.equity, true)),
-            metric('DD', equity.drawdown_pct == null ? '—' : `${num(equity.drawdown_pct, true)}%`),
+            metric('Vốn', equity.equity == null ? INSUFFICIENT_DATA : num(equity.equity, true)),
+            metric('DD', equity.drawdown_pct == null ? INSUFFICIENT_DATA : `${num(equity.drawdown_pct, true)}%`),
             metric('Hôm nay', num(bot.net_today, true), tone(bot.net_today)),
             metric(
               'Nhịp runtime',
@@ -282,7 +312,13 @@
     $('[data-live-pos-count]').textContent = String(positions.length);
     body.replaceChildren();
     positions.forEach((position) => {
-      const stopNear = Number(position.stop_distance_pct) <= 0.5;
+      const stopNear = position.stop_distance_pct != null && Number(position.stop_distance_pct) <= 0.5;
+      let stop = 'Không có SL';
+      if (position.stop_distance_pct != null) {
+        stop = `${position.stop_distance_pct}% (${num(position.stop_price)}${position.stop_moved ? ', đã dời' : ''})`;
+      } else if (position.stop_price != null) {
+        stop = `Chưa đo khoảng cách (${num(position.stop_price)})`;
+      }
       body.append(
         el('tr', { 'data-trade-id': position.trade_id, className: stopNear ? 'live-mon__row--danger' : '' }, [
           el('th', { scope: 'row' }, [
@@ -294,9 +330,7 @@
           el('td', { title: `Nguồn ${position.mark_source || '—'}, ${position.mark_age_seconds ?? '—'} s trước`, text: num(position.mark_price) }),
           el('td', { className: tone(position.unrealized_pnl), text: num(position.unrealized_pnl, true) }),
           el('td', { className: tone(position.r_multiple), text: position.r_multiple == null ? '—' : `${position.r_multiple}R` }),
-          el('td', {
-            text: position.stop_distance_pct == null ? 'Không có SL' : `${position.stop_distance_pct}% (${num(position.stop_price)}${position.stop_moved ? ', đã dời' : ''})`,
-          }),
+          el('td', { text: stop }),
           el('td', { text: position.target_distance_pct == null ? '—' : `${position.target_distance_pct}% (${num(position.target_price)})` }),
           el('td', { 'data-opened-at': position.opened_at, text: duration(position.hold_seconds) }),
           el('td', { className: tone(position.funding_total), text: num(position.funding_total) }),

@@ -59,7 +59,7 @@ class OperationalTelemetry:
     feed_age_seconds: int | None
     daily_loss: Decimal | None
     drawdown_pct: Decimal | None
-    consecutive_api_errors: int
+    consecutive_api_errors: int | None
     outbox_lag_seconds: int | None
     clock_skew_ms: int | None
     unprotected_exposure_count: int | None
@@ -72,6 +72,7 @@ class OperationalTelemetry:
             ("feed_age_seconds", self.feed_age_seconds),
             ("daily_loss", self.daily_loss),
             ("drawdown_pct", self.drawdown_pct),
+            ("consecutive_api_errors", self.consecutive_api_errors),
             ("outbox_lag_seconds", self.outbox_lag_seconds),
             ("clock_skew_ms", self.clock_skew_ms),
             ("unprotected_exposure_count", self.unprotected_exposure_count),
@@ -89,7 +90,11 @@ class OperationalTelemetry:
             ),
             "daily_loss": str(self.daily_loss) if self.daily_loss is not None else "unknown",
             "drawdown_pct": str(self.drawdown_pct) if self.drawdown_pct is not None else "unknown",
-            "consecutive_api_errors": self.consecutive_api_errors,
+            "consecutive_api_errors": (
+                self.consecutive_api_errors
+                if self.consecutive_api_errors is not None
+                else "unknown"
+            ),
             "outbox_lag_seconds": (
                 self.outbox_lag_seconds if self.outbox_lag_seconds is not None else "unknown"
             ),
@@ -175,7 +180,10 @@ class CircuitBreakerEngine:
             reasons.append(BreakerTriggerKind.DAILY_LOSS_BREACH)
         if telemetry.drawdown_pct is not None and telemetry.drawdown_pct > p.max_drawdown_pct:
             reasons.append(BreakerTriggerKind.MAX_DRAWDOWN_BREACH)
-        if telemetry.consecutive_api_errors > p.max_consecutive_api_errors:
+        if (
+            telemetry.consecutive_api_errors is not None
+            and telemetry.consecutive_api_errors > p.max_consecutive_api_errors
+        ):
             reasons.append(BreakerTriggerKind.API_ERROR_BURST)
         if (
             telemetry.outbox_lag_seconds is not None

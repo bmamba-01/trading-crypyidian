@@ -48,9 +48,14 @@ def _decimal(value: object) -> Decimal | None:
         return None
 
 
-def _sum(values: Sequence[Decimal | None]) -> Decimal | None:
-    known = [value for value in values if value is not None]
-    return sum(known, Decimal(0)) if known else None
+def _complete_sum(values: Sequence[Decimal | None]) -> Decimal | None:
+    """Chỉ tính tổng khi mọi giá trị đều đã được xác định."""
+    total = Decimal(0)
+    for value in values:
+        if value is None:
+            return None
+        total += value
+    return total
 
 
 class LiveMonitorService:
@@ -166,18 +171,15 @@ class LiveMonitorService:
         else:
             clock = {"latest_mark_at": None, "latest_bar_close_at": None}
             db_now = await repository.database_now()
-            skew_ms = 0
-            outbox = {
-                "pending": 0,
-                "oldest": None,
-                "unconsumed_pending": 0,
-                "retrying": 0,
-                "processing": 0,
-                "dead_lettered": 0,
-            }
+            skew_ms = None
+            outbox = {}
         heartbeats = await repository.runtime_heartbeats(workspace_id=workspace_id, bot_ids=bot_ids)
 
         seeds = equity_inputs["seeds"]
+        # Truy vấn GROUP BY không có hàng khi bot chưa có giao dịch đóng trong ngày.
+        today = {
+            bot_id: _decimal(equity_inputs["today"].get(bot_id, Decimal(0))) for bot_id in bot_ids
+        }
         upnl_by_bot: dict[str, list[Decimal | None]] = {}
         for position in positions:
             upnl_by_bot.setdefault(position["bot_id"], []).append(
@@ -192,12 +194,13 @@ class LiveMonitorService:
             equity = build_equity_view(
                 seed_equity=_decimal(seed.get("initial_equity")),
                 closed=[],
-                unrealized=_sum(upnl) if upnl else Decimal(0),
+                unrealized=_complete_sum(upnl),
                 now=now,
                 realized_before=_decimal(stats.get("realized")) or Decimal(0),
                 peak_realized_before=_decimal(stats.get("peak_realized")) or Decimal(0),
             )
-            control = runtime.get(key, {})
+            control = runtime[key]
+            entry_allowed = control.get("entry_allowed")
             heartbeat = heartbeats.get(bot_id)
             heartbeat_age = (
                 max(0, int((now - heartbeat).total_seconds()))
@@ -212,11 +215,11 @@ class LiveMonitorService:
                     "entry_state": control.get("entry_state"),
                     "readiness": control.get("readiness"),
                     "readiness_reason_code": control.get("readiness_reason_code"),
-                    "entry_allowed": bool(control.get("entry_allowed")),
+                    "entry_allowed": entry_allowed if isinstance(entry_allowed, bool) else None,
                     "quote_asset": seed.get("quote_asset"),
                     "open_positions": len(upnl),
                     "closed_trades": int(stats.get("closed_count") or 0),
-                    "net_today": _text(_decimal(equity_inputs["today"].get(bot_id))),
+                    "net_today": _text(today[bot_id]),
                     "heartbeat_age_seconds": heartbeat_age,
                     "heartbeat_stale": heartbeat_age is None
                     or heartbeat_age > RUNTIME_HEARTBEAT_STALE_SECONDS,
@@ -224,7 +227,13 @@ class LiveMonitorService:
                 }
             )
 
-        seed_total = _sum([_decimal(seed.get("initial_equity")) for seed in seeds.values()])
+        seed_total = (
+            _complete_sum(
+                [_decimal(seeds.get(bot_id, {}).get("initial_equity")) for bot_id in bot_ids]
+            )
+            if bot_ids
+            else None
+        )
         before = equity_inputs["before"] or {}
         all_upnl = [value for values in upnl_by_bot.values() for value in values]
         aggregate = build_equity_view(
@@ -233,30 +242,38 @@ class LiveMonitorService:
                 (closed_at, _decimal(net) or Decimal(0))
                 for closed_at, net in equity_inputs["curve"]
             ],
-            unrealized=_sum(all_upnl) if all_upnl else Decimal(0),
+            unrealized=_complete_sum(all_upnl) if bot_ids else None,
             now=now,
             realized_before=_decimal(before.get("realized")) or Decimal(0),
             peak_realized_before=_decimal(before.get("peak")) or Decimal(0),
         )
-        net_today = _sum([_decimal(value) for value in equity_inputs["today"].values()])
+        net_today = _complete_sum(list(today.values())) if bot_ids else None
         workspace_kill = next(
-            (str(row.get("workspace_kill_state")) for row in runtime.values()), "ACTIVE"
+            (
+                row["workspace_kill_state"]
+                for row in runtime.values()
+                if row.get("workspace_kill_state")
+            ),
+            None,
         )
         health = build_feed_health(
             now=now,
             clock_skew_ms=skew_ms,
             latest_mark_at=clock.get("latest_mark_at"),
             latest_bar_close_at=clock.get("latest_bar_close_at"),
-            outbox_oldest_pending_at=outbox["oldest"],
-            outbox_pending=outbox["pending"],
-            outbox_unconsumed_pending=outbox["unconsumed_pending"],
-            outbox_retrying=outbox["retrying"],
-            outbox_processing=outbox["processing"],
-            outbox_dead_lettered=outbox["dead_lettered"],
-            daily_loss=-(net_today or Decimal(0)),
+            outbox_oldest_pending_at=outbox.get("oldest"),
+            outbox_pending=outbox.get("pending"),
+            outbox_unconsumed_pending=outbox.get("unconsumed_pending"),
+            outbox_retrying=outbox.get("retrying"),
+            outbox_processing=outbox.get("processing"),
+            outbox_dead_lettered=outbox.get("dead_lettered"),
+            daily_loss=-net_today if net_today is not None else None,
             drawdown_pct=_decimal(aggregate["drawdown_pct"]),
-            api_error_count=0,
-            unprotected_positions=sum(1 for position in positions if not position["protected"]),
+            # Phạm vi Live không có bộ đếm lỗi API hoặc dữ liệu đối soát lệnh.
+            api_error_count=None,
+            unprotected_positions=(
+                sum(1 for position in positions if not position["protected"]) if bot_ids else None
+            ),
         )
         return {
             "_db_now": db_now,

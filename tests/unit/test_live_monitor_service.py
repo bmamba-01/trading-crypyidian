@@ -15,6 +15,8 @@ from trading_bot.adapters.database.repositories.live_monitor import (
     EVENT_SOURCE_LIMIT,
     LiveMonitorRepository,
 )
+
+from trading_bot.adapters.database.repositories.live_monitor import EVENT_SOURCE_LIMIT
 from trading_bot.application.live_monitor import LiveMonitorService
 from trading_bot.auth.policy import Principal, Role
 from trading_bot.domain.monitoring.live_monitor import LiveCursor
@@ -295,7 +297,11 @@ def test_state_combines_positions_equity_health_and_bots() -> None:
     assert bots[str(BOT_A)]["heartbeat_age_seconds"] == 10
     assert bots[str(BOT_A)]["heartbeat_stale"] is False
     assert bots[str(BOT_B)]["heartbeat_stale"] is True
+    assert bots[str(BOT_A)]["entry_allowed"] is True
+    assert bots[str(BOT_B)]["entry_allowed"] is False
     assert bots[str(BOT_A)]["net_today"] == "-15"
+    assert bots[str(BOT_B)]["net_today"] == "0"
+    assert bots[str(BOT_B)]["equity"]["unrealized_pnl"] == "0"
     assert state["equity"]["equity"] == "1515"  # 1500 + 20 − 5
     assert state["equity"]["net_today"] == "-15"
     assert state["health"]["outbox"]["unconsumed_pending"] == 7
@@ -303,7 +309,12 @@ def test_state_combines_positions_equity_health_and_bots() -> None:
     assert state["health"]["outbox"]["processing"] == 0
     assert state["health"]["outbox"]["dead_lettered"] == 0
     assert state["health"]["clock"]["skew_ms"] == 5
-    assert state["health"]["breaker"]["state"] == "CLOSED"
+    assert state["health"]["breaker"]["state"] == "UNKNOWN"
+    assert set(state["health"]["breaker"]["unknown_fields"]) == {
+        "consecutive_api_errors",
+        "reconciliation_discrepancy_count",
+        "unknown_order_count",
+    }
     assert state["workspace"]["kill_state"] == "ACTIVE"
 
 
@@ -337,6 +348,56 @@ def test_unclassified_outbox_lag_is_visible_and_reaches_breaker() -> None:
     assert state["health"]["outbox"]["dead_lettered"] == 3
     assert state["health"]["breaker"]["state"] == "OPEN"
     assert state["health"]["breaker"]["reasons"] == ["OUTBOX_QUEUE_LAG"]
+
+
+@pytest.mark.parametrize("keep_known", [True, False])
+def test_missing_position_price_invalidates_bot_and_combined_equity(
+    monkeypatch: pytest.MonkeyPatch, keep_known: bool
+) -> None:
+    original = FakeRepository.open_positions
+
+    async def open_positions(self: FakeRepository, **scope: Any) -> list[dict[str, Any]]:
+        (priced,) = await original(self, **scope)
+        unpriced = priced | {"trade_id": "t2", "symbol": "ETHUSDT"}
+        return [priced, unpriced] if keep_known else [unpriced]
+
+    monkeypatch.setattr(FakeRepository, "open_positions", open_positions)
+    state = _read(include_state=True)["state"]
+    for equity in (state["equity"], state["bots"][0]["equity"]):
+        assert equity["equity"] is None
+        assert equity["unrealized_pnl"] is None
+        assert equity["drawdown_pct"] is None
+    assert state["bots"][0]["equity"]["realized_pnl"] == "20"
+    assert state["bots"][1]["equity"]["equity"] == "500"
+    assert "drawdown_pct" in state["health"]["breaker"]["unknown_fields"]
+
+
+def test_missing_bot_seed_does_not_show_partial_combined_equity(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    original = FakeRepository.equity_inputs
+
+    async def equity_inputs(self: FakeRepository, **scope: Any) -> dict[str, Any]:
+        result = await original(self, **scope)
+        del result["seeds"][BOT_B]
+        return result
+
+    monkeypatch.setattr(FakeRepository, "equity_inputs", equity_inputs)
+    state = _read(include_state=True)["state"]
+    assert state["bots"][0]["equity"]["equity"] == "1015"
+    assert state["bots"][1]["equity"]["equity"] is None
+    assert state["equity"]["equity"] is None
+    assert state["equity"]["drawdown_pct"] is None
+
+
+def test_scope_without_readable_bots_does_not_show_healthy_defaults() -> None:
+    state = _read(include_state=True, bot_ids=[BOT_DENIED], runtime={})["state"]
+    assert state["workspace"]["kill_state"] is None
+    assert state["health"]["clock"]["skew_ms"] is None
+    assert state["health"]["outbox"]["pending"] is None
+    assert state["health"]["outbox"]["lag_seconds"] is None
+    assert state["health"]["breaker"]["state"] == "UNKNOWN"
+    assert state["equity"]["equity"] is None
 
 
 def test_decision_event_query_limits_bot_decision_before_joining_evidence() -> None:

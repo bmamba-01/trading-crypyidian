@@ -20,6 +20,7 @@ from enum import StrEnum
 from typing import Any
 
 from trading_bot.domain.risk.circuit_breaker import (
+    BreakerState,
     CircuitBreakerEngine,
     CircuitBreakerPolicy,
     OperationalTelemetry,
@@ -463,6 +464,7 @@ def build_equity_view(
 
     ``closed`` chỉ là đoạn cuối của đường vốn; phần trước đó gộp thành ``realized_before``
     (PnL lũy kế) và ``peak_realized_before`` (đỉnh PnL lũy kế, ≥ 0) để đỉnh không bị đánh giá thấp.
+    Khi thiếu PnL chưa chốt, chỉ giữ đường vốn đã chốt và bỏ điểm vốn hiện tại.
     """
     if seed_equity is None:
         return {
@@ -484,18 +486,21 @@ def build_equity_view(
         realized += net
         peak = max(peak, running)
         curve.append((closed_at, running))
-    current = running + (unrealized or Decimal(0))
-    peak = max(peak, current)
-    curve.append((now, current))
-    drawdown = peak - current
-    drawdown_pct = drawdown / peak * 100 if peak > 0 else None
+    current = running + unrealized if unrealized is not None else None
+    drawdown = None
+    drawdown_pct = None
+    if current is not None:
+        peak = max(peak, current)
+        curve.append((now, current))
+        drawdown = peak - current
+        drawdown_pct = drawdown / peak * 100 if peak > 0 else None
     points = curve[-EQUITY_CURVE_POINTS:]
     return {
         "equity": _text(current),
         "seed_equity": _text(seed_equity),
         "realized_pnl": _text(realized),
         "unrealized_pnl": _text(unrealized),
-        "peak": _text(peak),
+        "peak": _text(peak) if current is not None else None,
         "drawdown": _text(drawdown),
         "drawdown_pct": _fixed(drawdown_pct),
         "curve": [[_iso(at), _text(value)] for at, value in points],
@@ -527,16 +532,18 @@ def build_feed_health(
     latest_mark_at: datetime | None,
     latest_bar_close_at: datetime | None,
     outbox_oldest_pending_at: datetime | None,
-    outbox_pending: int,
-    outbox_unconsumed_pending: int,
-    daily_loss: Decimal,
+    outbox_pending: int | None,
+    outbox_unconsumed_pending: int | None,
+    daily_loss: Decimal | None,
     drawdown_pct: Decimal | None,
-    api_error_count: int,
-    unprotected_positions: int,
+    api_error_count: int | None,
+    unprotected_positions: int | None,
+    reconciliation_discrepancy_count: int | None = None,
+    unknown_order_count: int | None = None,
     policy: CircuitBreakerPolicy | None = None,
-    outbox_retrying: int = 0,
-    outbox_processing: int = 0,
-    outbox_dead_lettered: int = 0,
+    outbox_retrying: int | None = None,
+    outbox_processing: int | None = None,
+    outbox_dead_lettered: int | None = None,
 ) -> dict[str, Any]:
     """Độ trễ feed/mark/outbox, lệch đồng hồ app↔DB và đánh giá ngắt mạch theo telemetry thật.
 
@@ -547,25 +554,30 @@ def build_feed_health(
     (entry_state/kill switch) nắm. Lag dùng mọi event đang pending để loại mới chưa phân loại cũng
     kích hoạt breaker; ``unconsumed_pending`` báo riêng số loại event chưa có owner trong catalog.
     """
-    policy = policy or CircuitBreakerPolicy()
     feed_age = _age_seconds(now, latest_bar_close_at)
     mark_age = _age_seconds(now, latest_mark_at)
     skew_ms = abs(clock_skew_ms) if clock_skew_ms is not None else None
-    outbox_lag = _age_seconds(now, outbox_oldest_pending_at) or 0
-    breaker_feed_age = max(0, (feed_age or 0) - FEED_BAR_INTERVAL_SECONDS)
-    snapshot = CircuitBreakerEngine(policy).evaluate(
-        OperationalTelemetry(
-            evaluated_at=now,
-            feed_age_seconds=breaker_feed_age,
-            daily_loss=max(Decimal(0), daily_loss),
-            drawdown_pct=drawdown_pct or Decimal(0),
-            consecutive_api_errors=api_error_count,
-            outbox_lag_seconds=outbox_lag,
-            clock_skew_ms=skew_ms or 0,
-            unprotected_exposure_count=unprotected_positions,
-            reconciliation_discrepancy_count=0,
-            unknown_order_count=0,
-        )
+    outbox_lag = 0 if outbox_pending == 0 else _age_seconds(now, outbox_oldest_pending_at)
+    telemetry = OperationalTelemetry(
+        evaluated_at=now,
+        feed_age_seconds=(
+            max(0, feed_age - FEED_BAR_INTERVAL_SECONDS) if feed_age is not None else None
+        ),
+        daily_loss=max(Decimal(0), daily_loss) if daily_loss is not None else None,
+        drawdown_pct=drawdown_pct,
+        consecutive_api_errors=api_error_count,
+        outbox_lag_seconds=outbox_lag,
+        clock_skew_ms=skew_ms,
+        unprotected_exposure_count=unprotected_positions,
+        reconciliation_discrepancy_count=reconciliation_discrepancy_count,
+        unknown_order_count=unknown_order_count,
+    )
+    snapshot = CircuitBreakerEngine(policy).evaluate(telemetry)
+    unknown_fields = telemetry.unknown_fields()
+    breaker_state = (
+        "UNKNOWN"
+        if snapshot.state is BreakerState.CLOSED and unknown_fields
+        else snapshot.state.value
     )
     return {
         "evaluated_at": now.astimezone(UTC).isoformat(),
@@ -593,9 +605,8 @@ def build_feed_health(
             "status": _status(outbox_lag, OUTBOX_WARN_SECONDS, OUTBOX_STALE_SECONDS),
         },
         "breaker": {
-            "state": snapshot.state.value,
-            "entry_allowed": snapshot.entry_allowed,
+            "state": breaker_state,
             "reasons": [reason.value for reason in snapshot.tripped_reasons],
-            "detail_vi": snapshot.detail_vi,
+            "unknown_fields": list(unknown_fields),
         },
     }

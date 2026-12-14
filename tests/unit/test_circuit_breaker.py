@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
@@ -32,6 +33,14 @@ def _clean_telemetry(at: datetime = NOW) -> OperationalTelemetry:
         reconciliation_discrepancy_count=0,
         unknown_order_count=0,
     )
+
+
+def test_missing_api_error_count_preserves_evidence_and_other_trips() -> None:
+    telemetry = replace(_clean_telemetry(), consecutive_api_errors=None, clock_skew_ms=2000)
+    snapshot = CircuitBreakerEngine().evaluate(telemetry)
+    assert snapshot.tripped_reasons == (BreakerTriggerKind.CLOCK_SKEW,)
+    assert snapshot.evidence["consecutive_api_errors"] == "unknown"
+    assert snapshot.evidence["unknown_fields"] == ["consecutive_api_errors"]
 
 
 def test_circuit_breaker_trips_on_threshold_breach_and_keeps_protective_exit() -> None:

@@ -28,8 +28,50 @@
       : 'Chưa xác định';
   }
 
+  function updateOperationsHealth(health) {
+    var badge = document.getElementById('kpi-ops-health');
+    var description = document.getElementById('kpi-ops-health-sub');
+    if (!badge || !description) return;
+
+    var breaker = health && health.breaker;
+    var status = breaker && health.status;
+    var label = 'Chưa cập nhật';
+    var tone = 'warning';
+    if (status === 'HEALTHY') {
+      label = 'Ổn định';
+      tone = 'success';
+    } else if (status === 'DEGRADED') {
+      label = 'Chờ xác nhận';
+    } else if (status === 'HALTED') {
+      label = 'Đã ngắt mạch';
+      tone = 'danger';
+    }
+    if (badge.textContent !== label) badge.textContent = label;
+    badge.className = 'badge badge-' + tone;
+    var details = breaker ? 'Trạng thái cầu dao: ' + breaker.state : label;
+    var evaluatedAt = health && new Date(health.evaluated_at);
+    if (evaluatedAt && Number.isFinite(evaluatedAt.getTime())) {
+      details += ' · Đánh giá lúc ' + evaluatedAt.toLocaleString('vi-VN', {
+        timeZone: 'Asia/Ho_Chi_Minh'
+      });
+    }
+    badge.title = details;
+    var entry = breaker && typeof breaker.entry_allowed === 'boolean'
+      ? (breaker.entry_allowed ? 'Cho phép' : 'Bị chặn')
+      : 'Chưa xác định';
+    description.textContent = 'Vào lệnh: ' + entry;
+  }
+
   function updateDashboard(data) {
     if (!data) return;
+
+    // Cầu dao và trạng thái kết nối cập nhật cả khi danh sách bot giữ nguyên.
+    if ('operations_health' in data) updateOperationsHealth(data.operations_health);
+    if (statusMsgEl) {
+      statusMsgEl.textContent = '';
+      statusMsgEl.className = 'live-status-msg';
+    }
+    if (pulseDot) pulseDot.className = 'pulse-dot';
 
     // 1. Cập nhật thời gian
     if (data.server_time && data.server_time.vn_time) {
@@ -39,12 +81,7 @@
       }
     }
 
-    if (data.status === 'unchanged') {
-      if (pulseDot) {
-        pulseDot.className = 'pulse-dot';
-      }
-      return;
-    }
+    if (data.status === 'unchanged') return;
     if (data.fingerprint) {
       currentDashboardFp = data.fingerprint;
     }
@@ -105,39 +142,6 @@
         }
       });
     }
-
-    // 5. Cập nhật sức khỏe vận hành và cầu dao rủi ro
-    if (data.operations_health && data.operations_health.breaker) {
-      var opsHealthEl = document.getElementById('kpi-ops-health');
-      var opsHealthSubEl = document.getElementById('kpi-ops-health-sub');
-      var opsStatus = data.operations_health.status;
-      var breaker = data.operations_health.breaker;
-      if (opsHealthEl) {
-        if (opsStatus === 'HEALTHY') {
-          opsHealthEl.textContent = 'Ổn định';
-          opsHealthEl.className = 'badge badge-success';
-        } else if (opsStatus === 'DEGRADED') {
-          opsHealthEl.textContent = 'Chờ xác nhận';
-          opsHealthEl.className = 'badge badge-warning';
-        } else {
-          opsHealthEl.textContent = 'Đã ngắt mạch';
-          opsHealthEl.className = 'badge badge-danger';
-        }
-        opsHealthEl.setAttribute('title', 'Trạng thái cầu dao: ' + String(breaker.state || ''));
-      }
-      if (opsHealthSubEl) {
-        opsHealthSubEl.textContent = 'Vào lệnh: ' + (breaker.entry_allowed ? 'Cho phép' : 'Bị chặn');
-      }
-    }
-
-    // Phục hồi trạng thái kết nối bình thường nếu trước đó có lỗi
-    if (statusMsgEl) {
-      statusMsgEl.textContent = '';
-      statusMsgEl.className = 'live-status-msg';
-    }
-    if (pulseDot) {
-      pulseDot.className = 'pulse-dot';
-    }
   }
 
   function fetchDashboardData() {
@@ -177,7 +181,8 @@
         updateDashboard(data);
       }
     })
-    .catch(function(err) {
+    .catch(function() {
+      updateOperationsHealth(null);
       if (pulseDot) {
         pulseDot.className = 'pulse-dot pulse-warning';
       }

@@ -68,8 +68,6 @@ async def _runtime(request: Request, identity: AuthIdentity) -> dict[str, dict[s
         rows = [_runtime_dict(item) for item in await operations.list_bots()]
     except BotRuntimeControlError as error:
         raise HTTPException(status_code=503, detail="Không thể tải trạng thái bot.") from error
-    for row in rows:
-        row["entry_allowed"] = bool(row.get("entry_allowed"))
     return {str(row["id"]): row for row in rows}
 
 
