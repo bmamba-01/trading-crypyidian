@@ -69,7 +69,7 @@ def test_shadow_drift_source_scope_denies_qa_without_license_fixture() -> None:
                 f"{observer_secret}:/run/secrets/database_learning_shadow_observer_password:ro",
                 "-e",
                 "CRYPIDIAN_E2E_WORKSPACE_ID=2c8b326f-9d1f-42d7-90ec-9265daaf703f",
-                "migrator",
+                "db-provisioner",
                 "python",
                 "/e2e-tests/e2e/probes/wp06_shadow_drift_source_scope.py",
             )

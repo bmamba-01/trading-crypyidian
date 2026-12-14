@@ -459,8 +459,13 @@ def main() -> None:
                                    AND NOT role.rolsuper AND NOT role.rolbypassrls
                                    AND NOT EXISTS (
                                        SELECT 1 FROM pg_catalog.pg_auth_members AS membership
-                                       WHERE membership.roleid=role.oid
-                                          OR membership.member=role.oid
+                                       JOIN pg_catalog.pg_roles AS member_role
+                                         ON member_role.oid = membership.member
+                                       WHERE membership.member=role.oid
+                                          OR (
+                                              membership.roleid=role.oid
+                                              AND member_role.rolname <> 'crypidian_migrator'
+                                          )
                                    ) AS evaluator_isolated,
                                pg_catalog.has_table_privilege(
                                    'crypidian_admin_web',

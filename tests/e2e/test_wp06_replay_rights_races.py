@@ -231,7 +231,7 @@ def test_replay_rights_scope_matrix_lock_races_and_retention_fail_closed() -> No
             {
                 "WP06_RACE_PHASE": "writer-revoke",
                 "WP06_RACE_WRITER_FIRST": "1",
-                "WP06_RACE_HOLD_SECONDS": "15",
+                "WP06_RACE_HOLD_SECONDS": "6",
             },
         )
         wait_sentinel(writer, "WP06_REPLAY_WRITER_LOCK_HELD")

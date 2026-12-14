@@ -16,6 +16,18 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - Unit migration/RLS/WP-06 → **399 passed in 53.42s** (0 failed, 0 skipped).
   - Compose PostgreSQL E2E: `test_wp06_scorer_rights_race.py` (**passed**), `test_wp06_replay_rights_races.py` (**passed**), `test_wp06_task9_integrated_learning_journey.py` (**1 passed in 215.10s**, 0 skipped).
 
+## 2026-12-14 — CRY-334 (`WP-06/WP06.13`): Khôi phục 4 Compose PostgreSQL E2E rights-race & source-scope trên `dev`
+
+- **Nguyên nhân & quyết định:**
+  1. `tests/e2e/test_wp06_scorer_rights_race.py`: `downgrade -1` trước đây lùi từ `t3c4d5e6f7a8`, nhưng trên `dev` head hiện tại là `c4e6a8b0d2f4` nên chỉ lùi 1 bước khiến legacy regex fixture ghi đè mà không chạy lại `t3c4d5e6f7a8`. Đã sửa thành `upgrade t3c4d5e6f7a8` → `downgrade s2b3c4d5e6f7` → legacy fixture → `upgrade head`.
+  2. `tests/e2e/test_wp06_paper_performance_source_scope.py`, `tests/e2e/test_wp06_shadow_drift_source_scope.py`, `tests/e2e/test_wp06_replay_rights_races.py`: chuyển các lệnh chạy probe sang `db-provisioner` (`crypidian_admin`, giữ `migrator` cho `alembic`), đặt `WP06_RACE_HOLD_SECONDS=6` ở pha writer-first của `test_wp06_replay_rights_races.py` để không vượt `lock_timeout` của `candidate-proof-builder`.
+  3. `tests/e2e/probes/wp06_paper_performance_source_scope.py`: cập nhật kiểm tra `evaluator_isolated` bỏ qua membership tự động của `crypidian_migrator` trên PostgreSQL `createrole_self_grant` (vẫn chặn mọi membership khác).
+  4. **Giới hạn giữ nguyên:** toàn bộ E2E trên dùng synthetic QA fixture; `CRY-178`, `CRY-179`, `CRY-313`, `CRY-330`, `CRY-334`, `CRY-19` tiếp tục giữ `In Progress` (chờ dữ liệu/entitlement non-QA thật bên ngoài ở `CRY-180`, `CRY-181`, `CRY-456` và hiệu chuẩn scorer positive journey).
+- **Kiểm chứng:**
+  - `uv run ruff check` & `git diff --check` đạt.
+  - `PYTHONPATH=. uv run python scripts/run_regression.py --suite learning --with-ruff` → **37 passed in 12.34s**.
+  - 4 Compose PostgreSQL E2E WP06.13: `test_wp06_scorer_rights_race.py` & `test_wp06_shadow_drift_source_scope.py` → **passed**; sau chỉnh sửa cuối cùng ở `wp06_paper_performance_source_scope.py` & `test_wp06_replay_rights_races.py`: `test_wp06_paper_performance_source_scope.py` + `test_wp06_replay_rights_races.py` → **2 passed in 1610.38s (0:26:50)**.
+
 ## 2026-12-14 — WP-03 (`CRY-17`, `CRY-151..153`, `CRY-156` / Task9): Hoàn thiện & xác minh toàn bộ nền tảng thực thi Binance USDⓈ-M (offline + DB + fake-venue E2E)
 
 - **Nguyên nhân & quyết định:**
