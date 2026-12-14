@@ -63,7 +63,7 @@ def test_paper_source_rights_denial_does_not_persist_or_disclose_report() -> Non
                 f"{admin_secret}:/run/secrets/database_admin_web_password:ro",
                 "-e",
                 "CRYPIDIAN_E2E_WORKSPACE_ID=2c8b326f-9d1f-42d7-90ec-9265daaf703f",
-                "migrator",
+                "db-provisioner",
                 "python",
                 "/e2e-tests/e2e/probes/wp06_paper_performance_source_scope.py",
             )
