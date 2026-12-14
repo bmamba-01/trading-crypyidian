@@ -8705,3 +8705,18 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - `uv run ruff format --check scripts/run_regression.py` và `uv run ruff check scripts/run_regression.py`: đạt.
   - `uv run python scripts/run_regression.py --suite chart security --unit-only --with-ruff`: **285 passed, 1 failed in 40.87s** (1 fail tiền tồn tại ở `tests/unit/test_sec25_bot_grants.py::test_bot_grant_admin_service_and_router_end_to_end` trả `409 Conflict` khi cấp `RUNTIME_PAUSE`).
   - `uv run python scripts/run_regression.py --suite chart --unit-only --with-ruff`: chạy xác nhận nhóm `chart` đạt 100%.
+
+### 2026-12-14 — Khắc phục 3 nhóm QA regression unit tests (`CRY-512`, `CRY-513`, `CRY-514`)
+
+- **Nguyên nhân gốc rễ:**
+  - **`CRY-512` (`test_ai3_proposal_backtest.py`):** Quy tắc warm-up 3x period cho EMA/RMA từ `CRY-445` (`4023b559`) yêu cầu tối thiểu `600` nến cho `ema_200`, nhưng `proposal_backtest.WARMUP_BARS` vẫn giữ `220` và fixture trong `tests/unit/test_ai3_proposal_backtest.py` chỉ tạo `320` nến (`_bars(..., 320)`). Kết quả là `FeatureSnapshot.is_usable` trả `False` (`WARMUP_INCOMPLETE`), `atr_14` bị đánh dấu `FeatureQuality.INVALID` và `H03DonchianBreakoutRuleV3H1` từ chối toàn bộ 99 observation với `H03_FEATURE_UNAVAILABLE` (`trades == 0`).
+  - **`CRY-513` (`test_backtest_dataset_replay_context.py`):** Sau `CRY-30 [FX-8]`, `EXIT_EVIDENCE_SPECS` bổ sung `h03-exit-v4-1h`, `h03-exit-v4-4h`, `h06-exit-v3-1h` khớp bộ nến `1h/4h`, trong khi test `test_context_provider_emits_point_in_time_exit_evidence_for_v2_recipes` vẫn kỳ vọng tập 3 recipe cũ.
+  - **`CRY-514` (`test_candidate_builder_boundary.py`, `test_backtest_replay_writer_boundary.py`):** `docker compose --profile '*' config --format json` chạy trực tiếp tại gốc worktree/checkout sạch nơi không có `.secrets/garage.env` (file `env_file` trong `compose.yaml`), gây `CalledProcessError`.
+- **Thay đổi đã triển khai:**
+  - `src/trading_bot/application/proposal_backtest.py`: nâng `WARMUP_BARS` từ `220` lên `600` (khớp quy tắc 3x EMA200 của FX-6) để tránh dựng bundle thiếu warm-up rồi silently ra 0 lệnh.
+  - `tests/unit/test_ai3_proposal_backtest.py`: cập nhật chuỗi mẫu từ `320` lên `700` nến (`gap_at=680`) giữ nguyên 100 nến đánh giá sau warm-up.
+  - `tests/unit/test_backtest_dataset_replay_context.py`: đồng bộ tập kỳ vọng 6 recipe exit `1h/4h` (`h03-exit-v2`, `h03-exit-v3-1h`, `h03-exit-v3-4h`, `h03-exit-v4-1h`, `h03-exit-v4-4h`, `h06-exit-v3-1h`) và giữ assertion loại trừ các recipe `15m`/`h06-exit-v2`.
+  - `tests/unit/test_candidate_builder_boundary.py` và `tests/unit/test_backtest_replay_writer_boundary.py`: dùng `tmp_path` sao chép `compose.yaml` kèm `.secrets/garage.env` giả lập (`GARAGE_ADMIN_TOKEN=synthetic`) để kiểm chứng Compose độc lập ở worktree/CI sạch mà không thay đổi cấu hình fail-closed của `compose.yaml`.
+- **Kiểm chứng:**
+  - `ruff check` và `ruff format --check` trên 5 file đã sửa: đạt (`All checks passed!`, `5 files already formatted`).
+  - `pytest tests/unit/test_ai3_proposal_backtest.py tests/unit/test_backtest_dataset_replay_context.py tests/unit/test_candidate_builder_boundary.py tests/unit/test_backtest_replay_writer_boundary.py -v`: **25 passed in 82.15s** (0 failed, 0 skipped).

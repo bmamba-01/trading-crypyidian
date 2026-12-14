@@ -69,7 +69,7 @@ DEFAULT_RISK_FRACTION = Decimal("0.005")
 STARTING_EQUITY = Decimal("10000")
 FEE_RATE = Decimal("0.0005")
 SLIPPAGE_RATE = Decimal("0.0005")
-WARMUP_BARS = 220
+WARMUP_BARS = 600  # CRY-445 (FX-6): EMA200 cần tối thiểu 3x period = 600 nến warm-up.
 # CRY-386: hai trường này giờ kiểm được bằng mô phỏng danh mục; tập rỗng giữ tương thích API.
 PORTFOLIO_FIELDS = frozenset({"risk.max_positions", "risk.max_leverage"})
 UNSUPPORTED_REPLAY_FIELDS: frozenset[str] = frozenset()

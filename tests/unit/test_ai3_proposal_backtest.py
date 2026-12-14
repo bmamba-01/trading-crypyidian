@@ -178,7 +178,7 @@ def test_aggregate_and_conservative_verdict() -> None:
 
 def test_stored_bundle_uses_backtest_rights_and_rejects_gaps() -> None:
     gate = _Gate()
-    series = {("AAAUSDT", "1h"): _bars("AAAUSDT", "1h", 320)}
+    series = {("AAAUSDT", "1h"): _bars("AAAUSDT", "1h", 700)}
     bundle = asyncio.run(
         build_stored_bundle(
             workspace_id=WORKSPACE,
@@ -194,7 +194,7 @@ def test_stored_bundle_uses_backtest_rights_and_rejects_gaps() -> None:
     assert bundle.range_end == datetime(2026, 11, 16, 0, tzinfo=UTC)
     assert [r.interval for r in gate.requests] == ["1h"]
 
-    gapped = {("BBBUSDT", "1h"): _bars("BBBUSDT", "1h", 320, gap_at=300)}
+    gapped = {("BBBUSDT", "1h"): _bars("BBBUSDT", "1h", 700, gap_at=680)}
     reason = _bundle("BBBUSDT", gapped)
     assert isinstance(reason, str)
     assert "thiếu nến" in reason
@@ -202,7 +202,7 @@ def test_stored_bundle_uses_backtest_rights_and_rejects_gaps() -> None:
 
 
 def test_backtest_proposal_runs_both_arms_on_same_bundle_deterministically() -> None:
-    series = {("AAAUSDT", "1h"): _bars("AAAUSDT", "1h", 320)}
+    series = {("AAAUSDT", "1h"): _bars("AAAUSDT", "1h", 700)}
     bundles = {"AAAUSDT": _bundle("AAAUSDT", series), "ZZZUSDT": "Thiếu nến 1h"}
     changes = [{"field": "strategy.parameters.donchian_lookback", "to": "60"}]
 
@@ -233,7 +233,7 @@ def test_backtest_card_uses_only_replay_numbers() -> None:
         backtest_card_view_from,
     )
 
-    series = {("AAAUSDT", "1h"): _bars("AAAUSDT", "1h", 320)}
+    series = {("AAAUSDT", "1h"): _bars("AAAUSDT", "1h", 700)}
     changes = [{"field": "strategy.parameters.donchian_lookback", "to": "60"}]
     result = backtest_proposal(
         bot_name="T01 H03 1h",
@@ -284,8 +284,8 @@ def test_portfolio_change_runs_replay_once_and_compares_on_portfolio(monkeypatch
     from trading_bot.application import proposal_backtest as module
 
     series = {
-        ("AAAUSDT", "1h"): _bars("AAAUSDT", "1h", 320),
-        ("BBBUSDT", "1h"): _bars("BBBUSDT", "1h", 320),
+        ("AAAUSDT", "1h"): _bars("AAAUSDT", "1h", 700),
+        ("BBBUSDT", "1h"): _bars("BBBUSDT", "1h", 700),
     }
     bundles = {s: _bundle(s, series) for s in ("AAAUSDT", "BBBUSDT")}
     calls: list[str] = []
@@ -356,7 +356,7 @@ def test_parallel_replay_matches_sequential_exactly() -> None:
     # CRY-423: process pool theo coin; payload phải trùng khớp chạy tuần tự (tất định).
     import time
 
-    series = {(s, "1h"): _bars(s, "1h", 320) for s in ("AAAUSDT", "BBBUSDT", "CCCUSDT")}
+    series = {(s, "1h"): _bars(s, "1h", 700) for s in ("AAAUSDT", "BBBUSDT", "CCCUSDT")}
     bundles: dict = {s: _bundle(s, series) for s in ("CCCUSDT", "AAAUSDT", "BBBUSDT")}
     bundles["ZZZUSDT"] = "Thiếu nến 1h"
     changes = [{"field": "strategy.parameters.donchian_lookback", "to": "60"}]
@@ -393,7 +393,7 @@ def test_stored_bundle_carries_settled_funding_of_evaluation_window() -> None:
                 )
             ]
 
-    series = {("AAAUSDT", "1h"): _bars("AAAUSDT", "1h", 320)}
+    series = {("AAAUSDT", "1h"): _bars("AAAUSDT", "1h", 700)}
     plain = _bundle("AAAUSDT", series)
     funded = asyncio.run(
         build_stored_bundle(
@@ -421,7 +421,7 @@ def test_owner_draft_backtest_replays_exit_override_against_published_head() -> 
     """CRY-428: bản nháp đổi thông số thoát được replay thật, khác bản gốc và tất định."""
     from trading_bot.application.proposal_backtest import backtest_bot_draft
 
-    series = {("AAAUSDT", "1h"): _bars("AAAUSDT", "1h", 320)}
+    series = {("AAAUSDT", "1h"): _bars("AAAUSDT", "1h", 700)}
     bundles = {"AAAUSDT": _bundle("AAAUSDT", series)}
     head = {
         "strategy": {"release_id": "h03-v3-1h", "parameters": H03_CONFIG["parameters"]},
