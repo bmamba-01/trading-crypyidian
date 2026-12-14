@@ -2,6 +2,22 @@
 
 Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗi vòng phải đọc toàn bộ phần liên quan; sau vòng phải ghi nhật ký, rồi đọc lại mục vừa ghi để xác minh. Lưu quyết định, lỗi và bài học có ích cho vòng sau; không ghi secret, credential, dữ liệu cá nhân hoặc thông tin tài khoản sàn.
 
+## 2026-12-14 — CRY-372 `[WP-07D/mfe-mae-mtm]`: Nối MFE/MAE theo nến đóng, đường vốn MTM và benchmark vào `/admin/reports` & CSV
+
+- **Phạm vi & nguyên tắc:** Mở khóa sau khi `CRY-36` (`MT-1`) hoàn thành; mọi chỉ số tính thuần tất định từ ledger + nến đã đóng (`is_closed = TRUE`, `available_at <= closed_at`, không lookahead) và vốn khởi điểm `paper_account_seed.initial_equity`; khi thiếu nến hoặc vốn khởi điểm trả `INSUFFICIENT_DATA` (`"Chưa đủ dữ liệu"` trên UI, `""` trên CSV, tuyệt đối không bịa 0).
+- **Thay đổi:**
+  - `src/trading_bot/domain/portfolio/report_excursion_mtm.py`: tính `mfe_pct`/`mae_pct` cho LONG & SHORT, tổng hợp `excursion_summary`, dựng `mtm_equity` tái sử dụng `mtm_equity_curve`, `max_drawdown_pct`, `daily_returns`, `sharpe_ratio`, `sortino_ratio`, `calmar_ratio` của MT-1 (`domain/portfolio/analytics.py`), và `benchmark` Buy & Hold `BTCUSDT` (kèm `excess_return_pct`).
+  - `src/trading_bot/application/bot_reporting.py`: thêm `BotReportingService.get_report_mfe_mae_mtm_benchmark` chạy qua `_read_unit(..., snapshot_read_only=True)` (fail-closed khi thiếu dữ liệu hoặc session giả).
+  - `src/trading_bot/admin/web_router.py`: gắn `mtm_analytics` vào `/admin/reports`, bổ sung cột `"mfe_pct"`, `"mae_pct"` vào `REPORT_CSV_FIELDS` và điền giá trị thực khi xuất `/admin/reports/export.csv`.
+  - `src/trading_bot/templates/admin/reports.html`: thêm khối `#report-mtm-benchmark` (lưới `.metric-grid` + bảng chuỗi điểm MTM thu gọn) và cột/dòng `MFE / MAE (%)` trong danh sách lệnh đã đóng (desktop + mobile).
+  - `docs/research/glossary-vi.md`: cập nhật ghi chú mục MFE/MAE về nguồn nến đóng cho `/admin/reports` và CSV.
+  - `tests/unit/test_cry372_report_mfe_mae_mtm_benchmark.py` & `tests/unit/test_admin_operations_health_and_csv.py`: kiểm chứng tính toán LONG/SHORT không lookahead, fail-closed `INSUFFICIENT_DATA`, MTM drawdown, benchmark, HTML render và CSV export.
+- **Kiểm chứng:**
+  - `uv run pytest tests/unit/test_cry372_report_mfe_mae_mtm_benchmark.py tests/unit/test_admin_operations_health_and_csv.py tests/unit/test_admin_reports_page_layout.py tests/e2e/test_cry371_reports_filters_playwright.py -q` → **18 passed in 9.60s**.
+  - `uv run python scripts/run_regression.py --suite reports --with-ruff` → `ruff check` sạch lỗi; **144 passed in 21.84s** (8 tệp unit + Playwright E2E).
+  - `uv run ruff format --check` trên 5 file Python sửa/thêm → đạt.
+  - `docker compose -p crypidian-review up -d --build --no-deps admin-web` + `GET http://127.0.0.1:8000/health/live` → `HEALTH_HTTP=200`.
+
 ## 2026-12-14 — CRY-536 `[SEC-01b]`: Bổ sung `crypidian_backtest_worker` vào policy RLS `workspace_isolation` của bảng market
 
 - **Nguyên nhân:** Migration `o8c9d0e1f2a3` thu hẹp policy `workspace_isolation` trên các bảng market về `crypidian_trading_runtime, crypidian_trainer_worker, crypidian_ingestion_worker`, bỏ sót `crypidian_backtest_worker` dù role này đã có `SELECT` grant trên `market_bar`, `market_instrument` (`f7a9c1e3d5b7`) và `market_funding` (`d8f1b3a5c7e9`).

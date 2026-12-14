@@ -163,8 +163,10 @@ def test_reports_csv_export_uses_real_trade_keys_and_sanitizes_formula_injection
     assert rows[0]["symbol"] == "BTCUSDT"
     row = rows[0]
     assert list(row) == list(REPORT_CSV_FIELDS)
-    for fabricated in ("mfe_pct", "mae_pct", "leverage"):
-        assert fabricated not in row
+    assert "leverage" not in row
+    # CRY-372: mfe_pct/mae_pct lấy từ nến đóng thật; khi stub thiếu nến thì để rỗng (không bịa 0).
+    assert row["mfe_pct"] == ""
+    assert row["mae_pct"] == ""
     assert row["trade_id"] == "trade-001"
     assert row["quote_asset"] == "USDT"
     assert row["net_pnl"] == "120.5"

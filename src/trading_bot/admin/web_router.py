@@ -4092,6 +4092,36 @@ async def reports(
 
     journal_attribution: dict[str, Any] | None = None
     selected_journal: dict[str, Any] | None = None
+    mtm_analytics: dict[str, Any] | None = None
+    if report is not None and parsed_start is not None and parsed_end is not None:
+        mtm_query = BotReportQuery(
+            workspace_id=identity.principal.workspace_id,
+            bot_id=parsed_bot_id,
+            start=parsed_start,
+            end=parsed_end,
+            scope=ReportScope((scope or "bot").strip()),
+        )
+        rep_service = _reporting_service(request)
+        mtm_fn = getattr(rep_service, "get_report_mfe_mae_mtm_benchmark", None)
+        if callable(mtm_fn):
+            raw_mtm = mtm_fn(
+                mtm_query,
+                identity.principal,
+                trades=filtered_trades,
+            )
+            if inspect.isawaitable(raw_mtm):
+                raw_mtm = await raw_mtm
+            if isinstance(raw_mtm, dict) and "excursion_summary" in raw_mtm:
+                mtm_analytics = raw_mtm
+                ex_map = mtm_analytics.get("trade_excursions", {})
+                for trade in filtered_trades:
+                    if isinstance(trade, dict):
+                        ex = ex_map.get(str(trade.get("trade_id", "")))
+                        if ex is not None:
+                            trade["excursion"] = ex
+                            trade["mfe_pct"] = ex.get("mfe_pct")
+                            trade["mae_pct"] = ex.get("mae_pct")
+
     journal_service = getattr(request.app.state, "trade_journal_service", None)
     if report is not None and journal_service is not None:
         try:
@@ -4127,6 +4157,7 @@ async def reports(
             "filters": criteria.as_dict(),
             "breakdown": breakdown,
             "r_by_dimensions": r_by_dimensions,
+            "mtm_analytics": mtm_analytics,
             "filtered_totals": filtered_totals,
             "filtered_hash": filtered_hash,
             "period_comparison": period_comparison,
@@ -6363,6 +6394,8 @@ REPORT_CSV_FIELDS: tuple[str, ...] = (
     "slippage_total",
     "total_cost",
     "net_pnl",
+    "mfe_pct",
+    "mae_pct",
     "entry_reason",
     "exit_reason",
     "exit_fill_reasons",
@@ -6488,6 +6521,23 @@ async def export_reports_csv(
     )
     raw_trades = report.get("trades", []) if isinstance(report, dict) else []
     trades = filter_report_trades(raw_trades, criteria)
+    mtm_fn = getattr(service, "get_report_mfe_mae_mtm_benchmark", None)
+    if callable(mtm_fn):
+        raw_mtm = mtm_fn(
+            query,
+            identity.principal,
+            trades=trades,
+        )
+        if inspect.isawaitable(raw_mtm):
+            raw_mtm = await raw_mtm
+        if isinstance(raw_mtm, dict) and "trade_excursions" in raw_mtm:
+            ex_map = raw_mtm.get("trade_excursions", {})
+            for trade in trades:
+                if isinstance(trade, dict):
+                    ex = ex_map.get(str(trade.get("trade_id", "")))
+                    if ex is not None:
+                        trade["mfe_pct"] = ex.get("mfe_pct")
+                        trade["mae_pct"] = ex.get("mae_pct")
     export_totals = reconcile_filtered_totals(trades)
     export_hash = filtered_report_hash(
         source_report_hash=report.get("report_hash") if isinstance(report, dict) else None,

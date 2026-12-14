@@ -707,6 +707,7 @@
           <dl>
             <div class="kv"><dt>Đóng lúc</dt><dd class="num">{{ when_short(trade.closed_at) }}</dd></div>
             <div class="kv"><dt>Chi phí / trượt giá</dt><dd class="num">{{ money(trade.total_cost, trade.quote_asset) }} · {{ money(trade.slippage_total, trade.quote_asset) }}</dd></div>
+            <div class="kv"><dt>MFE / MAE (%)</dt><dd class="num">{% if trade.get("mfe_pct") is not none and trade.get("mae_pct") is not none %}<span class="pnl-value pnl-value--positive">+{{ trade.mfe_pct | number2_vi }}%</span> / <span class="pnl-value pnl-value--negative">-{{ trade.mae_pct | number2_vi }}%</span>{% else %}<span class="value-muted">Chưa đủ dữ liệu</span>{% endif %}</dd></div>
             <div class="kv"><dt>Lý do đóng</dt><dd>{{ exit_badge(trade.exit_reason, trade.net_pnl) }}</dd></div>
             <div class="kv"><dt>Đánh giá lệnh</dt><dd>{{ quality_badge(m_pm) }}</dd></div>
             <div class="kv"><dt>Mã giao dịch</dt><dd>{{ id_chip(trade.trade_id, "mã giao dịch") }}</dd></div>
@@ -734,6 +735,7 @@
               <th scope="col">{{ help_term("position_symbol_side", "Cặp / Hướng") }}</th>
               <th scope="col">{{ help_term("trade_closed_at", "Thời Điểm Đóng") }}</th>
               <th scope="col" class="num">{{ help_term("net_pnl", "Lời/Lỗ Ròng") }}</th>
+              <th scope="col" class="num">{{ help_term("mfe_mae", "MFE / MAE (%)") }}</th>
               <th scope="col" class="num">{{ help_term("trade_cost_slippage", "Chi Phí / Trượt Giá") }}</th>
               <th scope="col"><span class="report-table__th-pair">{{ help_term("exit_reason", "Lý Do Đóng") }}<span aria-hidden="true">/</span>{{ help_term("execution_quality", "Đánh Giá Lệnh") }}</span></th>
               <th scope="col" class="report-table__action"><span class="visually-hidden">Thao tác</span></th>
@@ -746,6 +748,7 @@
               <td><span class="report-instrument"><span class="coin-tag" data-coin="{{ trade.symbol }}">{{ trade.symbol }}</span>{{ side_badge(trade.side) }}</span><span class="report-table__sub">{{ id_chip(trade.trade_id, "mã giao dịch") }}</span></td>
               <td class="num report-table__time">{{ when_short(trade.closed_at) }}</td>
               <td class="num">{{ pnl(trade.net_pnl, trade.quote_asset) }}</td>
+              <td class="num">{% if trade.get("mfe_pct") is not none and trade.get("mae_pct") is not none %}<span class="pnl-value pnl-value--positive" title="MFE {{ trade.mfe_pct }}%">+{{ trade.mfe_pct | number2_vi }}%</span><span class="report-table__sub pnl-value pnl-value--negative" title="MAE {{ trade.mae_pct }}%">-{{ trade.mae_pct | number2_vi }}%</span>{% else %}<span class="value-muted">Chưa đủ dữ liệu</span>{% endif %}</td>
               <td class="num report-table__muted">{{ money(trade.total_cost, trade.quote_asset) }}<span class="report-table__sub">trượt {{ money(trade.slippage_total, trade.quote_asset) }}</span></td>
               <td><span class="report-table__badges">{{ exit_badge(trade.exit_reason, trade.net_pnl) }}{{ quality_badge(t_pm) }}</span></td>
               <td class="report-table__action">
@@ -870,6 +873,68 @@
 </section>
 {% endif %}
 </div>
+
+{% if mtm_analytics %}
+{% set ex_sum = mtm_analytics.get("excursion_summary", {}) %}
+{% set mtm = mtm_analytics.get("mtm_equity", {}) %}
+{% set bm = mtm_analytics.get("benchmark", {}) %}
+<section id="report-mtm-benchmark" class="glass-card report-breakdown" aria-labelledby="mtm-benchmark-heading">
+  <h3 id="mtm-benchmark-heading">MFE / MAE, Đường Vốn Mark-to-Market &amp; Benchmark (MT-1)</h3>
+  <p class="report-card__hint">Tính tất định từ nến đã đóng (không lookahead) và số dư seed PAPER; thiếu nến hoặc vốn khởi điểm hiển thị rõ "Chưa đủ dữ liệu".</p>
+  <dl class="metric-grid">
+    <div class="metric-card">
+      <dt>{{ help_term("mfe_mae", "MFE trung bình / tối đa") }}</dt>
+      <dd class="num">{% if ex_sum.get("status") == "OK" %}<span class="pnl-value pnl-value--positive">+{{ ex_sum.mfe_pct_mean | number2_vi }}%</span> / <span class="pnl-value pnl-value--positive">+{{ ex_sum.mfe_pct_max | number2_vi }}%</span>{% else %}<span class="value-muted">Chưa đủ dữ liệu</span>{% endif %}</dd>
+      <p class="metric-card__sub">Đủ nến: {{ ex_sum.get("covered_trades", 0) }}/{{ ex_sum.get("total_trades", 0) }} lệnh</p>
+    </div>
+    <div class="metric-card">
+      <dt>MAE trung bình / tối đa</dt>
+      <dd class="num">{% if ex_sum.get("status") == "OK" %}<span class="pnl-value pnl-value--negative">-{{ ex_sum.mae_pct_mean | number2_vi }}%</span> / <span class="pnl-value pnl-value--negative">-{{ ex_sum.mae_pct_max | number2_vi }}%</span>{% else %}<span class="value-muted">Chưa đủ dữ liệu</span>{% endif %}</dd>
+      <p class="metric-card__sub">{% if ex_sum.get("status") == "OK" %}Trung vị MFE +{{ ex_sum.mfe_pct_median | number2_vi }}% · MAE -{{ ex_sum.mae_pct_median | number2_vi }}%{% else %}{{ ex_sum.get("note") or "Chưa đủ dữ liệu" }}{% endif %}</p>
+    </div>
+    <div class="metric-card">
+      <dt>Đường vốn MTM / Max DD</dt>
+      <dd class="num">{% if mtm.get("status") == "OK" %}<span class="pnl-value pnl-value--{{ mtm.return_pct | pnl_tone }}">{% if (mtm.return_pct | pnl_tone) == "positive" %}+{% endif %}{{ mtm.return_pct | number2_vi }}%</span> · DD {{ mtm.max_drawdown_pct | number2_vi }}%{% else %}<span class="value-muted">Chưa đủ dữ liệu</span>{% endif %}</dd>
+      <p class="metric-card__sub">{% if mtm.get("status") == "OK" %}Vốn: {{ mtm.initial_capital | number2_vi }} → {{ mtm.ending_equity | number2_vi }} ({{ mtm.bar_count }} nến){% else %}{{ mtm.get("note") or "Chưa đủ dữ liệu" }}{% endif %}</p>
+    </div>
+    <div class="metric-card">
+      <dt>Sharpe / Sortino / Calmar</dt>
+      <dd class="num">{% if mtm.get("status") == "OK" and (mtm.sharpe_ratio is not none or mtm.sortino_ratio is not none or mtm.calmar_ratio is not none) %}{{ mtm.sharpe_ratio | number2_vi if mtm.sharpe_ratio is not none else "—" }} / {{ mtm.sortino_ratio | number2_vi if mtm.sortino_ratio is not none else "—" }} / {{ mtm.calmar_ratio | number2_vi if mtm.calmar_ratio is not none else "—" }}{% else %}<span class="value-muted">Chưa đủ dữ liệu</span>{% endif %}</dd>
+      <p class="metric-card__sub">Chuẩn hóa 365 ngày (cần tối thiểu 2 ngày lợi suất)</p>
+    </div>
+    <div class="metric-card">
+      <dt>Benchmark {{ bm.get("symbol", "BTCUSDT") }} (Buy &amp; Hold)</dt>
+      <dd class="num">{% if bm.get("status") == "OK" %}<span class="pnl-value pnl-value--{{ bm.return_pct | pnl_tone }}">{% if (bm.return_pct | pnl_tone) == "positive" %}+{% endif %}{{ bm.return_pct | number2_vi }}%</span> · DD {{ bm.max_drawdown_pct | number2_vi }}%{% else %}<span class="value-muted">Chưa đủ dữ liệu</span>{% endif %}</dd>
+      <p class="metric-card__sub">{% if bm.get("status") == "OK" %}Giá {{ bm.start_price }} → {{ bm.end_price }} ({{ bm.bar_count }} nến){% else %}{{ bm.get("note") or "Chưa đủ dữ liệu" }}{% endif %}</p>
+    </div>
+    <div class="metric-card">
+      <dt>Chênh lệch so với Benchmark</dt>
+      <dd class="num">{% if bm.get("excess_return_pct") is not none %}<span class="pnl-value pnl-value--{{ bm.excess_return_pct | pnl_tone }}">{% if (bm.excess_return_pct | pnl_tone) == "positive" %}+{% endif %}{{ bm.excess_return_pct | number2_vi }}%</span>{% else %}<span class="value-muted">Chưa đủ dữ liệu</span>{% endif %}</dd>
+      <p class="metric-card__sub">Lợi suất MTM trừ lợi suất {{ bm.get("symbol", "BTCUSDT") }} cùng kỳ</p>
+    </div>
+  </dl>
+  {% if mtm.get("series") %}
+  <details class="admin-disclosure">
+    <summary>Chuỗi điểm đường vốn mark-to-market ({{ mtm.series | length }} mốc)</summary>
+    <div class="report-table-wrap">
+      <table class="report-table">
+        <thead><tr><th>Thời điểm</th><th class="num">Vốn MTM</th><th class="num">Đỉnh vốn</th><th class="num">Drawdown (%)</th></tr></thead>
+        <tbody>
+        {% for pt in mtm.series %}
+          <tr>
+            <td class="num">{{ when_short(pt.time) }}</td>
+            <td class="num">{{ pt.equity | number2_vi }}</td>
+            <td class="num">{{ pt.peak_equity | number2_vi }}</td>
+            <td class="num">{{ pt.drawdown_pct | number2_vi }}%</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </details>
+  {% endif %}
+</section>
+{% endif %}
 
 <section class="glass-card report-breakdown" aria-labelledby="r-multiple-heading">
   <h3 id="r-multiple-heading">Hậu kiểm R theo nhãn (MI-7)</h3>

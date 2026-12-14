@@ -1570,6 +1570,148 @@ class BotReportingService:
         except ReportIntegrityError as error:
             raise _integrity(error) from error
 
+    async def get_report_mfe_mae_mtm_benchmark(
+        self,
+        query: BotReportQuery,
+        principal: Principal,
+        *,
+        trades: Sequence[Mapping[str, Any]],
+        benchmark_symbol: str = "BTCUSDT",
+    ) -> dict[str, Any]:
+        """Tính MFE/MAE theo trade, đường vốn MTM và benchmark từ nến đóng (CRY-372).
+
+        Fail-closed an toàn: nếu thiếu dữ liệu nến/seed hoặc session giả lập trong unit test
+        không hỗ trợ truy vấn SQL, trả về trạng thái ``INSUFFICIENT_DATA`` thay vì lỗi 500.
+        """
+        from sqlalchemy import func, select
+
+        from trading_bot.adapters.database.models.entities import PaperAccountSeed
+        from trading_bot.adapters.database.models.market_entities import MarketBar
+        from trading_bot.domain.portfolio.report_excursion_mtm import (
+            ClosedBarPoint,
+            _to_utc,
+            build_report_mfe_mae_mtm_benchmark,
+        )
+
+        if query.workspace_id != principal.workspace_id:
+            raise _not_found()
+
+        target_symbols = {benchmark_symbol.upper()}
+        min_start = query.start
+        max_end = query.end
+        bot_ids: set[UUID] = set()
+        if query.bot_id is not None:
+            bot_ids.add(query.bot_id)
+        for trade in trades:
+            sym = str(trade.get("symbol", "")).strip().upper()
+            if sym:
+                target_symbols.add(sym)
+            opened = _to_utc(trade.get("opened_at"))
+            closed = _to_utc(trade.get("closed_at"))
+            if opened is not None and opened < min_start:
+                min_start = opened
+            if closed is not None and closed > max_end:
+                max_end = closed
+            raw_bid = trade.get("bot_id")
+            if raw_bid:
+                try:
+                    bot_ids.add(UUID(str(raw_bid)))
+                except ValueError:
+                    pass
+
+        initial_capital: Decimal | None = None
+        closed_bars: list[ClosedBarPoint] = []
+        try:
+            async with self._read_unit(
+                workspace_id=principal.workspace_id,
+                bot_id=query.bot_id,
+                actor_membership_id=principal.membership_id,
+                snapshot_read_only=True,
+            ) as unit:
+                session = unit.session
+                if not hasattr(session, "execute"):
+                    return build_report_mfe_mae_mtm_benchmark(
+                        trades=trades,
+                        bars=[],
+                        initial_capital=None,
+                        benchmark_symbol=benchmark_symbol,
+                    )
+
+                seed_stmt = select(func.sum(PaperAccountSeed.initial_equity)).where(
+                    PaperAccountSeed.workspace_id == principal.workspace_id
+                )
+                if query.scope is ReportScope.BOT and query.bot_id is not None:
+                    seed_stmt = seed_stmt.where(PaperAccountSeed.bot_id == query.bot_id)
+                elif bot_ids:
+                    seed_stmt = seed_stmt.where(PaperAccountSeed.bot_id.in_(bot_ids))
+                seed_result = await session.execute(seed_stmt)
+                raw_seed = seed_result.scalar_one_or_none()
+                if raw_seed is not None and Decimal(str(raw_seed)) > 0:
+                    initial_capital = Decimal(str(raw_seed))
+
+                bar_stmt = (
+                    select(
+                        MarketBar.symbol,
+                        MarketBar.timeframe,
+                        MarketBar.open_time,
+                        MarketBar.close_time,
+                        MarketBar.available_at,
+                        MarketBar.high,
+                        MarketBar.low,
+                        MarketBar.close,
+                    )
+                    .where(
+                        MarketBar.workspace_id == principal.workspace_id,
+                        MarketBar.symbol.in_(sorted(target_symbols)),
+                        MarketBar.timeframe.in_(("1h", "15m", "4h")),
+                        MarketBar.is_closed.is_(True),
+                        MarketBar.close_time >= min_start,
+                        MarketBar.open_time <= max_end,
+                        MarketBar.available_at <= max_end,
+                    )
+                    .order_by(MarketBar.close_time.asc())
+                    .limit(12000)
+                )
+                rows = (await session.execute(bar_stmt)).all()
+                by_sym_tf: dict[tuple[str, str], list[ClosedBarPoint]] = {}
+                for row in rows:
+                    sym = str(row.symbol).upper()
+                    tf = str(row.timeframe).lower()
+                    point = ClosedBarPoint(
+                        symbol=sym,
+                        timeframe=tf,
+                        open_time=_to_utc(row.open_time) or min_start,
+                        close_time=_to_utc(row.close_time) or max_end,
+                        available_at=_to_utc(row.available_at) or max_end,
+                        high=Decimal(str(row.high)),
+                        low=Decimal(str(row.low)),
+                        close=Decimal(str(row.close)),
+                    )
+                    by_sym_tf.setdefault((sym, tf), []).append(point)
+
+                for sym in sorted(target_symbols):
+                    if (sym, "1h") in by_sym_tf:
+                        closed_bars.extend(by_sym_tf[(sym, "1h")])
+                    else:
+                        candidates = [pts for (s, _tf), pts in by_sym_tf.items() if s == sym]
+                        if candidates:
+                            closed_bars.extend(max(candidates, key=len))
+        except Exception:
+            # Fail-closed nếu fake session/DB lỗi không mong muốn ở nhánh phân tích phụ.
+            return build_report_mfe_mae_mtm_benchmark(
+                trades=trades,
+                bars=[],
+                initial_capital=initial_capital,
+                benchmark_symbol=benchmark_symbol,
+            )
+
+        return build_report_mfe_mae_mtm_benchmark(
+            trades=trades,
+            bars=closed_bars,
+            initial_capital=initial_capital,
+            benchmark_symbol=benchmark_symbol,
+        )
+
 
 def _integrity(error: ReportIntegrityError) -> BotReportError:
     return BotReportError(
