@@ -51,7 +51,9 @@ main .tabs-bar [role="tab"]:focus-visible,
 }
 
 :is(.admin-disclosure, details.lx-details, .report-advanced-filters, .report-raw, .chart-event-list, .account-perms-details) {
+  box-sizing: border-box;
   min-width: 0;
+  max-width: 100%;
   padding: 0.45rem 0.8rem;
   border: 1px solid var(--border-subtle);
   border-left: 3px solid color-mix(in srgb, var(--accent-primary, #3b82f6) 70%, transparent);
@@ -63,13 +65,14 @@ main .tabs-bar [role="tab"]:focus-visible,
   border-left-color: var(--accent-primary, #3b82f6);
 }
 :is(.admin-disclosure, details.lx-details, .report-advanced-filters, .report-raw, .chart-event-list, .account-perms-details) > summary {
+  box-sizing: border-box;
   display: flex;
   min-height: 2.5rem;
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
-  padding: 0.3rem 0.4rem;
-  margin: -0.15rem -0.25rem;
+  padding: 0.25rem 0.35rem;
+  margin: 0;
   border-radius: 8px;
   font-weight: 600;
   cursor: pointer;

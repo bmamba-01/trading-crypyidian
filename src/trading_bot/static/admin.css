@@ -4202,9 +4202,14 @@ body {
   text-overflow: ellipsis;
 }
 @media (min-width: 1280px) { .app-topbar .mode-description { display: block; } }
-.app-topbar .header-actions { flex: 0 0 auto; gap: 0.25rem; }
-.app-topbar .user-info { gap: 0.35rem; }
+.app-topbar .header-actions { flex: 0 1 auto; min-width: 0; gap: 0.25rem; }
+.app-topbar .user-info { min-width: 0; flex: 0 1 auto; gap: 0.35rem; }
 .app-topbar .user-email { max-width: 16rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 639px) {
+  .app-topbar { padding: 0.5rem 0.65rem; gap: 0.4rem; }
+  .app-topbar .user-email { max-width: min(7rem, 26vw); }
+  .app-topbar .topbar-logout-btn { padding: 0 0.5rem; white-space: nowrap; }
+}
 .app-topbar .user-account-link {
   display: inline-flex;
   align-items: center;

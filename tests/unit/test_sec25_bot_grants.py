@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
@@ -43,6 +44,7 @@ class MemoryGrantSession:
         self.bot_id = bot_id
         self.member_id = member_id
         self.workspace_id = workspace_id
+        self.trading_account_id = uuid4()
         self.grants: list[BotGrant] = []
         self.audits: list[AuditEvent] = []
         self.info: dict[str, Any] = {}
@@ -77,8 +79,11 @@ class MemoryGrantSession:
             raise TypeError(f"Không hỗ trợ entity: {type(row)!r}")
 
     async def scalar(self, query: Any) -> Any:
-        entity = query.column_descriptions[0]["entity"]
+        desc = query.column_descriptions[0]
+        entity = desc["entity"]
         if entity is BotInstance:
+            if desc.get("name") == "trading_account_id":
+                return self.trading_account_id
             return SimpleNamespace(id=self.bot_id, workspace_id=self.workspace_id)
         if entity is UserMembership:
             return SimpleNamespace(
@@ -334,7 +339,11 @@ async def test_bot_grant_admin_service_and_router_end_to_end() -> None:
     session = MemoryGrantSession(
         bot_id=bot_id, member_id=operator.membership_id, workspace_id=owner.workspace_id
     )
-    service = BotGrantAdminService(MemorySessionFactory(session))  # type: ignore[arg-type]
+    approval_service = SimpleNamespace(consume_request=AsyncMock(return_value=SimpleNamespace()))
+    service = BotGrantAdminService(
+        MemorySessionFactory(session),  # type: ignore[arg-type]
+        approval_service=approval_service,  # type: ignore[arg-type]
+    )
 
     # Non-owner bị từ chối ở service & API.
     with pytest.raises(BotGrantAdminError) as denied:
@@ -357,7 +366,7 @@ async def test_bot_grant_admin_service_and_router_end_to_end() -> None:
     )
     client = TestClient(app)
 
-    create_resp = client.post(
+    missing_approval_resp = client.post(
         "/api/v1/bot-grants",
         json={
             "bot_id": str(bot_id),
@@ -367,7 +376,22 @@ async def test_bot_grant_admin_service_and_router_end_to_end() -> None:
             "expires_at": (datetime.now(UTC) + timedelta(days=2)).isoformat(),
         },
     )
+    assert missing_approval_resp.status_code == 409
+    assert missing_approval_resp.json()["detail"]["code"] == "APPROVAL_REQUIRED"
+
+    create_resp = client.post(
+        "/api/v1/bot-grants",
+        json={
+            "bot_id": str(bot_id),
+            "membership_id": str(operator.membership_id),
+            "permission": BotPermission.RUNTIME_PAUSE.value,
+            "reason": "Cấp quyền pause trong ca trực",
+            "expires_at": (datetime.now(UTC) + timedelta(days=2)).isoformat(),
+            "approval_id": str(uuid4()),
+        },
+    )
     assert create_resp.status_code == 201
+    approval_service.consume_request.assert_awaited_once()
     assert create_resp.headers["cache-control"] == "no-store"
     grant_payload = create_resp.json()["grant"]
     assert grant_payload["reason"] == "Cấp quyền pause trong ca trực"
@@ -409,6 +433,7 @@ async def test_bot_grant_admin_service_and_router_end_to_end() -> None:
         membership_id=operator.membership_id,
         permission=BotPermission.READ,
         reason="Cấp quyền mặc định 90 ngày",
+        approval_id=uuid4(),
     )
     assert default_grant["expires_at"] is not None
 

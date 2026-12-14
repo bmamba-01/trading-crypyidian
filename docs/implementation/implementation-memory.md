@@ -2,12 +2,27 @@
 
 Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗi vòng phải đọc toàn bộ phần liên quan; sau vòng phải ghi nhật ký, rồi đọc lại mục vừa ghi để xác minh. Lưu quyết định, lỗi và bài học có ích cho vòng sau; không ghi secret, credential, dữ liệu cá nhân hoặc thông tin tài khoản sàn.
 
+## 2026-12-14 — Chạy toàn bộ regression suite (`--all --with-ruff`) và xử lý 3 lỗi tồn đọng
+
+- **Phát hiện khi chạy `uv run python scripts/run_regression.py --all --with-ruff` (38 tệp unit + Playwright E2E trên 5 nhóm `admin_ui`, `chart`, `reports`, `learning`, `security`):**
+  1. `tests/unit/test_bot_reports_api.py::test_report_router_is_read_only_get`: assertion cũ chỉ kiểm tra tập đường dẫn gồm đúng 1 route `/api/v1/reports`, trong khi router đã mở rộng thêm `GET /api/v1/reports/market-context`.
+  2. `tests/e2e/test_admin_learning_paper_performance_playwright.py::test_paper_performance_admin_is_vietnamese_responsive_and_explicit`: tràn ngang `scrollWidth = 401 > 390` ở viewport mobile `390×844` do hai nguyên nhân: khối disclosure trong `src/trading_bot/static/pages/admin-density.css` thiếu `box-sizing: border-box; max-width: 100%` (kèm `margin: -0.15rem -0.25rem` trên `> summary`), và `.app-topbar .header-actions` trong `src/trading_bot/static/admin.css` đặt `flex: 0 0 auto` cùng `.user-email` có `max-width: 16rem` không co gọn trên mobile (`<= 639px`).
+  3. `tests/unit/test_sec25_bot_grants.py::test_bot_grant_admin_service_and_router_end_to_end`: `POST /api/v1/bot-grants` trả `409 APPROVAL_REQUIRED` vì rule SEC-21 maker-checker trong `BotGrantAdminService.grant` bắt buộc `approval_id` và `approval_service` khi cấp quyền mới (hoặc gia hạn).
+- **Thay đổi:**
+  - `src/trading_bot/static/pages/admin-density.css`: thêm `box-sizing: border-box; max-width: 100%;` cho `:is(.admin-disclosure, details.lx-details, ...)` và đặt `margin: 0` trên `> summary`.
+  - `src/trading_bot/static/admin.css`: đổi `.app-topbar .header-actions` sang `flex: 0 1 auto; min-width: 0;`, thêm `min-width: 0; flex: 0 1 auto;` cho `.app-topbar .user-info`, và thêm `@media (max-width: 639px)` giới hạn `.user-email` (`max-width: min(7rem, 26vw)`), thu gọn padding topbar và nút đăng xuất.
+  - `tests/unit/test_bot_reports_api.py`: kiểm tra `("/api/v1/reports", {"GET"}) in routes` và mọi route trong report router chỉ dùng phương thức `GET`.
+  - `tests/unit/test_sec25_bot_grants.py`: bổ sung `trading_account_id` trong `MemoryGrantSession.scalar`, truyền stub `approval_service`, kiểm tra từ chối `409 APPROVAL_REQUIRED` khi thiếu `approval_id` và kiểm tra cấp quyền `201` khi có `approval_id` hợp lệ (không nới lỏng rule bảo mật SEC-21).
+- **Kiểm chứng:**
+  - `uv run ruff format --check tests/unit/test_bot_reports_api.py tests/unit/test_sec25_bot_grants.py` → đạt.
+  - `uv run python scripts/run_regression.py --all --with-ruff` → `ruff check` sạch lỗi; **528 passed, 1 warning in 323.87s (0:05:23)** trên toàn bộ 38 tệp (0 failed, 0 skipped).
+  - `docker compose -p crypidian-review up -d --build --no-deps admin-web` + `GET http://127.0.0.1:8000/health/live` → `HEALTH_HTTP=200`.
+
 ## 2026-12-14 — CRY-523 `[QA/e2e-regression]`: Khôi phục vùng chạm tối thiểu 44px cho `/admin/backtests`
 
 - **Nguyên nhân:** `src/trading_bot/static/pages/admin-density.css` đặt `min-height: 2.5rem` (40px) cho `main :is(input, select, textarea)` và `2.25rem` (36px) cho `main :where(button, .btn)` trên desktop, khiến form trên `/admin/backtests` bị dưới ngưỡng 44px của `_assert_layout` ở viewport `1280×900`.
 - **Sửa:** Thêm rule `main .bt-page :is(input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]), select, button, .btn):not([role="switch"]):not([role="tab"]):not(.theme-switch) { min-height: 44px; }` trong `src/trading_bot/static/pages/admin-density.css`.
 - **Kiểm chứng:** `pytest tests/e2e/test_backtest_admin_ui.py tests/unit/test_dark_mode_theme_sync.py -v` → **3 passed in 5.2s, 0 skipped** (cả desktop `1280×900` và mobile).
-
 
 ## 2026-12-14 — Rà soát toàn diện & tinh chỉnh chi tiết `/admin/reports` (tất cả tab và khung)
 

@@ -218,7 +218,8 @@ def test_report_route_requires_authenticated_session() -> None:
 
 def test_report_router_is_read_only_get() -> None:
     routes = [(route.path, route.methods) for route in reports_router.routes]  # type: ignore[attr-defined]
-    assert routes == [("/api/v1/reports", {"GET"})]
+    assert ("/api/v1/reports", {"GET"}) in routes
+    assert all(methods == {"GET"} for _, methods in routes)
     response = client_with(RecordingReports()).post(
         "/api/v1/reports", params={"scope": "bot", "bot_id": str(BOT_ID), **WINDOW}
     )
