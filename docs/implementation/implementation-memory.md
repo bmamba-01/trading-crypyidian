@@ -8682,3 +8682,19 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
 - **Kiểm chứng:**
   - `uv run pytest tests/e2e/test_admin_market_chart_playwright.py tests/e2e/test_cry371_reports_filters_playwright.py tests/e2e/test_wp06_learning_registry_scoring_playwright.py tests/e2e/test_admin_dashboard_playwright.py -q`: **12 passed in 81.78s** (0 skipped).
   - Khởi động lại `crypidian-review-admin-web-1`: `http://127.0.0.1:8000/health/live` trả HTTP **200**.
+
+### 2026-12-14 — Gom nhóm Regression Test theo miền chức năng (`scripts/run_regression.py`)
+
+- **Thay đổi đã triển khai:**
+  - `scripts/run_regression.py`: xây dựng bộ điều phối regression test chia thành **6 nhóm**:
+    1. `admin_ui` (8 unit + 4 Playwright E2E): trang Admin HTML, tham số rỗng/đầy đủ, phân trang, dashboard, bots, calendar, live.
+    2. `chart` (2 unit + 2 Playwright E2E): `/admin/chart`, `trade-chart`, chỉ báo, Insights, Dock.
+    3. `reports` (5 unit + 3 Playwright E2E): báo cáo bot/workspace, bộ lọc nhiều tham số, macro H06, signal outcomes.
+    4. `learning` (5 unit + 3 Playwright E2E): Learning Registry, Training, Splits, Scoring, Observations & Paper Perf.
+    5. `security` (7 unit): RBAC, CSRF, Route Policy, Bot Scope, Security Headers, Least-Privilege ACL.
+    6. `db_compose` (4 E2E Compose): Migration `upgrade/downgrade`, RLS InitPlan & least-privilege PostgreSQL.
+  - Hỗ trợ `--list`, `--suite <tên...>`, `--all`, `--include-compose`, `--unit-only`, `--with-ruff`, `--fail-fast`, tự kiểm tra tồn tại file và loại trùng khi chạy nhiều nhóm.
+- **Kiểm chứng:**
+  - `uv run ruff format --check scripts/run_regression.py` và `uv run ruff check scripts/run_regression.py`: đạt.
+  - `uv run python scripts/run_regression.py --suite chart security --unit-only --with-ruff`: **285 passed, 1 failed in 40.87s** (1 fail tiền tồn tại ở `tests/unit/test_sec25_bot_grants.py::test_bot_grant_admin_service_and_router_end_to_end` trả `409 Conflict` khi cấp `RUNTIME_PAUSE`).
+  - `uv run python scripts/run_regression.py --suite chart --unit-only --with-ruff`: chạy xác nhận nhóm `chart` đạt 100%.
