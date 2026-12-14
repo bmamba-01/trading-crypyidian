@@ -2,6 +2,17 @@
 
 Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗi vòng phải đọc toàn bộ phần liên quan; sau vòng phải ghi nhật ký, rồi đọc lại mục vừa ghi để xác minh. Lưu quyết định, lỗi và bài học có ích cho vòng sau; không ghi secret, credential, dữ liệu cá nhân hoặc thông tin tài khoản sàn.
 
+## 2026-12-14 — Tối ưu giao diện `/admin/reports`: xóa khối lặp, đồng bộ cỡ chữ & lưới 3–4 cột
+
+- **Phát hiện:**
+  - `src/trading_bot/templates/admin/reports.html`: khối `<section id="report-mistake-attribution">` (`Phân Bổ Chi Phí Lỗi & Tag Setup`) bị lặp 2 lần trong DOM (dòng 239–300 và 331–392).
+  - `src/trading_bot/static/pages/reports.css`: `.report-journal-attribution .breakdown-card h4` thiếu rule cỡ chữ nên kế thừa default `h4` quá to (`1.5rem`); `.metric-grid`, `.report-comparison-grid`, `.report-breakdown-grid` còn để ít cột/khoảng đệm rộng.
+- **Thay đổi:**
+  - Xóa khối `#report-mistake-attribution` bị lặp trong `reports.html`.
+  - Chuẩn hóa cỡ chữ tiêu đề `h3` (`--fs-md`) & `h4` (`--fs-sm`), thu gọn padding, và mở rộng lưới desktop lên 3–4 cột (`.report-comparison-grid` 3 cột `>= 1024px` / 4 cột `>= 1360px`, `.report-breakdown-grid` 3 cột `>= 1024px`, `.metric-grid` `minmax(min(100%, 13rem), 1fr)`).
+- **Kiểm chứng:** `pytest tests/unit/test_admin_reports_page_layout.py tests/e2e/test_cry371_reports_filters_playwright.py tests/unit/test_dark_mode_theme_sync.py -v` → **13 passed in 9.91s, 0 skipped** (gồm Playwright `1440×900`, `390×844`, `360×780`); đã kiểm tra trực quan `reports_desktop_1440.png` & `reports_mobile_390.png`.
+
+
 ## 2026-12-13 — Popup xác thực lại MFA toàn cục (step-up 15 phút, giữ nguyên trạng thái trang)
 
 - **Thay đổi:**
