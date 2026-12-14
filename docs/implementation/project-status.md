@@ -707,3 +707,7 @@ Xác minh toàn bộ `WP-03A` (adapter, parser, `ExchangeGateway`, readiness), `
 ### WP-06 / CRY-334 (`In Progress`) — Khôi phục 4 Compose PostgreSQL E2E rights-race & source-scope — 14/12/2026
 
 Sửa `test_wp06_scorer_rights_race.py` (`upgrade t3c4d5e6f7a8` → `downgrade s2b3c4d5e6f7`), chuyển các probe `test_wp06_paper_performance_source_scope.py`, `test_wp06_shadow_drift_source_scope.py`, `test_wp06_replay_rights_races.py` sang `db-provisioner` (`HOLD_SECONDS=6` ở writer-first), và cập nhật `evaluator_isolated` bỏ qua membership tự động `crypidian_migrator`. Kiểm chứng: `--suite learning --with-ruff` **37 passed in 12.34s**; 4 Compose PostgreSQL E2E WP06.13 đều **passed** (`test_wp06_paper_performance_source_scope.py` + `test_wp06_replay_rights_races.py`: **2 passed in 1610.38s**). Giữ `CRY-334`, `CRY-179`, `CRY-178`, `CRY-313`, `CRY-330`, `CRY-19` ở `In Progress` chờ entitlement/corpus non-QA thật.
+
+### CRY-218 (`Done`) — Nâng Lightweight Charts 5.2.1 → 5.3.0 & tối ưu UI/UX `/admin/chart` — 14/12/2026
+
+Cập nhật vendor `lightweight-charts-5.3.0.standalone.production.js` kèm SHA-256 trong `ASSET-SOURCES.md`, đồng bộ 4 template và tests; bổ sung `supertrend`/`ichimoku` vào `LAYER_GROUPS`, bật `kineticScroll`/`handleScale`/rAF crosshair legend, và thêm nút chụp ảnh PNG + toàn màn hình trên `/admin/chart`. Kiểm chứng: `--suite chart --with-ruff` **131 passed in 55.05s**; `test_bot_detail_trading_revamp.py` + `test_admin_web_views.py` **46 passed in 10.52s**. Chuyển `CRY-218` sang `Done`.

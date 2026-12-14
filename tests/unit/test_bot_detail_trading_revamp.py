@@ -272,7 +272,7 @@ def test_bot_detail_html_renders_ledger_metrics_positions_trades_and_chart(
     assert reporting.chart_calls == [(CLOSED_TRADE_ID, "1h")]
     assert 'id="trade-chart"' in html
     assert 'id="trade-chart-data" type="application/json"' in html
-    assert "/static/vendor/lightweight-charts-5.2.1.standalone.production.js" in html
+    assert "/static/vendor/lightweight-charts-5.3.0.standalone.production.js" in html
     assert '<script src="/static/trade-chart.js" defer></script>' in html
     for sample in FABRICATED_SAMPLE_VALUES:
         assert sample not in html

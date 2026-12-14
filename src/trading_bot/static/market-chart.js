@@ -138,14 +138,30 @@
         timeVisible: true,
         secondsVisible: false,
         rightOffset: 8,
+        barSpacing: 8,
+        minBarSpacing: 2,
         borderColor: colors.border,
         tickMarkFormatter: (time, type) =>
           typeof time === "number" && tickFormats[type]
             ? tickFormats[type].format(new Date(time * 1000))
             : null,
       },
-      rightPriceScale: { borderColor: colors.border },
-      crosshair: { mode: LWC.CrosshairMode?.Normal ?? 0 },
+      rightPriceScale: {
+        borderColor: colors.border,
+        scaleMargins: { top: 0.08, bottom: 0.18 },
+        alignLabels: true,
+      },
+      kineticScroll: { touch: true, mouse: true },
+      handleScale: {
+        axisPressedMouseMove: { time: true, price: true },
+        mouseWheel: true,
+        pinch: true,
+      },
+      crosshair: {
+        mode: LWC.CrosshairMode?.Normal ?? 0,
+        vertLine: { width: 1, style: LWC.LineStyle?.Dashed ?? 2, labelBackgroundColor: colors.border },
+        horzLine: { width: 1, style: LWC.LineStyle?.Dashed ?? 2, labelBackgroundColor: colors.border },
+      },
     };
   };
 
@@ -1259,10 +1275,23 @@
     ];
   };
   if (latestBar) renderLegendForBar(latestBar.time, latestBar, latestIndicatorPoints(latestBar.time));
+  let pendingLegendRaf = 0;
+  let pendingLegendArgs = null;
+  const scheduleLegendRender = (time, bar, points) => {
+    pendingLegendArgs = [time, bar, points];
+    if (pendingLegendRaf) return;
+    pendingLegendRaf = window.requestAnimationFrame(() => {
+      pendingLegendRaf = 0;
+      if (!pendingLegendArgs) return;
+      const [t, b, pts] = pendingLegendArgs;
+      pendingLegendArgs = null;
+      renderLegendForBar(t, b, pts);
+    });
+  };
   chart.subscribeCrosshairMove((param) => {
     if (!legend) return;
     if (!param || param.time === undefined) {
-      if (latestBar) renderLegendForBar(latestBar.time, latestBar, latestIndicatorPoints(latestBar.time));
+      if (latestBar) scheduleLegendRender(latestBar.time, latestBar, latestIndicatorPoints(latestBar.time));
       return;
     }
     const bar = param.seriesData.get(candles);
@@ -1275,11 +1304,21 @@
       const point = param.seriesData.get(series);
       return [label, layerOn(key) && point ? point.value : undefined, tone];
     });
-    renderLegendForBar(param.time, bar, points);
+    scheduleLegendRender(param.time, bar, points);
   });
 
   // ---- CK-7: điều khiển vùng nhìn, phím tắt, cỡ chart ----
   const timeScale = chart.timeScale();
+  const chartCard = container.closest(".mc-chart-card");
+  const fullscreenBtn = document.querySelector('[data-chart-action="fullscreen"]');
+  const syncFullscreenUi = (active) => {
+    if (chartCard) chartCard.classList.toggle("is-fullscreen", active);
+    if (fullscreenBtn) fullscreenBtn.setAttribute("aria-pressed", active ? "true" : "false");
+    window.requestAnimationFrame(() => chart.resize(container.clientWidth, container.clientHeight));
+  };
+  document.addEventListener("fullscreenchange", () => {
+    syncFullscreenUi(Boolean(chartCard && document.fullscreenElement === chartCard));
+  });
   const visibleBars = () => Math.min(barTimes.length, window.innerWidth < 640 ? 90 : 180);
   const actions = {
     "zoom-in": () => {
@@ -1305,6 +1344,27 @@
         from: barTimes.length - visibleBars(),
         to: barTimes.length + 6,
       }),
+    screenshot: () => {
+      if (typeof chart.takeScreenshot !== "function") return;
+      const canvas = chart.takeScreenshot();
+      const link = document.createElement("a");
+      const sym = container.dataset.symbol || "chart";
+      const tf = container.dataset.timeframe || "tf";
+      link.download = `crypidian-${sym}-${tf}.png`;
+      link.href = canvas.toDataURL("image/png");
+      link.click();
+    },
+    fullscreen: () => {
+      if (!chartCard) return;
+      const active = chartCard.classList.contains("is-fullscreen");
+      if (document.fullscreenElement === chartCard) {
+        document.exitFullscreen?.().catch(() => syncFullscreenUi(false));
+      } else if (!active && typeof chartCard.requestFullscreen === "function") {
+        chartCard.requestFullscreen().catch(() => syncFullscreenUi(true));
+      } else {
+        syncFullscreenUi(!active);
+      }
+    },
   };
   for (const button of document.querySelectorAll("[data-chart-action]")) {
     button.addEventListener("click", () => actions[button.dataset.chartAction]?.());

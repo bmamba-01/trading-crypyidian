@@ -2,6 +2,16 @@
 
 Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗi vòng phải đọc toàn bộ phần liên quan; sau vòng phải ghi nhật ký, rồi đọc lại mục vừa ghi để xác minh. Lưu quyết định, lỗi và bài học có ích cho vòng sau; không ghi secret, credential, dữ liệu cá nhân hoặc thông tin tài khoản sàn.
 
+## 2026-12-14 — CRY-218 (`SIG-7`): Nâng Lightweight Charts 5.2.1 → 5.3.0 & tối ưu UI/UX `/admin/chart`
+
+- **Quyết định & thay đổi:**
+  - Nâng vendor `src/trading_bot/static/vendor/lightweight-charts-5.3.0.standalone.production.js` (SHA-256 `338a625ece52c5b85fb026e222dad5d0f365f745060afbfae96bda91636142e9`, nguồn `https://registry.npmjs.org/lightweight-charts/-/lightweight-charts-5.3.0.tgz`, kiểm ngày 14/12/2026), cập nhật `src/trading_bot/static/ASSET-SOURCES.md`, các template (`market_chart.html`, `dashboard.html`, `bot_detail.html`, `reports.html`) và unit tests (`test_bot_detail_trading_revamp.py`, `test_admin_web_views.py`).
+  - Bổ sung `supertrend` và `ichimoku` vào nhóm `"Giá và chỉ báo"` trong `_market_chart_toolbar.html`.
+  - Tối ưu tương tác & UI/UX `/admin/chart` (`market-chart.js`, `market_chart.html`, `pages/chart.css`): bật `kineticScroll`, `handleScale` kéo trục giá/thời gian, `rightPriceScale.scaleMargins` + `alignLabels`, `barSpacing: 8`, coalesce `subscribeCrosshairMove` bằng `requestAnimationFrame`, và thêm nút **Chụp ảnh biểu đồ (PNG)** (`chart.takeScreenshot()`) + **Toàn màn hình** (`.mc-chart-card.is-fullscreen`).
+- **Kiểm chứng:**
+  - `PYTHONPATH=. uv run python scripts/run_regression.py --suite chart --with-ruff` → `All checks passed!`, **131 passed in 55.05s** (gồm Playwright E2E).
+  - `PYTHONPATH=. uv run pytest tests/unit/test_bot_detail_trading_revamp.py tests/unit/test_admin_web_views.py -q` → **46 passed in 10.52s**.
+
 ## 2026-12-14 — WP-06 (`CRY-330`, `CRY-334`): Khôi phục E2E Task9 & replay/scorer rights races, bổ sung RLS `crypidian_market_signal_worker` (head `7a2b4c6d8e0f`)
 
 - **Nguyên nhân & quyết định:**

@@ -162,6 +162,20 @@
   min-width: 0;
   font-size: 0.78rem;
   line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+}
+.mc-chart-card.is-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  margin: 0;
+  border-radius: 0;
+  padding: 0.75rem 1rem;
+  overflow: auto;
+  background: var(--bg, #0b0e11);
+}
+.mc-chart-card.is-fullscreen .mc-canvas {
+  height: clamp(520px, calc(100dvh - 190px), 920px);
 }
 .mc-action-bar__tools {
   display: flex;

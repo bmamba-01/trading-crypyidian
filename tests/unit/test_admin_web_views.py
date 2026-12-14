@@ -609,7 +609,7 @@ def test_admin_report_renders_chart_annotations_and_accessible_fill_table() -> N
     assert "Thời gian giữ lệnh trung bình (giây)" in response.text
     assert "trade-chart-data" in response.text
     assert 'id="trade-chart-event-detail"' in response.text
-    assert "/static/vendor/lightweight-charts-5.2.1.standalone.production.js" in response.text
+    assert "/static/vendor/lightweight-charts-5.3.0.standalone.production.js" in response.text
 
 
 def test_dashboard_performance_chart_marks_entries_and_exits_without_mixing_assets() -> None:
