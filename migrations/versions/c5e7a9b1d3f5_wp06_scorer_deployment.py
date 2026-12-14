@@ -533,11 +533,14 @@ def upgrade() -> None:
         "CREATE TRIGGER workspace_scoring_deployment_seed AFTER INSERT ON public.workspace "
         "FOR EACH ROW EXECUTE FUNCTION public.wp06_scoring_deployment_workspace_seed()"
     )
+    op.execute(f"LOCK TABLE public.{POINTER} IN ACCESS EXCLUSIVE MODE")
+    op.execute(f"ALTER TABLE public.{POINTER} NO FORCE ROW LEVEL SECURITY")
     op.execute(f"""
         INSERT INTO public.{POINTER}(workspace_id, event_id, revision, active_pointer_version, mode)
         SELECT id, NULL, 0, 0, 'DISABLED' FROM public.workspace
         ON CONFLICT (workspace_id) DO NOTHING
     """)
+    op.execute(f"ALTER TABLE public.{POINTER} FORCE ROW LEVEL SECURITY")
 
 
 def downgrade() -> None:

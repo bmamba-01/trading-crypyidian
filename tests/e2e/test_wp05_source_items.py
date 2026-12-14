@@ -77,7 +77,7 @@ def test_source_item_metadata_persists_with_restart_rls_and_durable_takedown() -
             "-T",
             "--volume",
             f"{root / 'tests'}:/e2e-tests:ro",
-            "migrator",
+            "db-provisioner",
             "python",
             "-c",
             PROBE_BOOTSTRAP,
@@ -123,10 +123,9 @@ def test_source_item_metadata_persists_with_restart_rls_and_durable_takedown() -
         compose("up", "--detach", "--wait", "--wait-timeout", "180", "postgres")
         run_probe("withdrawn_readback")
         global_guard = migrate("downgrade", PREVIOUS_HEAD, success=False)
-        # Probe đã ghi license evidence (bắt buộc từ d823df5), nên guard license nằm trên chặn
-        # trước guard WP03; guard WP03 được kiểm tĩnh trong
-        # tests/unit/test_wp03_risk_reservation_guard_migration.py.
-        assert "WP06_LICENSE_EVIDENCE_DOWNGRADE_BLOCKED" in (
+        # Guard rollback floor d9f1c3a5b7e9 nằm trên chặn downgrade qua WP-06 scoring seed;
+        # guard license được kiểm tĩnh ở unit test migration tương ứng.
+        assert "WP06_SCORING_SEED_DOWNGRADE_UNSUPPORTED" in (
             global_guard.stdout + global_guard.stderr
         )
         migrate("check")

@@ -78,7 +78,7 @@ def test_rights_change_outbox_is_atomic_immutable_and_triggered_by_database() ->
             "--rm",
             "--no-deps",
             "-T",
-            "migrator",
+            "db-provisioner",
             "python",
             "-c",
             PROBE_BOOTSTRAP,

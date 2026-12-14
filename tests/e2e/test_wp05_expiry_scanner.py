@@ -79,7 +79,7 @@ def test_expiry_scanner_uses_database_clock_and_keeps_expiry_event_after_renewal
             "-T",
             "--volume",
             f"{root / 'tests'}:/e2e-tests:ro",
-            "migrator",
+            "db-provisioner",
             "python",
             "-c",
             PROBE_BOOTSTRAP,

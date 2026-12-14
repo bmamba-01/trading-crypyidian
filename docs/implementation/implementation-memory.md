@@ -2,6 +2,16 @@
 
 Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗi vòng phải đọc toàn bộ phần liên quan; sau vòng phải ghi nhật ký, rồi đọc lại mục vừa ghi để xác minh. Lưu quyết định, lỗi và bài học có ích cho vòng sau; không ghi secret, credential, dữ liệu cá nhân hoặc thông tin tài khoản sàn.
 
+## 2026-12-14 — CRY-164 (`WP-05G`) & CRY-309: Xác minh vận hành quyền dữ liệu, sửa backfill RLS `c5e7a9b1d3f5` và probe E2E WP-05
+
+- **Nguyên nhân & quyết định:**
+  1. `migrations/versions/c5e7a9b1d3f5_wp06_scorer_deployment.py`: khi nâng cấp một DB đã có sẵn `workspace`, câu `INSERT INTO public.learning_scoring_deployment_pointer ... SELECT ... FROM public.workspace` chạy sau khi bật `FORCE ROW LEVEL SECURITY` trên bảng nên bị PostgreSQL chặn RLS dưới `crypidian_migrator`. Đã bọc bước backfill này bằng `LOCK TABLE ... IN ACCESS EXCLUSIVE MODE` + `NO FORCE ROW LEVEL SECURITY` rồi bật lại `FORCE ROW LEVEL SECURITY`.
+  2. `tests/e2e/test_wp05_expiry_scanner.py`, `test_wp05_source_items.py`, `test_wp05_rights_change_outbox.py`: chuyển lệnh chạy probe Python sang service `db-provisioner` (`crypidian_admin`, giữ nguyên `migrator` cho `alembic`) vì `crypidian_migrator` không còn quyền `SET ROLE crypidian_admin_web` sau hardening least-privilege; đồng bộ kỳ vọng rollback floor `d9f1c3a5b7e9` (`WP06_SCORING_SEED_DOWNGRADE_UNSUPPORTED`) ở cuối `test_wp05_source_items.py`.
+- **Kiểm chứng:**
+  - `uv run ruff check` trên các tệp sửa → `All checks passed!`
+  - Unit WP-05G (`test_research_rights_worker.py`, `test_wp05g_erasure.py`, `test_wp05_source_registry_migration.py`, `test_wp05_source_item_migration.py`) → **26 passed in 0.97s**
+  - E2E Compose PostgreSQL WP-05G (`test_wp05_expiry_scanner.py`, `test_wp05_rights_change_outbox.py`, `test_wp05g_erasure_e2e.py`, `test_wp05_source_items.py`) → cả 4 file đều **passed** (`test_wp05_source_items.py`: **1 passed in 136.91s**; 0 failed, 0 skipped).
+
 ## 2026-12-14 — CRY-510, CRY-105 (`OPS07D`) & CRY-125 (`MB-07b`): Dứt điểm lỗi unit/admin_ui & xác minh đóng đợt
 
 - **Nguyên nhân & quyết định:**
