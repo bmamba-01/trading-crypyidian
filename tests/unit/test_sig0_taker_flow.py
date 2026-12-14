@@ -79,7 +79,7 @@ def test_migration_is_the_single_head_after_previous_head() -> None:
     # nhánh dev nối CRY-274 (a3c7e9f1b5d2) -> CK-9 (0095c0fdba8f) -> CRY-373 (b7d2e4f8c1a3)
     # -> CRY-414 (c8e1a2b4d9f0); merge tại ab26dde001df; CRY-452 -> c9d0e1f2a3b4 -> d0e1f2a3b4c5
     # -> WP-07B (e2f3a4b5c6d7 -> f3a4b5c6d7e8).
-    assert heads == ["c4e6a8b0d2f4"]
+    assert heads == ["7a2b4c6d8e0f"]
     assert graph["a3c7e9f1b5d2"] == "c6e8a0b2d4f9"
     assert graph["ab26dde001df"] == ("c8e1a2b4d9f0", "f0a2c4e6b8e0")
     assert graph["c9d0e1f2a3b4"] == ("ab26dde001df", "e7f8a9b0c1d2")

@@ -60,8 +60,7 @@ def test_scorer_source_rights_gate_rechecks_after_policy_revoke() -> None:
                 "upgrade",
                 "s2b3c4d5e6f7",
             )
-            compose("run", "--rm", "--no-deps", "migrator", "alembic", "upgrade", "head")
-            compose("run", "--rm", "--no-deps", "migrator", "alembic", "downgrade", "-1")
+            compose("run", "--rm", "--no-deps", "migrator", "alembic", "downgrade", "r1a2b3c4d5e6")
             compose(
                 "run",
                 "--rm",

@@ -86,6 +86,7 @@ async def _consumer_denied(sessions) -> dict[str, object]:
     token = None
     try:
         async with UnitOfWork(sessions, workspace_id=WORKSPACE_ID) as unit:
+            await unit.session.execute(text("SET LOCAL lock_timeout = '30s'"))
             await DatabaseReplayTrainingRightsGate(unit.session).authorize(
                 workspace_id=WORKSPACE_ID,
                 bundle_hash=os.environ["WP06_RACE_BUNDLE_HASH"],

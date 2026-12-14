@@ -82,6 +82,24 @@ def test_wp06_task9_integrated_learning_journey_uses_real_training_and_paper_lin
         probe = CANDIDATE_PROBE if candidate else TASK9_PROBE
         state_key = "WP06_STATE" if candidate else "WP06_TASK9_STATE"
         payload = json.dumps(state_value if state_value is not None else state)
+        secret_mounts: list[str] = []
+        if candidate and service == "migrator":
+            for secret_name in (
+                "database_admin_web_password",
+                "database_ingestion_worker_password",
+                "database_backtest_worker_password",
+                "database_replay_writer_password",
+            ):
+                secret_mounts += [
+                    "--volume",
+                    f"{root / '.secrets' / secret_name}:/run/secrets/{secret_name}:ro",
+                ]
+        elif phase == "verify-scorer-active-mode-gate":
+            secret_mounts += [
+                "--volume",
+                f"{root / '.secrets/database_admin_web_password'}:"
+                "/run/secrets/database_admin_web_password:ro",
+            ]
         output = compose(
             "run",
             "--rm",
@@ -89,6 +107,7 @@ def test_wp06_task9_integrated_learning_journey_uses_real_training_and_paper_lin
             "-T",
             "--volume",
             tests_mount,
+            *secret_mounts,
             "-e",
             "CRYPIDIAN_E2E_WORKSPACE_ID=" + workspace_id,
             "-e",
@@ -228,14 +247,14 @@ def test_wp06_task9_integrated_learning_journey_uses_real_training_and_paper_lin
         sealed_result = json.loads(sealed.stdout.strip().splitlines()[-1])
         assert sealed_result["duplicate"] is False
         state["sealed"] = sealed_result
-        assert run_probe("migrator", "verify-sealed", state_value=state) == {
+        assert run_probe("db-provisioner", "verify-sealed", state_value=state) == {
             "actual_candidate_proof": True,
             "reviewer_mfa_approval": True,
             "normalized_payload_sealed": True,
             "holdout_excluded": True,
         }
 
-        paper_seed = run_probe("migrator", "seed-paper", state_value=state)
+        paper_seed = run_probe("db-provisioner", "seed-paper", state_value=state)
         state.update(paper_seed)
         attempts = run_probe("admin-web", "enqueue-training", state_value=state)
         assert len(attempts["attempt_ids"]) == 3
@@ -317,20 +336,24 @@ def test_wp06_task9_integrated_learning_journey_uses_real_training_and_paper_lin
         assert registry["human_approval_events"] == 2
         assert registry["all_artifacts_abstain_uncalibrated"] is True
 
-        rights = run_probe("migrator", "grant-paper-demo-rights", state_value=state)
+        rights = run_probe("db-provisioner", "grant-paper-demo-rights", state_value=state)
         state.update(rights)
-        paper = run_probe("migrator", "seed-paper-market", state_value=state)
+        paper = run_probe("db-provisioner", "seed-paper-market", state_value=state)
         state.update(paper)
         produced = run_probe("market-signal-worker", "produce-paper-decision", state_value=state)
         state.update(produced)
-        assert produced["decision_count"] >= 1
-        persisted_decisions = run_probe("migrator", "verify-paper-decisions", state_value=state)
+        assert produced["decision_count"] >= 1, produced
+        persisted_decisions = run_probe(
+            "db-provisioner", "verify-paper-decisions", state_value=state
+        )
         state.update(persisted_decisions)
         assert persisted_decisions["decision_count"] >= 3
         assert persisted_decisions["snapshot_count"] >= 3
 
-        before_gate = run_probe("migrator", "execution-snapshot", state_value=state)
-        scorer_gate = run_probe("admin-web", "verify-scorer-active-mode-gate", state_value=state)
+        before_gate = run_probe("db-provisioner", "execution-snapshot", state_value=state)
+        scorer_gate = run_probe(
+            "db-provisioner", "verify-scorer-active-mode-gate", state_value=state
+        )
         assert scorer_gate == {
             "rollback_restored_database_state": True,
             "disabled_retry_is_idempotent": True,
@@ -342,7 +365,7 @@ def test_wp06_task9_integrated_learning_journey_uses_real_training_and_paper_lin
             "diagnostic_report_rejected_by_authoritative_gateway": True,
             "score_event_count_unchanged": True,
         }
-        after_gate = run_probe("migrator", "execution-snapshot", state_value=state)
+        after_gate = run_probe("db-provisioner", "execution-snapshot", state_value=state)
         assert after_gate["order_counts"] == before_gate["order_counts"]
         assert after_gate["training_job_count"] == before_gate["training_job_count"]
         assert after_gate["paper_decision_count"] == before_gate["paper_decision_count"]
@@ -395,7 +418,7 @@ def test_wp06_task9_integrated_learning_journey_uses_real_training_and_paper_lin
             run_probe("learning-shadow-observer", "observe", state_value=state)["created_count"]
             == 0
         )
-        after = run_probe("migrator", "execution-snapshot", state_value=state)
+        after = run_probe("db-provisioner", "execution-snapshot", state_value=state)
         assert after["order_counts"] == before["order_counts"]
         assert after["training_job_count"] == before["training_job_count"]
         assert after["pointer_version"] == activation["pointer_version"]
@@ -418,7 +441,9 @@ def test_wp06_task9_integrated_learning_journey_uses_real_training_and_paper_lin
         )
         assert second_assessment["assessment_status"] == "inconclusive"
         assert second_assessment["proposal_created"] is False
-        after_rollback_journey = run_probe("migrator", "execution-snapshot", state_value=state)
+        after_rollback_journey = run_probe(
+            "db-provisioner", "execution-snapshot", state_value=state
+        )
         assert after_rollback_journey["order_counts"] == before["order_counts"]
         assert after_rollback_journey["training_job_count"] == before["training_job_count"]
         assert after_rollback_journey["pointer_version"] == rollback["pointer_version"]
@@ -428,7 +453,7 @@ def test_wp06_task9_integrated_learning_journey_uses_real_training_and_paper_lin
             "observation_retry_is_idempotent": True,
             "assessment_retry_is_idempotent": True,
         }
-        restarted_snapshot = run_probe("migrator", "execution-snapshot", state_value=state)
+        restarted_snapshot = run_probe("db-provisioner", "execution-snapshot", state_value=state)
         assert restarted_snapshot == after_rollback_journey
 
         revoked = run_probe("admin-web", "revoke-paper-demo-rights", state_value=state)
@@ -447,7 +472,10 @@ def test_wp06_task9_integrated_learning_journey_uses_real_training_and_paper_lin
         assert (
             rights_denial["assessment_count_after"] == rights_denial["assessment_count_before"] + 1
         )
-        assert run_probe("migrator", "execution-snapshot", state_value=state) == restarted_snapshot
+        assert (
+            run_probe("db-provisioner", "execution-snapshot", state_value=state)
+            == restarted_snapshot
+        )
 
         migration_probe = subprocess.run(
             base

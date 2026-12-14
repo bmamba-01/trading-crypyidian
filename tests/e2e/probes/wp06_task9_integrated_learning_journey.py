@@ -1161,6 +1161,15 @@ async def _verify_scorer_active_mode_gate() -> dict[str, Any]:
         )
     )
     sessions = create_session_factory(engine)
+    admin_engine = create_database_engine(
+        database_url_from_secret(
+            username="crypidian_admin_web",
+            password_file=Path("/run/secrets/database_admin_web_password"),
+            host="postgres",
+            database="crypidian",
+        )
+    )
+    admin_sessions = create_session_factory(admin_engine)
     principal = Principal(
         user_id=UUID(STATE["account_id"]),
         membership_id=UUID(STATE["membership_id"]),
@@ -1169,7 +1178,7 @@ async def _verify_scorer_active_mode_gate() -> dict[str, Any]:
         mfa_verified_at=datetime.now(UTC),
         mfa_method=MfaMethod.TOTP,
     )
-    facade = ScorerDeploymentService(sessions).for_principal(principal)
+    facade = ScorerDeploymentService(admin_sessions).for_principal(principal)
 
     async def persisted_state() -> dict[str, Any]:
         async with UnitOfWork(
@@ -1228,7 +1237,7 @@ async def _verify_scorer_active_mode_gate() -> dict[str, Any]:
         rollback_sentinel_seen = False
         try:
             async with UnitOfWork(
-                sessions,
+                admin_sessions,
                 workspace_id=WORKSPACE,
                 actor_membership_id=principal.membership_id,
             ) as unit:
@@ -1286,7 +1295,7 @@ async def _verify_scorer_active_mode_gate() -> dict[str, Any]:
 
         diagnostic_report_rejected = False
         try:
-            async with UnitOfWork(sessions, workspace_id=WORKSPACE) as unit:
+            async with UnitOfWork(admin_sessions, workspace_id=WORKSPACE) as unit:
                 async with unit.session.begin_nested():
                     await LearningScorerCurrentRightsRepository(
                         unit.session
@@ -1344,6 +1353,7 @@ async def _verify_scorer_active_mode_gate() -> dict[str, Any]:
             ),
         }
     finally:
+        await admin_engine.dispose()
         await engine.dispose()
 
 
@@ -1506,9 +1516,19 @@ async def _produce_paper_decision() -> dict[str, Any]:
         # WP07 E2E kiểm tra app lifespan; Task9 tập trung vào cùng production worker/composition
         # nhưng gọi một tick trong event loop probe để không lồng TestClient đồng bộ.
         result = await asyncio.wait_for(worker.tick(), timeout=45)
+        eligibility = await scanner._scanner._contexts.eligibility(
+            workspace_id=WORKSPACE, as_of=datetime.now(UTC)
+        )
         return {
             "decision_count": result.decision_count,
             "dispatched_count": result.dispatched_count,
+            "stale_count": result.stale_count,
+            "unusable_count": result.unusable_count,
+            "expired_count": result.expired_count,
+            "no_context_count": result.no_context_count,
+            "duplicate_count": result.duplicate_count,
+            "exclusions": [[str(e.bot_id), e.reason_code] for e in eligibility.exclusions],
+            "context_count": len(eligibility.contexts),
             "workspace_id": str(WORKSPACE),
         }
     finally:

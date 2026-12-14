@@ -2,6 +2,20 @@
 
 Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗi vòng phải đọc toàn bộ phần liên quan; sau vòng phải ghi nhật ký, rồi đọc lại mục vừa ghi để xác minh. Lưu quyết định, lỗi và bài học có ích cho vòng sau; không ghi secret, credential, dữ liệu cá nhân hoặc thông tin tài khoản sàn.
 
+## 2026-12-14 — WP-06 (`CRY-330`, `CRY-334`): Khôi phục E2E Task9 & replay/scorer rights races, bổ sung RLS `crypidian_market_signal_worker` (head `7a2b4c6d8e0f`)
+
+- **Nguyên nhân & quyết định:**
+  1. `migrations/versions/o8c9d0e1f2a3_sec01b_direct_operational_grants.py` thu hẹp policy `workspace_isolation` trên `market_bar`, `market_instrument` và `feature_snapshot` nhưng bỏ sót `crypidian_market_signal_worker` (được cấp SELECT/INSERT ở `d4f6a8c0e2b1`), khiến `market-signal-worker` đọc được 0 nến trong Task9 E2E (`decision_count=0`). Đã thêm migration `migrations/versions/7a2b4c6d8e0f_wp07b_market_signal_worker_rls.py` (head mới sau `c4e6a8b0d2f4`) bổ sung `crypidian_market_signal_worker` vào policy `workspace_isolation` của 3 bảng trên và khôi phục chính xác trên downgrade; đồng bộ assertion head trong unit & E2E về `7a2b4c6d8e0f`.
+  2. `tests/e2e/test_wp06_scorer_rights_race.py`: sửa bước tái tạo legacy regex từ `upgrade head -> downgrade -1` sang `downgrade r1a2b3c4d5e6` ngay sau `upgrade s2b3c4d5e6f7`.
+  3. `tests/e2e/test_wp06_replay_rights_races.py` & `tests/e2e/probes/wp06_replay_rights_race.py`: chuyển các bước seed/relicense/revoke sang `db-provisioner` và đặt `SET LOCAL lock_timeout = '30s'` trong `_consumer_denied` để không bị hủy sớm khi `writer-first` giữ khóa 15s.
+  4. `tests/e2e/test_wp06_task9_integrated_learning_journey.py` & `tests/e2e/probes/wp06_task9_integrated_learning_journey.py`: mount 4 secret files cho probe `wp06_candidate_universe_proof.py`, dùng `db-provisioner` cho seed/snapshot, và tách `admin_sessions` (`crypidian_admin_web`) khỏi `sessions` (`db-provisioner`) trong `_verify_scorer_active_mode_gate`.
+- **Trạng thái tracker:** Giữ `CRY-330` và `CRY-334` ở `In Progress` vì hành trình dương tính `SHADOW`/`PAPER_GATE` với dữ liệu thật vẫn phụ thuộc entitlement non-QA (`CRY-180`, `CRY-181`, `CRY-456`); không mở active modes ngoài Compose.
+- **Kiểm chứng:**
+  - `alembic heads` → `7a2b4c6d8e0f (head)` (duy nhất).
+  - `ruff format --check` & `ruff check` → đạt (`All checks passed!`).
+  - Unit migration/RLS/WP-06 → **399 passed in 53.42s** (0 failed, 0 skipped).
+  - Compose PostgreSQL E2E: `test_wp06_scorer_rights_race.py` (**passed**), `test_wp06_replay_rights_races.py` (**passed**), `test_wp06_task9_integrated_learning_journey.py` (**1 passed in 215.10s**, 0 skipped).
+
 ## 2026-12-14 — WP-03 (`CRY-17`, `CRY-151..153`, `CRY-156` / Task9): Hoàn thiện & xác minh toàn bộ nền tảng thực thi Binance USDⓈ-M (offline + DB + fake-venue E2E)
 
 - **Nguyên nhân & quyết định:**

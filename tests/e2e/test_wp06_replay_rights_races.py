@@ -110,7 +110,7 @@ def test_replay_rights_scope_matrix_lock_races_and_retention_fail_closed() -> No
         return json.loads(stdout.strip().splitlines()[-1])
 
     def seed(workspace):
-        state = run_json("migrator", PINNED_PROBE, workspace, None, "--scorer-seed")
+        state = run_json("db-provisioner", PINNED_PROBE, workspace, None, "--scorer-seed")
         assert state["qa_provider"] == "CRYPIDIAN_FIRST_PARTY_QA"
         return state["bundle_hash"]
 
@@ -146,7 +146,7 @@ def test_replay_rights_scope_matrix_lock_races_and_retention_fail_closed() -> No
             "retention",
         ):
             relicense = run_json(
-                "migrator",
+                "db-provisioner",
                 RACE_PROBE,
                 matrix_workspace,
                 {
@@ -182,7 +182,7 @@ def test_replay_rights_scope_matrix_lock_races_and_retention_fail_closed() -> No
             "retention": True,
         }, scope_matrix
         assert run_json(
-            "migrator",
+            "db-provisioner",
             RACE_PROBE,
             matrix_workspace,
             {"WP06_RACE_PHASE": "training-receipt-count"},
@@ -204,7 +204,7 @@ def test_replay_rights_scope_matrix_lock_races_and_retention_fail_closed() -> No
         # Giữ khóa 15 s: riêng khởi động container bên kia đã mất vài giây.
         wait_sentinel(holder, "WP06_REPLAY_CONSUMER_LOCK_HELD")
         revoked = run_json(
-            "migrator", RACE_PROBE, consumer_ws, {"WP06_RACE_PHASE": "writer-revoke"}
+            "db-provisioner", RACE_PROBE, consumer_ws, {"WP06_RACE_PHASE": "writer-revoke"}
         )
         held = finish(holder)
         assert held["authorized_receipts"] >= 1
@@ -226,7 +226,7 @@ def test_replay_rights_scope_matrix_lock_races_and_retention_fail_closed() -> No
         writer_ws = str(uuid.uuid4())
         bundle = seed(writer_ws)
         writer = spawn(
-            "migrator",
+            "db-provisioner",
             writer_ws,
             {
                 "WP06_RACE_PHASE": "writer-revoke",
@@ -253,7 +253,7 @@ def test_replay_rights_scope_matrix_lock_races_and_retention_fail_closed() -> No
         retention_ws = str(uuid.uuid4())
         bundle = seed(retention_ws)
         assert run_json(
-            "migrator",
+            "db-provisioner",
             RACE_PROBE,
             retention_ws,
             {"WP06_RACE_PHASE": "relicense-retention", "WP06_RACE_RETENTION_DAYS": "30"},
@@ -298,7 +298,7 @@ def test_replay_rights_scope_matrix_lock_races_and_retention_fail_closed() -> No
         )
         wait_sentinel(proof_holder, "WP06_REPLAY_CONSUMER_LOCK_HELD")
         multi_revoked = run_json(
-            "migrator", RACE_PROBE, multi_ws, {"WP06_RACE_PHASE": "writer-revoke"}
+            "db-provisioner", RACE_PROBE, multi_ws, {"WP06_RACE_PHASE": "writer-revoke"}
         )
         proof_held = finish(proof_holder)
         assert proof_held["authorized_receipts"] >= 1
@@ -323,7 +323,7 @@ def test_replay_rights_scope_matrix_lock_races_and_retention_fail_closed() -> No
                 op_denied,
             )
         assert run_json(
-            "migrator",
+            "db-provisioner",
             RACE_PROBE,
             multi_ws,
             {"WP06_RACE_PHASE": "training-receipt-count"},
@@ -345,7 +345,7 @@ def test_replay_rights_scope_matrix_lock_races_and_retention_fail_closed() -> No
         )
         wait_sentinel(shrink_holder, "WP06_REPLAY_CONSUMER_LOCK_HELD")
         shrunk = run_json(
-            "migrator",
+            "db-provisioner",
             RACE_PROBE,
             shrink_ws,
             {
@@ -375,7 +375,7 @@ def test_replay_rights_scope_matrix_lock_races_and_retention_fail_closed() -> No
                 shrink_denied,
             )
         assert run_json(
-            "migrator",
+            "db-provisioner",
             RACE_PROBE,
             shrink_ws,
             {"WP06_RACE_PHASE": "training-receipt-count"},
