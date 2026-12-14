@@ -1,5 +1,9 @@
 # Project plan và trạng thái triển khai
 
+**14/12/2026 — Rà soát GAP chức năng toàn dự án:** đã đối chiếu code đã commit `559049df`, plan/WBS, product stories, test hiện có, implementation-memory và Itsaplan `CRY`. Tạo CRY-544 cho sensitivity funding/spread; phân rã CRY-15 thành CRY-545–547 cho gate tích hợp cuối MB-09; tạo CRY-548 để đồng bộ product stories/use cases với WBS và evidence hiện hành. Các blocker WP-03E/WP-05/WP-06/WP-07 đã có ticket. Rà soát cũng sửa nhận định lỗi thời về MTM, risk windows và các nền tảng quyền dữ liệu. Xem [audit và ma trận GAP](../superpowers/plans/2026-12-14-project-wide-functional-gap-audit.md) cùng các plan [WP-02](../superpowers/plans/2026-12-14-wp02-cost-sensitivity.md), [WP-05](../superpowers/plans/2026-12-14-wp05-source-onboarding.md), [WP-06](../superpowers/plans/2026-12-14-wp06-nonqa-evidence.md), [WP-07](../superpowers/plans/2026-12-14-wp07-readiness.md), [MB-09](../superpowers/plans/2026-12-14-mb09-integration-gate.md), [product traceability](../superpowers/plans/2026-12-14-product-traceability-refresh.md). Các kết quả test bên dưới là checkpoint đã ghi; lượt audit không chạy test.
+
+**12/12/2026 — CRY-464:** Hoạt động Itsaplan mới nhất ghi nhận Risk Owner cung cấp cấu hình account/risk đã ký; ticket Done sau unit + PostgreSQL E2E **14 passed / 0 skipped**. Ghi chú 25/11 phía dưới chỉ là trạng thái lịch sử trước khi có đầu vào Owner.
+
 
 
 **14/12/2026 — CRY-535 `[WP-04C/admin-p1]`:** Nhánh `codex/admin-p1-fixes` sửa lỗi 500 của Báo cáo/CSV với tỷ lệ lẻ, làm mới cầu dao trên Tổng quan dù trạng thái bot giữ nguyên và hiển thị rõ dữ liệu thiếu tại Theo dõi trực tiếp. Unit **361 đạt**, Playwright hồi quy **9 đạt**, E2E Chromium + PostgreSQL trên PAPER **5 đạt**, 0 ca bỏ qua. Chi tiết [implementation memory](./implementation-memory.md#2026-12-14--cry-535-wp-04cadmin-p1--báo-cáo-cầu-dao-tổng-quan-và-theo-dõi-trực-tiếp).
@@ -711,3 +715,7 @@ Sửa `test_wp06_scorer_rights_race.py` (`upgrade t3c4d5e6f7a8` → `downgrade s
 ### CRY-218 (`Done`) — Nâng Lightweight Charts 5.2.1 → 5.3.0 & tối ưu UI/UX `/admin/chart` — 14/12/2026
 
 Cập nhật vendor `lightweight-charts-5.3.0.standalone.production.js` kèm SHA-256 trong `ASSET-SOURCES.md`, đồng bộ 4 template và tests; bổ sung `supertrend`/`ichimoku` vào `LAYER_GROUPS`, bật `kineticScroll`/`handleScale`/rAF crosshair legend, và thêm nút chụp ảnh PNG + toàn màn hình trên `/admin/chart`. Kiểm chứng: `--suite chart --with-ruff` **131 passed in 55.05s**; `test_bot_detail_trading_revamp.py` + `test_admin_web_views.py` **46 passed in 10.52s**. Chuyển `CRY-218` sang `Done`.
+
+### CRY-226 (`Done`) — `[CK-8/luu-ban-ve-db]` Lưu bản vẽ biểu đồ vào DB với RLS workspace + thành viên — 14/12/2026
+
+Thêm bảng `chart_drawing` (migration `c8e9a0b1d2f3`, `FORCE RLS` theo `workspace_id + membership_id`, check `<= 200` hình), `ChartDrawingService` chống HTML/script, API `GET/PUT /admin/api/chart/drawings` (`CsrfMode.HEADER`), và đồng bộ `localStorage` ↔ DB trong `chart-drawings.js`. Kiểm chứng: `--suite chart --with-ruff` **132 passed in 59.36s**; Compose PostgreSQL E2E `test_cry226_chart_drawings_e2e.py` **1 passed in 27.78s**; `test_cry226_chart_drawings.py` & `test_sec18_route_policy.py` đạt. Chuyển `CRY-226` sang `Done`.

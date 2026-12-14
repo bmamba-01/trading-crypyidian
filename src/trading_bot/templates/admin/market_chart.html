@@ -150,7 +150,7 @@
             <span>Công cụ vẽ</span>
             <span class="sc-meta" data-draw-count>0 hình vẽ</span>
           </summary>
-          <div class="mc-draw-toolbar" role="toolbar" aria-label="Công cụ vẽ" data-draw-toolbar>
+          <div class="mc-draw-toolbar" role="toolbar" aria-label="Công cụ vẽ" data-draw-toolbar{% if chart_drawings_enabled %} data-drawings-url="/admin/api/chart/drawings?symbol={{ selected_symbol | urlencode }}" data-drawings-save-url="/admin/api/chart/drawings" data-csrf-token="{{ csrf_token }}"{% endif %}>
           <button type="button" class="btn btn-secondary mc-control btn--icon" data-draw-tool="cursor" aria-pressed="true" title="Chọn hình (Esc bỏ chọn, Delete xóa)" aria-label="Chọn hình">{{ icons.action("cursor") }}</button>
           <button type="button" class="btn btn-secondary mc-control btn--icon" data-draw-tool="trendline" aria-pressed="false" title="Vẽ trendline" aria-label="Vẽ trendline">{{ icons.action("trendline") }}</button>
           <button type="button" class="btn btn-secondary mc-control btn--icon" data-draw-tool="hline" aria-pressed="false" title="Vẽ đường ngang" aria-label="Vẽ đường ngang">{{ icons.action("hline") }}</button>

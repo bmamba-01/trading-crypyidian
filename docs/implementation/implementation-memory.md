@@ -2,6 +2,18 @@
 
 Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗi vòng phải đọc toàn bộ phần liên quan; sau vòng phải ghi nhật ký, rồi đọc lại mục vừa ghi để xác minh. Lưu quyết định, lỗi và bài học có ích cho vòng sau; không ghi secret, credential, dữ liệu cá nhân hoặc thông tin tài khoản sàn.
 
+## 2026-12-14 — CRY-226 (`CK-8/luu-ban-ve-db`): Lưu bản vẽ biểu đồ vào PostgreSQL với RLS theo workspace + thành viên
+
+- **Quyết định & thay đổi:**
+  - Tạo ORM `ChartDrawingRecord` (`src/trading_bot/adapters/database/models/chart_drawing_entities.py`) và Alembic migration `migrations/versions/c8e9a0b1d2f3_ck8_chart_drawing_rls.py` (head mới sau `7a2b4c6d8e0f`): bảng `chart_drawing` có `uq_chart_drawing_scope_symbol (workspace_id, membership_id, symbol)`, check constraint `jsonb_typeof(drawings) = 'array'` và `jsonb_array_length(drawings) <= 200`, bật `ENABLE/FORCE ROW LEVEL SECURITY` với policy `member_isolation` (`app.workspace_id` + `app.actor_membership_id`), và `GRANT SELECT, INSERT, UPDATE, DELETE` cho `crypidian_admin_web`.
+  - Tạo `ChartDrawingService` (`src/trading_bot/application/chart_drawings.py`): chuẩn hóa `symbol`, kiểm cấu trúc + giới hạn `<= 200` hình, chặn HTML/script (`<`, `>`, ký tự điều khiển) và loại trường lạ.
+  - Thêm `GET /admin/api/chart/drawings` và `PUT /admin/api/chart/drawings` (`CsrfMode.HEADER`) trong `web_router.py`; gắn `chart_drawings_enabled` vào `market_chart_page` để tránh gọi API khi app mock không có DB; cập nhật `chart-drawings.js` tự đồng bộ/di trú `localStorage` ↔ DB.
+- **Kiểm chứng:**
+  - `uv run ruff check` & `alembic heads` (`c8e9a0b1d2f3 (head)`) đạt.
+  - `PYTHONPATH=. uv run python scripts/run_regression.py --suite chart --with-ruff` → **132 passed in 59.36s** (gồm Playwright E2E).
+  - `tests/unit/test_cry226_chart_drawings.py` & `tests/unit/test_sec18_route_policy.py` → đạt.
+  - `tests/e2e/test_cry226_chart_drawings_e2e.py` (Compose PostgreSQL) → **1 passed in 27.78s** (xác nhận RLS theo workspace + member, check constraint `<= 200`, `alembic check` và `downgrade`/`upgrade`).
+
 ## 2026-12-14 — CRY-218 (`SIG-7`): Nâng Lightweight Charts 5.2.1 → 5.3.0 & tối ưu UI/UX `/admin/chart`
 
 - **Quyết định & thay đổi:**

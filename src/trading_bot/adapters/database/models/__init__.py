@@ -43,6 +43,7 @@ from trading_bot.adapters.database.models.candidate_universe_entities import (
     CandidateTrainingRightsRecord,
     CandidateUniverseProofRecord,
 )
+from trading_bot.adapters.database.models.chart_drawing_entities import ChartDrawingRecord
 from trading_bot.adapters.database.models.circuit_breaker_entities import (
     CircuitBreakerEventRecord,
 )
@@ -397,5 +398,6 @@ __all__ = [
     "TradeJournalAttachment",
     "TradeJournalAudit",
     "TradeJournalEntry",
+    "ChartDrawingRecord",
     "WorkerHeartbeat",
 ]

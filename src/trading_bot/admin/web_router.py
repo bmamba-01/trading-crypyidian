@@ -4863,6 +4863,10 @@ async def market_chart_page(
             "timeframe": timeframe,
             "timeframes": list(MARKET_CHART_INTERVAL_SECONDS),
             "chart_payload": payload,
+            "chart_drawings_enabled": (
+                getattr(request.app.state, "chart_drawing_service", None) is not None
+                or getattr(request.app.state, "session_factory", None) is not None
+            ),
             "signal_view": signal_view,
             "signal_analysis_link": (
                 _bot_analysis_links(
@@ -5053,6 +5057,68 @@ async def market_overview_api(
     except BotReportError as error:
         raise _report_http_error(error) from error
     return {"status": "ok"} | overview
+
+
+def _chart_drawings_service(request: Request) -> Any:
+    from trading_bot.application.chart_drawings import ChartDrawingService
+
+    service = getattr(request.app.state, "chart_drawing_service", None)
+    if service is not None:
+        return service
+    sessions = getattr(request.app.state, "session_factory", None)
+    if sessions is None:
+        raise HTTPException(status_code=503, detail="Dịch vụ lưu bản vẽ chưa sẵn sàng.")
+    return ChartDrawingService(sessions)
+
+
+@router.get(
+    "/api/chart/drawings",
+    dependencies=[permission_route(Permission.WORKSPACE_READ)],
+)
+async def get_chart_drawings_api(
+    request: Request,
+    response: Response,
+    identity: Annotated[AuthIdentity, Depends(current_identity)],
+    symbol: str,
+) -> dict[str, Any]:
+    """Lấy danh sách bản vẽ cá nhân của thành viên hiện tại theo mã giao dịch (CRY-226)."""
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        data = await _chart_drawings_service(request).get_drawings(
+            identity.principal, symbol=symbol
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    return {"status": "ok"} | data
+
+
+@router.put(
+    "/api/chart/drawings",
+    dependencies=[permission_route(Permission.WORKSPACE_READ, csrf=CsrfMode.HEADER)],
+)
+async def save_chart_drawings_api(
+    request: Request,
+    response: Response,
+    identity: Annotated[AuthIdentity, Depends(current_identity)],
+) -> dict[str, Any]:
+    """Lưu danh sách bản vẽ cá nhân vào PostgreSQL dưới RLS workspace + thành viên (CRY-226)."""
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        body = await request.json()
+    except Exception as error:
+        raise HTTPException(status_code=400, detail="Payload JSON không hợp lệ.") from error
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=422, detail="Payload phải là đối tượng JSON.")
+    symbol = body.get("symbol")
+    if not isinstance(symbol, str):
+        raise HTTPException(status_code=422, detail="Thiếu mã giao dịch (symbol).")
+    try:
+        data = await _chart_drawings_service(request).save_drawings(
+            identity.principal, symbol=symbol, drawings=body.get("drawings", [])
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    return {"status": "ok"} | data
 
 
 @router.get("/api/chart/regime-probabilities", dependencies=[_CHART_API_POLICY])

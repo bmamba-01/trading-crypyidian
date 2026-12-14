@@ -55,6 +55,34 @@
       /* bỏ qua khi không ghi được localStorage */
     }
   };
+  const drawingsUrl = toolbar.dataset.drawingsUrl || "";
+  const drawingsSaveUrl = toolbar.dataset.drawingsSaveUrl || "";
+  const csrfToken = toolbar.dataset.csrfToken || "";
+  let syncTimer = 0;
+  const pushToServer = async (items) => {
+    if (!drawingsSaveUrl || !csrfToken || !api.symbol) return;
+    try {
+      await fetch(drawingsSaveUrl, {
+        method: "PUT",
+        credentials: "same-origin",
+        headers: {
+          "Content-Type": "application/json",
+          "X-CSRF-Token": csrfToken,
+        },
+        body: JSON.stringify({ symbol: api.symbol, drawings: items }),
+      });
+    } catch {
+      /* giữ localStorage khi mạng tạm gián đoạn */
+    }
+  };
+  const scheduleServerSync = () => {
+    if (!drawingsSaveUrl || !csrfToken) return;
+    if (syncTimer) window.clearTimeout(syncTimer);
+    syncTimer = window.setTimeout(() => {
+      syncTimer = 0;
+      void pushToServer(drawings);
+    }, 250);
+  };
 
   let drawings = load();
   let undoStack = [];
@@ -72,8 +100,29 @@
     redoStack = [];
     drawings = next;
     save();
+    scheduleServerSync();
     refresh();
   };
+
+  if (drawingsUrl) {
+    fetch(drawingsUrl, { credentials: "same-origin" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((payload) => {
+        if (!payload || !Array.isArray(payload.drawings)) return;
+        const remote = sanitize(payload.drawings);
+        if (remote.length > 0) {
+          drawings = remote;
+          save();
+          refresh();
+        } else if (drawings.length > 0) {
+          // Di trú bản vẽ giai đoạn 1 từ localStorage lên DB lần đầu.
+          void pushToServer(drawings);
+        }
+      })
+      .catch(() => {
+        /* giữ bản vẽ cục bộ khi không gọi được API */
+      });
+  }
 
   // ---- Vẽ ----
   const fmtPct = (level) => `${(level * 100).toLocaleString("vi-VN", { maximumFractionDigits: 1 })}%`;
