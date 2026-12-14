@@ -27,6 +27,7 @@ from trading_bot.application.outbox import UnitOfWork
 from trading_bot.auth.cookies import clear_session_cookie, set_session_cookie
 from trading_bot.auth.policy import (
     RECENT_MFA_LIFETIME,
+    ROLE_PERMISSIONS,
     Permission,
     Principal,
     Role,
@@ -90,6 +91,88 @@ class MfaRecoveryRequest(BaseModel):
         default=None,
         description="Mã phê duyệt độc lập khi đặt lại MFA quản trị (SEC-21/OPS07F).",
     )
+
+
+class MemberRevokeRequest(BaseModel):
+    """Yêu cầu thu hồi tư cách thành viên khỏi workspace."""
+
+    reason: str = Field(min_length=3, max_length=500, description="Lý do thu hồi thành viên.")
+
+
+ROLE_LABELS_VI: dict[str, str] = {
+    Role.OWNER.value: "Chủ sở hữu (Owner)",
+    Role.RISK_ADMIN.value: "Quản trị rủi ro (Risk Admin)",
+    Role.STRATEGY_ADMIN.value: "Quản trị chiến lược (Strategy Admin)",
+    Role.OPERATOR.value: "Vận hành (Operator)",
+    Role.ANALYST_REVIEWER.value: "Phân tích & Đánh giá (Analyst Reviewer)",
+}
+PERMISSION_LABELS_VI: dict[str, str] = {
+    Permission.WORKSPACE_READ.value: "Xem workspace",
+    Permission.SETTINGS_READ.value: "Xem cấu hình",
+    Permission.SETTINGS_WRITE.value: "Ghi cấu hình",
+    Permission.TRADE_READ.value: "Xem giao dịch",
+    Permission.TRADE_REVIEW.value: "Đánh giá giao dịch",
+    Permission.STRATEGY_WRITE.value: "Ghi chiến lược",
+    Permission.WATCHLIST_WRITE.value: "Ghi watchlist",
+    Permission.RISK_PROFILE_WRITE.value: "Ghi hồ sơ rủi ro",
+    Permission.RUNTIME_PAUSE.value: "Tạm dừng bot",
+    Permission.RUNTIME_RESUME.value: "Tiếp tục bot",
+    Permission.WORKSPACE_KILL.value: "Kill/đóng toàn workspace",
+    Permission.MEMBER_WRITE.value: "Quản trị thành viên",
+    Permission.SECRET_WRITE.value: "Ghi secret",
+    Permission.RESEARCH_SOURCE_WRITE.value: "Ghi nguồn nghiên cứu",
+    Permission.RESEARCH_SOURCE_APPROVE.value: "Duyệt nguồn nghiên cứu",
+    Permission.RESEARCH_SOURCE_USE.value: "Dùng nguồn nghiên cứu",
+    Permission.LEARNING_SPLIT_APPROVE.value: "Duyệt chia tập học",
+    Permission.LEARNING_TRAINING_MANAGE.value: "Quản lý huấn luyện",
+    Permission.LEARNING_MODEL_READ.value: "Xem mô hình AI",
+    Permission.LEARNING_MODEL_WRITE.value: "Ghi mô hình AI",
+    Permission.LEARNING_MODEL_APPROVE.value: "Duyệt mô hình AI",
+    Permission.LEARNING_INCIDENT_MANAGE.value: "Xử lý sự cố AI",
+    Permission.LEARNING_PAPER_ENTRY_BLOCK.value: "Chặn vào lệnh PAPER theo AI",
+}
+
+
+def build_permission_matrix() -> dict[str, object]:
+    """Ma trận quyền dựng trực tiếp từ ``ROLE_PERMISSIONS`` để không lệch chính sách thật."""
+    return {
+        "roles": [
+            {"role": role.value, "label": ROLE_LABELS_VI.get(role.value, role.value)}
+            for role in Role
+        ],
+        "permissions": [
+            {
+                "permission": perm.value,
+                "label_vi": PERMISSION_LABELS_VI.get(perm.value, perm.value),
+                "allowed_roles": sorted(
+                    role.value for role, perms in ROLE_PERMISSIONS.items() if perm in perms
+                ),
+            }
+            for perm in Permission
+        ],
+    }
+
+
+async def count_active_owners(unit: UnitOfWork, workspace_id: UUID) -> int:
+    """Đếm Owner còn ACTIVE (thành viên REVOKED/SUSPENDED không được tính)."""
+    bindings = (
+        await unit.session.scalars(
+            select(RoleBinding).where(
+                RoleBinding.workspace_id == workspace_id,
+                RoleBinding.role == Role.OWNER.value,
+            )
+        )
+    ).all()
+    active = (
+        await unit.session.scalars(
+            select(UserMembership).where(
+                UserMembership.workspace_id == workspace_id,
+                UserMembership.status == "ACTIVE",
+            )
+        )
+    ).all()
+    active_ids = {item.id for item in active}
+    return len({item.membership_id for item in bindings if item.membership_id in active_ids})
 
 
 def _get_sessions(request: Request) -> async_sessionmaker[AsyncSession]:
@@ -276,16 +359,7 @@ async def update_member_role(
                     detail={"code": error.code, "message": error.message},
                 ) from error
         if Role.OWNER.value in old_roles and body.role is not Role.OWNER:
-            owner_count = len(
-                (
-                    await unit.session.scalars(
-                        select(RoleBinding).where(
-                            RoleBinding.workspace_id == identity.principal.workspace_id,
-                            RoleBinding.role == Role.OWNER.value,
-                        )
-                    )
-                ).all()
-            )
+            owner_count = await count_active_owners(unit, identity.principal.workspace_id)
             if owner_count <= 1:
                 raise HTTPException(
                     status_code=409,
@@ -438,7 +512,8 @@ async def create_invitation(
     response: Response,
 ) -> dict[str, object]:
     _require_permission(identity, Permission.MEMBER_WRITE)
-    _require_recent_mfa(identity.principal)
+    now = _current_now(request)
+    _require_recent_mfa(identity.principal, now=now)
     response.headers["Cache-Control"] = "no-store"
     approval_service = cast(
         ApprovalService | None, getattr(request.app.state, "approval_service", None)
@@ -455,7 +530,6 @@ async def create_invitation(
     req_id = _request_id(request)
     raw_token = secrets.token_urlsafe(32)
     token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
-    now = datetime.now(UTC)
     expires_at = now + timedelta(hours=body.expires_hours)
     normalized_email = body.email.strip().lower()
     invitation = UserInvitation(
@@ -559,6 +633,103 @@ async def revoke_invitation(
             )
         )
     return {"id": str(invitation_id), "status": "REVOKED"}
+
+
+@router.get(
+    "/permission-matrix",
+    summary="Ma trận phân quyền vai trò",
+    description="Trả ma trận quyền × vai trò dựng từ chính sách RBAC thật của backend.",
+    dependencies=[permission_route(Permission.MEMBER_WRITE)],
+)
+async def permission_matrix(
+    identity: Annotated[AuthIdentity, Depends(current_identity)],
+    response: Response,
+) -> dict[str, object]:
+    _require_permission(identity, Permission.MEMBER_WRITE)
+    response.headers["Cache-Control"] = "no-store"
+    return build_permission_matrix()
+
+
+@router.post(
+    "/{membership_id}/revoke",
+    summary="Thu hồi thành viên khỏi workspace",
+    description=(
+        "Đặt membership REVOKED và thu hồi mọi phiên ngay; cấm tự thu hồi và thu hồi "
+        "Owner ACTIVE cuối cùng."
+    ),
+    dependencies=[permission_route(Permission.MEMBER_WRITE, csrf=CsrfMode.HEADER)],
+)
+async def revoke_member(
+    membership_id: UUID,
+    body: MemberRevokeRequest,
+    identity: Annotated[AuthIdentity, Depends(require_csrf)],
+    request: Request,
+    response: Response,
+) -> dict[str, object]:
+    _require_permission(identity, Permission.MEMBER_WRITE)
+    now = _current_now(request)
+    _require_recent_mfa(identity.principal, now=now)
+    response.headers["Cache-Control"] = "no-store"
+    if membership_id == identity.principal.membership_id:
+        raise HTTPException(status_code=409, detail="Không thể tự thu hồi chính mình.")
+    sessions = _get_sessions(request)
+    req_id = _request_id(request)
+    async with UnitOfWork(
+        sessions,
+        workspace_id=identity.principal.workspace_id,
+        actor_membership_id=identity.principal.membership_id,
+        request_id=req_id,
+    ) as unit:
+        target = await unit.session.scalar(
+            select(UserMembership).where(
+                UserMembership.workspace_id == identity.principal.workspace_id,
+                UserMembership.id == membership_id,
+            )
+        )
+        if target is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy thành viên trong workspace")
+        if target.status == "REVOKED":
+            raise HTTPException(status_code=409, detail="Thành viên đã bị thu hồi trước đó.")
+        target_roles = (
+            await unit.session.scalars(
+                select(RoleBinding).where(
+                    RoleBinding.workspace_id == identity.principal.workspace_id,
+                    RoleBinding.membership_id == membership_id,
+                )
+            )
+        ).all()
+        if target.status == "ACTIVE" and any(r.role == Role.OWNER.value for r in target_roles):
+            if await count_active_owners(unit, identity.principal.workspace_id) <= 1:
+                raise HTTPException(
+                    status_code=409, detail="Không thể thu hồi owner ACTIVE cuối cùng."
+                )
+        old_status = target.status
+        target.status = "REVOKED"
+        revoked_ids = await revoke_membership_sessions(
+            unit.session,
+            workspace_id=identity.principal.workspace_id,
+            membership_id=membership_id,
+            now=now,
+        )
+        unit.session.add(
+            AuditEvent(
+                workspace_id=identity.principal.workspace_id,
+                actor_membership_id=identity.principal.membership_id,
+                action="member.revoked",
+                target_type="user_membership",
+                target_id=membership_id,
+                reason=body.reason.strip(),
+                before_hash=old_status,
+                after_hash="REVOKED",
+                request_id=req_id,
+                occurred_at=now,
+            )
+        )
+    return {
+        "membership_id": str(membership_id),
+        "status": "REVOKED",
+        "revoked_sessions": len(revoked_ids),
+    }
 
 
 @router.post(

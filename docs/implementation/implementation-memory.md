@@ -8765,3 +8765,23 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
 - **Kiểm chứng:**
   - `ruff check` và `ruff format --check` trên 5 file đã sửa: đạt (`All checks passed!`, `5 files already formatted`).
   - `pytest tests/unit/test_ai3_proposal_backtest.py tests/unit/test_backtest_dataset_replay_context.py tests/unit/test_candidate_builder_boundary.py tests/unit/test_backtest_replay_writer_boundary.py -v`: **25 passed in 82.15s** (0 failed, 0 skipped).
+
+### 2026-12-14 — `CRY-237` (`[WP-01D/member-admin]`) Hoàn thiện quản trị thành viên, ma trận phân quyền & quyền DB tối thiểu
+
+- **Phát hiện thực tế khi rà soát `US-04`:**
+  1. `src/trading_bot/app.py` chưa nối `application.state.mfa_secret_provider = active_secret_provider`, khiến luồng `POST /admin/invite` trên app thật trả `503`.
+  2. Role `crypidian_admin_web` chưa có `GRANT`/`RLS` trên `user_invitation`, thiếu `GRANT UPDATE (status)` trên `user_membership` (thu hồi thành viên) và `GRANT DELETE` trên `role_binding` (đổi vai trò).
+  3. Thiếu endpoint + UI thu hồi thành viên (`REVOKED` + thu hồi phiên tức thì) và ma trận phân quyền RBAC trên API/HTML.
+  4. `members_web_router.py` đếm Owner theo `RoleBinding` mà chưa lọc `UserMembership.status == 'ACTIVE'`, và `submit_accept_invite` chưa áp `validate_password_policy` / chưa ghi `accepted_at`.
+- **Thay đổi đã triển khai:**
+  - `src/trading_bot/admin/members_router.py`: thêm `GET /api/v1/members/permission-matrix` (`build_permission_matrix()` dựng trực tiếp từ `ROLE_PERMISSIONS`), `POST /api/v1/members/{membership_id}/revoke` (kiểm tra `Permission.MEMBER_WRITE`, `CsrfMode.HEADER`, recent MFA, cấm tự thu hồi, cấm thu hồi Owner ACTIVE cuối cùng, thu hồi mọi phiên tức thì, ghi `AuditEvent`), và `count_active_owners()` cho đổi vai trò.
+  - `src/trading_bot/admin/members_web_router.py` & `src/trading_bot/templates/admin/members.html`: thêm bảng ma trận phân quyền RBAC trên `/admin/members`, form `POST /admin/members/{membership_id}/revoke`, sửa `_resolve_member_email` (`session_factory`), áp `validate_password_policy` và ghi `invitation.accepted_at` khi chấp nhận lời mời.
+  - `src/trading_bot/app.py`: gắn `application.state.mfa_secret_provider = active_secret_provider`.
+  - `migrations/versions/5d0f3b2c8e19_cry237_member_admin_privileges.py` (chain `4c9e2a1b7d08 -> 5d0f3b2c8e19`): cấp `SELECT, INSERT, UPDATE (status, accepted_at)` + `ENABLE/FORCE ROW LEVEL SECURITY` theo `app.workspace_id` cho `user_invitation`, `GRANT UPDATE (status)` trên `user_membership` và `GRANT DELETE` trên `role_binding` cho `crypidian_admin_web` (downgrade hoàn nguyên chính xác).
+  - Test mới/cập nhật: `tests/unit/test_cry237_member_admin.py`, `tests/unit/test_cry237_member_privileges_migration.py`, `tests/e2e/test_cry237_member_admin_privileges_e2e.py`, cập nhật mock `test_sec21_approval_grants.py` và pinned head trong `test_sec01b_backtest_worker_market_rls_migration.py` & `test_sec01b_backtest_worker_market_rls_e2e.py`.
+- **Kiểm chứng:**
+  - `ruff check` & `ruff format --check`: đạt.
+  - Unit tests (`test_cry237_member_admin.py`, `test_cry237_member_privileges_migration.py`, `test_cry506_members_ui.py`, `test_cry507_reset_password.py`, `test_cry509_email_delivery.py`, `test_sec21_approval_grants.py`, `test_sec21_approval_route_matrix.py`, `test_sec01b_backtest_worker_market_rls_migration.py`, `test_wp04a_wp04c_admin_security.py`): **34 passed in 4.40s** (0 failed, 0 skipped); `test_db_role_least_privilege_migration.py` + migration & CRY-237 unit: **14 passed in 2.65s**.
+  - Ghi chú tiền tồn tại trên `dev`: `tests/unit/test_sec09_12_session_lifecycle.py::test_sec10_and_sec11_role_change_and_mfa_reset_revoke_or_rotate_sessions` đang trả `409` sẵn trên `dev` trước nhánh này.
+  - Compose PostgreSQL E2E (`tests/e2e/test_cry237_member_admin_privileges_e2e.py`): **1 passed in 27.30s** (kiểm chứng `upgrade head`, `alembic check`, single head `5d0f3b2c8e19`, quyền `crypidian_admin_web`, RLS cách ly chéo workspace, từ chối `DELETE user_membership/user_invitation`/`UPDATE token_hash`, `downgrade 4c9e2a1b7d08` và re-upgrade).
+  - Playwright E2E (`tests/e2e/test_cry506_members_playwright.py`): **1 passed in 4.74s** (0 CSP/console/page errors).

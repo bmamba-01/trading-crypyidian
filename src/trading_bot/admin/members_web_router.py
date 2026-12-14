@@ -29,7 +29,10 @@ from trading_bot.adapters.database.models import (
 from trading_bot.admin.approval_service import ApprovalError, ApprovalService, ApprovalTarget
 from trading_bot.admin.members_router import (
     ACTION_MEMBER_INVITATION_CREATE,
+    _current_now,
     _require_recent_mfa,
+    build_permission_matrix,
+    count_active_owners,
 )
 from trading_bot.admin.presentation import local_minute
 from trading_bot.admin.qr_svg import render_qr_svg
@@ -48,6 +51,7 @@ from trading_bot.application.outbox import UnitOfWork
 from trading_bot.auth.account_security_router import get_account_security_service
 from trading_bot.auth.email_delivery import AuthEmailService
 from trading_bot.auth.mfa_recovery import AccountSecurityError
+from trading_bot.auth.password_policy import PasswordPolicyViolation, validate_password_policy
 from trading_bot.auth.password_reset import PasswordResetError, PasswordResetService
 from trading_bot.auth.policy import Permission, Role
 from trading_bot.auth.route_policy import CsrfMode, permission_route, public_route
@@ -120,7 +124,7 @@ async def _resolve_member_email(
                 return email or None
         return None
 
-    sessions = getattr(request.app.state, "db_session_factory", None)
+    sessions = getattr(request.app.state, "session_factory", None)
     if sessions is None:
         return None
     async with UnitOfWork(sessions, workspace_id=workspace_id) as unit:
@@ -261,6 +265,7 @@ async def _render_members_page(
             "invitations": invitations,
             "role_choices": _ROLE_CHOICES,
             "role_labels": _ROLE_LABEL_MAP,
+            "matrix": build_permission_matrix(),
             "approval_required": approval_required,
             "notice": notice,
             "error": error,
@@ -280,10 +285,13 @@ async def members_page(
     role_updated: int = 0,
     sessions_revoked: int = 0,
     invitation_revoked: int = 0,
+    member_revoked: int = 0,
 ) -> Response:
     """Trang quản trị thành viên, lời mời và khôi phục MFA (chỉ Owner)."""
     notice: str | None = None
-    if role_updated:
+    if member_revoked:
+        notice = "Đã thu hồi thành viên và toàn bộ phiên đăng nhập của họ."
+    elif role_updated:
         notice = "Đã cập nhật vai trò thành viên và thu hồi các phiên cũ."
     elif sessions_revoked:
         notice = "Đã thu hồi toàn bộ phiên đăng nhập của thành viên."
@@ -414,6 +422,104 @@ async def update_member_role_form(
     return Response(
         status_code=303,
         headers={"Location": "/admin/members?role_updated=1", "Cache-Control": "no-store"},
+    )
+
+
+@router.post(
+    "/members/{membership_id}/revoke",
+    dependencies=[permission_route(Permission.MEMBER_WRITE, csrf=CsrfMode.FORM)],
+)
+async def revoke_member_form(
+    membership_id: UUID,
+    request: Request,
+    identity: Annotated[AuthIdentity, Depends(current_identity)],
+) -> Response:
+    """Thu hồi thành viên khỏi workspace (REVOKED + thu hồi phiên ngay)."""
+    values = await _parse_form(request)
+    await _verify_form_csrf(request, values)
+    reason = values.get("reason", "").strip()
+    if len(reason) < 3:
+        return await _render_members_page(
+            request, identity, status_code=422, error="Vui lòng nhập lý do thu hồi hợp lệ."
+        )
+    try:
+        _require_recent_mfa(identity.principal)
+    except HTTPException as exc:
+        return await _render_members_page(
+            request, identity, status_code=exc.status_code, error=str(exc.detail)
+        )
+    if membership_id == identity.principal.membership_id:
+        return await _render_members_page(
+            request, identity, status_code=409, error="Không thể tự thu hồi chính mình."
+        )
+    sessions = _get_sessions(request)
+    now = datetime.now(UTC)
+    async with UnitOfWork(
+        sessions,
+        workspace_id=identity.principal.workspace_id,
+        actor_membership_id=identity.principal.membership_id,
+    ) as unit:
+        target = await unit.session.scalar(
+            select(UserMembership).where(
+                UserMembership.workspace_id == identity.principal.workspace_id,
+                UserMembership.id == membership_id,
+            )
+        )
+        if target is None or target.status == "REVOKED":
+            return await _render_members_page(
+                request,
+                identity,
+                status_code=404 if target is None else 409,
+                error="Không tìm thấy thành viên hoặc đã bị thu hồi.",
+            )
+        target_roles = (
+            await unit.session.scalars(
+                select(RoleBinding).where(
+                    RoleBinding.workspace_id == identity.principal.workspace_id,
+                    RoleBinding.membership_id == membership_id,
+                )
+            )
+        ).all()
+        if (
+            target.status == "ACTIVE"
+            and any(r.role == Role.OWNER.value for r in target_roles)
+            and await count_active_owners(unit, identity.principal.workspace_id) <= 1
+        ):
+            return await _render_members_page(
+                request,
+                identity,
+                status_code=409,
+                error="Không thể thu hồi owner ACTIVE cuối cùng.",
+            )
+        old_status = target.status
+        target.status = "REVOKED"
+        active_sessions = (
+            await unit.session.scalars(
+                select(Session).where(
+                    Session.workspace_id == identity.principal.workspace_id,
+                    Session.membership_id == membership_id,
+                    Session.revoked_at.is_(None),
+                )
+            )
+        ).all()
+        for sess in active_sessions:
+            sess.revoked_at = now
+        unit.session.add(
+            AuditEvent(
+                workspace_id=identity.principal.workspace_id,
+                actor_membership_id=identity.principal.membership_id,
+                action="member.revoked",
+                target_type="user_membership",
+                target_id=membership_id,
+                reason=reason,
+                before_hash=old_status,
+                after_hash="REVOKED",
+                occurred_at=now,
+            )
+        )
+    return Response(
+        status_code=303,
+        headers={"Location": "/admin/members?member_revoked=1", "Cache-Control": "no-store"},
     )
 
 
@@ -804,13 +910,21 @@ async def submit_accept_invite(request: Request) -> Response:
             error="Phiên thiết lập 2FA không hợp lệ, vui lòng tải lại trang.",
             status_code=400,
         )
-    if len(password) < 14 or password != confirm_password:
+    policy_error: str | None = None
+    if password != confirm_password:
+        policy_error = "Mật khẩu cần khớp với phần xác nhận."
+    else:
+        try:
+            validate_password_policy(password)
+        except PasswordPolicyViolation as violation:
+            policy_error = violation.message
+    if policy_error is not None:
         return _render_invite_page(
             request,
             workspace=workspace,
             token=invite_token,
             totp_secret=totp_secret,
-            error="Mật khẩu cần tối thiểu 14 ký tự và khớp với phần xác nhận.",
+            error=policy_error,
             status_code=422,
         )
     if not pyotp.TOTP(totp_secret).verify(totp_code):
@@ -859,7 +973,7 @@ async def submit_accept_invite(request: Request) -> Response:
         if secret_provider is None:
             raise HTTPException(status_code=503, detail="Dịch vụ MFA chưa sẵn sàng.")
         token_hash = hashlib.sha256(invite_token.encode("utf-8")).hexdigest()
-        now = datetime.now(UTC)
+        now = _current_now(request)
         password_hash = PasswordManager().hash(password)
         async with UnitOfWork(sessions, workspace_id=workspace_id) as unit:
             invitation = await unit.session.scalar(
@@ -925,6 +1039,7 @@ async def submit_accept_invite(request: Request) -> Response:
                 )
             )
             invitation.status = "ACCEPTED"
+            invitation.accepted_at = now
             unit.session.add(
                 AuditEvent(
                     workspace_id=workspace_id,

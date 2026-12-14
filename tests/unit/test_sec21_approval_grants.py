@@ -150,12 +150,26 @@ class _FakeMemberSession:
             return self.membership
         return None
 
-    async def scalars(self, _stmt: Any) -> Any:
+    async def scalars(self, stmt: Any) -> Any:
         bindings = self.bindings
+        # CRY-237: đếm owner ACTIVE cần danh sách membership ACTIVE tương ứng với các binding owner.
+        entity = (getattr(stmt, "column_descriptions", None) or [{}])[0].get("entity")
+        if entity is UserMembership:
+            rows: list[Any] = [
+                UserMembership(
+                    id=item.membership_id,
+                    workspace_id=item.workspace_id,
+                    user_id=uuid4(),
+                    status="ACTIVE",
+                )
+                for item in bindings
+            ]
+        else:
+            rows = list(bindings)
 
         class _Res:
-            def all(self) -> list[RoleBinding]:
-                return list(bindings)
+            def all(self) -> list[Any]:
+                return list(rows)
 
         return _Res()
 
