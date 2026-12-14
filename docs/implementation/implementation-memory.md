@@ -2,6 +2,24 @@
 
 Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗi vòng phải đọc toàn bộ phần liên quan; sau vòng phải ghi nhật ký, rồi đọc lại mục vừa ghi để xác minh. Lưu quyết định, lỗi và bài học có ích cho vòng sau; không ghi secret, credential, dữ liệu cá nhân hoặc thông tin tài khoản sàn.
 
+## 2026-12-14 — CRY-237 `[WP-01D/member-admin]`: Kiểm chứng E2E PostgreSQL vòng đời thành viên, sửa RLS/grant `user_invitation`/`role_binding` & `AuditEvent.request_id`
+
+- **Phát hiện khi chạy E2E PostgreSQL thật dưới role `crypidian_admin_web` (không superuser, không `BYPASSRLS`):**
+  1. `user_invitation` (tạo ở `e1f3a5b7c9d1`) chưa bật RLS (`ENABLE/FORCE ROW LEVEL SECURITY`) và chưa cấp `GRANT` cho `crypidian_admin_web` (`permission denied for table user_invitation`).
+  2. `role_binding` chỉ mới cấp `SELECT, INSERT` ở `f4d6b8c0e2a5`, thiếu `DELETE` nên `update_member_role` (API + Web UI) không thể xóa role cũ trước khi gán role mới; `user_membership` thiếu `GRANT UPDATE (status)` cho luồng thu hồi thành viên từ Web UI.
+  3. 5 chỗ ghi `AuditEvent(...)` trong `src/trading_bot/admin/members_web_router.py` (`member.role_updated`, `member.revoked`, `member.sessions_revoked_all`, `member.invitation_created`, `member.invitation_accepted`) bỏ sót `request_id=unit.request_id`, gây `NotNullViolation` trên PostgreSQL thật.
+- **Thay đổi:**
+  - `migrations/versions/5d0f3b2c8e19_wp01d_member_admin_invitation_rls_grants.py` (head mới kế tiếp `4c9e2a1b7d08`): bật `ENABLE/FORCE ROW LEVEL SECURITY` + `POLICY workspace_isolation ... TO crypidian_admin_web` trên `public.user_invitation`, cấp `SELECT, INSERT` và `UPDATE (status, accepted_at)` trên `user_invitation`, `UPDATE (status)` trên `user_membership`, và `DELETE` trên `role_binding` cho `crypidian_admin_web` (`downgrade()` thu hồi đầy đủ).
+  - `src/trading_bot/admin/members_web_router.py`: bổ sung `request_id=unit.request_id` cho cả 5 chỗ tạo `AuditEvent`.
+  - `tests/unit/test_cry237_member_admin_rls_migration.py`: kiểm tra Alembic 1 head (`5d0f3b2c8e19`) và SQL `upgrade()`/`downgrade()`.
+  - `tests/e2e/probes/cry237_member_admin_lifecycle.py` & `tests/e2e/test_cry237_member_admin_postgres.py`: E2E PostgreSQL Compose đầy đủ `invite → accept (+ TOTP + từ chối TOTP sai/mật khẩu yếu + chống replay) → login TOTP → đổi role có hiệu lực ngay + thu hồi phiên → thu hồi lời mời → reset MFA → audit đầy đủ không lộ token thô`.
+- **Kiểm chứng:**
+  - `uv run alembic heads` → `5d0f3b2c8e19 (head)`.
+  - `uv run pytest tests/unit/test_cry237_member_admin_rls_migration.py tests/unit/test_cry506_members_ui.py tests/e2e/test_cry506_members_playwright.py -q` → **10 passed in 5.05s**.
+  - `uv run pytest tests/e2e/test_cry237_member_admin_postgres.py -q` → **1 passed in 57.78s**.
+  - `uv run ruff format --check` & `uv run ruff check` trên 5 file sửa/thêm → đạt (`All checks passed!`).
+  - `docker compose -p crypidian-review up -d --build --no-deps admin-web` + `GET http://127.0.0.1:8000/health/live` → `HEALTH_HTTP=200`.
+
 ## 2026-12-14 — CRY-372 `[WP-07D/mfe-mae-mtm]`: Nối MFE/MAE theo nến đóng, đường vốn MTM và benchmark vào `/admin/reports` & CSV
 
 - **Phạm vi & nguyên tắc:** Mở khóa sau khi `CRY-36` (`MT-1`) hoàn thành; mọi chỉ số tính thuần tất định từ ledger + nến đã đóng (`is_closed = TRUE`, `available_at <= closed_at`, không lookahead) và vốn khởi điểm `paper_account_seed.initial_equity`; khi thiếu nến hoặc vốn khởi điểm trả `INSUFFICIENT_DATA` (`"Chưa đủ dữ liệu"` trên UI, `""` trên CSV, tuyệt đối không bịa 0).

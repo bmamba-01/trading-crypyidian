@@ -416,6 +416,7 @@ async def update_member_role_form(
                 target_type="user_membership",
                 target_id=membership_id,
                 reason=f"Đổi vai trò sang {target_role.value}",
+                request_id=unit.request_id,
                 occurred_at=now,
             )
         )
@@ -514,6 +515,7 @@ async def revoke_member_form(
                 reason=reason,
                 before_hash=old_status,
                 after_hash="REVOKED",
+                request_id=unit.request_id,
                 occurred_at=now,
             )
         )
@@ -569,6 +571,7 @@ async def revoke_member_sessions_form(
                 target_type="user_membership",
                 target_id=membership_id,
                 reason="Owner thu hồi toàn bộ phiên thành viên",
+                request_id=unit.request_id,
                 occurred_at=now,
             )
         )
@@ -756,6 +759,7 @@ async def create_member_invitation_form(
                 target_id=invitation.id,
                 reason=reason,
                 after_hash=token_hash[:16],
+                request_id=unit.request_id,
                 occurred_at=now,
             )
         )
@@ -1048,6 +1052,7 @@ async def submit_accept_invite(request: Request) -> Response:
                     target_type="user_invitation",
                     target_id=invitation.id,
                     reason="Thành viên chấp nhận lời mời và kích hoạt 2FA",
+                    request_id=unit.request_id,
                     occurred_at=now,
                 )
             )
