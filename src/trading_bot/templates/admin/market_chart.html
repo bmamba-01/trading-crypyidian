@@ -350,6 +350,24 @@
       {% endif %}
     </div>
     <div id="mc-ipanel-stats" role="tabpanel" aria-labelledby="mc-itab-stats" data-insight-panel="stats" hidden>
+      {% set ev = chart_payload.get("expected_volatility") if chart_payload else none %}
+      <div id="mc-sig9-band" class="mc-sig9-band" data-sig9-band>
+        <div class="mc-sig9-band__head">
+          <h3 class="mc-insights__subhead">Dải biến động dự kiến 4 giờ (SIG-9)</h3>
+          {% if ev and ev.get("regime_label") %}<span class="badge badge-neutral" data-sig9-regime>{{ ev.regime_label }}</span>{% endif %}
+        </div>
+        {% if ev and ev.get("status") == "OK" %}
+        <dl class="mc-stats" data-sig9-metrics>
+          <div><dt>Biên độ dự kiến (80%)</dt><dd data-sig9-move>±{{ ev.expected_move_pct | number2_vi }}%</dd></div>
+          <div><dt>Khoảng 50% (p25–p75)</dt><dd data-sig9-band50>{{ ev.band_50_low | number_vi }} – {{ ev.band_50_high | number_vi }}</dd></div>
+          <div><dt>Khoảng 80% (p10–p90)</dt><dd data-sig9-band80>{{ ev.band_80_low | number_vi }} – {{ ev.band_80_high | number_vi }}</dd></div>
+          <div><dt>Mẫu lịch sử</dt><dd data-sig9-samples>{{ ev.sample_count }} nến · {{ ev.bootstrap_paths }} đường</dd></div>
+        </dl>
+        {% else %}
+        <p class="sc-empty" data-sig9-note>{{ (ev.get("note") if ev else none) or "Chưa đủ dữ liệu nến đóng để ước lượng dải biến động 4 giờ." }}</p>
+        {% endif %}
+        <p class="sc-note" data-sig9-disclaimer>{{ (ev.get("disclaimer") if ev else none) or "Chỉ là dải biến động dự kiến (bootstrap lợi suất lịch sử theo chế độ) — KHÔNG phải dự báo hướng và KHÔNG dùng làm điều kiện vào lệnh." }}</p>
+      </div>
       {% set st = insights.statistics %}
       {% if st.n %}
       <dl class="mc-stats">

@@ -66,6 +66,10 @@ from trading_bot.domain.market.vsa import (
     vsa_labels,
     zigzag,
 )
+from trading_bot.domain.strategy.expected_volatility import (
+    SIG9_VOLATILITY_VERSION,
+    compute_expected_volatility_band,
+)
 
 CHART_VERSION = "sig7-market-chart-v1"
 MARKET_CHART_INTERVAL_SECONDS: dict[str, int] = {
@@ -546,7 +550,12 @@ def build_market_chart_payload(
             "vsa": VSA_FORMULA_VERSION,
             "zigzag": ZIGZAG_FORMULA_VERSION,
             "ind6_display": IND6_DISPLAY_FORMULA_VERSION,
+            "expected_volatility": SIG9_VOLATILITY_VERSION,
         },
+        "expected_volatility": compute_expected_volatility_band(
+            closes=[],
+            interval_seconds=interval_seconds,
+        ),
         "bars": [],
         "volume": [],
         "lines": {},
@@ -869,6 +878,10 @@ def build_market_chart_payload(
             interval=interval,
         )
     payload["volume_profiles"] = profiles
+    payload["expected_volatility"] = compute_expected_volatility_band(
+        closes=closes,
+        interval_seconds=interval_seconds,
+    )
     if not has_taker:
         payload["notices"].append(NOTICE_NO_TAKER)
     with _CHART_PAYLOAD_CACHE_LOCK:
