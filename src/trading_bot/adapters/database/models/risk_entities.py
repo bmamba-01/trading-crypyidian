@@ -91,6 +91,14 @@ class RiskDecisionRecord(UuidPrimaryKey, CreatedAt, Base):
             "account_id",
             "created_at",
         ),
+        Index(
+            "ix_risk_decision_idempotency_key",
+            "workspace_id",
+            "account_id",
+            "bot_id",
+            text("(payload ->> 'idempotency_key')"),
+            postgresql_where=text("payload ? 'idempotency_key'"),
+        ),
     )
 
     bot_id: Mapped[UUID] = mapped_column(

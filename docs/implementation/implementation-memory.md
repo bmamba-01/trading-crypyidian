@@ -2,6 +2,22 @@
 
 Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗi vòng phải đọc toàn bộ phần liên quan; sau vòng phải ghi nhật ký, rồi đọc lại mục vừa ghi để xác minh. Lưu quyết định, lỗi và bài học có ích cho vòng sau; không ghi secret, credential, dữ liệu cá nhân hoặc thông tin tài khoản sàn.
 
+## 2026-12-14 — CRY-120 `[MB-04/deferred]`: Đối soát 4 mục review MB-04 & thêm partial expression index `idempotency_key` trên `risk_decision`
+
+- **Đối soát từng mục trong `CRY-120` với code hiện hành:**
+  1. *Breach phạm vi bot khi publish overlay/root:* `SettingsAdminService` gọi `assess_risk_capacity` đánh giá ở scope `WORKSPACE` và `ACCOUNT` (mỗi bot gắn 1 `TradingAccount`), và runtime `WorkspaceBudgetEngine.evaluate` kiểm breach đủ 3 cấp (`WORKSPACE`, `ACCOUNT`, `BOT` theo `bot_max_open_risk_fraction`).
+  2. *Trường overlay rủi ro khác sau khi siết root:* `test_bot_config_resolver.py::test_root_tightening_after_bot_publish_is_a_mismatch_not_a_silent_clamp` cố tình khẳng định `BOT_CONFIG_ROOT_MISMATCH` cho `RISK_FIELDS` (chỉ `bot_max_open_risk_fraction` được kẹp tại runtime). Giữ nguyên hợp đồng fail-closed này thay vì silent clamp.
+  3. *Reservation `UNKNOWN` chặn toàn workspace:* `WorkspaceBudgetEngine` chặn khi `has_unknown_exposure` để bảo toàn trần tổng 3 cấp (1 bot `UNKNOWN` có thể đang giữ vị thế chưa rõ). Giữ nguyên cơ chế fail-closed.
+  4. *Index biểu thức cho `idempotency_key`:* `RiskReservationRepository.get_decision_by_idempotency_key` lọc `RiskDecisionRecord.payload["idempotency_key"].astext == idempotency_key` theo `(workspace_id, account_id, bot_id)`, nhưng bảng `risk_decision` chưa có index này.
+- **Thay đổi:**
+  - `migrations/versions/6e1a4c3d9f20_mb04_risk_decision_idempotency_index.py` (head mới kế tiếp `5d0f3b2c8e19`): tạo partial expression index `ix_risk_decision_idempotency_key` trên `public.risk_decision (workspace_id, account_id, bot_id, (payload ->> 'idempotency_key')) WHERE payload ? 'idempotency_key'`; `downgrade()` xóa index.
+  - `src/trading_bot/adapters/database/models/risk_entities.py`: khai báo đồng bộ `Index("ix_risk_decision_idempotency_key", ...)` trong `RiskDecisionRecord.__table_args__` để `alembic check` không báo lệch metadata.
+  - `tests/unit/test_cry120_mb04_deferred.py`: kiểm tra Alembic 1 head (`6e1a4c3d9f20`) và SQL `upgrade()`/`downgrade()`.
+- **Kiểm chứng:**
+  - `uv run pytest tests/unit/test_cry120_mb04_deferred.py tests/unit/test_bot_config_resolver.py tests/unit/test_mb04_aggregate_hardening_migration.py tests/unit/test_workspace_risk.py tests/unit/test_workspace_risk_config.py tests/unit/test_workspace_risk_coordinator.py tests/unit/test_workspace_settings_publish.py -q` → **174 passed in 1.83s**.
+  - `uv run pytest tests/e2e/test_cry237_member_admin_postgres.py -q` (với image mới chứa `6e1a4c3d9f20`, gồm `alembic upgrade head` + `alembic check`) → **1 passed in 56.41s**.
+  - `uv run ruff format --check` & `uv run ruff check` → đạt (`All checks passed!`).
+
 ## 2026-12-14 — CRY-237 `[WP-01D/member-admin]`: Kiểm chứng E2E PostgreSQL vòng đời thành viên, sửa RLS/grant `user_invitation`/`role_binding` & `AuditEvent.request_id`
 
 - **Phát hiện khi chạy E2E PostgreSQL thật dưới role `crypidian_admin_web` (không superuser, không `BYPASSRLS`):**
