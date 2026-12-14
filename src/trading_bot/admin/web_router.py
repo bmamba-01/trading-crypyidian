@@ -4643,7 +4643,7 @@ async def market_chart_page(
     ]
     selected: AdminBotView | None = None
     if parsed_bot_id is not None:
-        selected = next(view for view in bot_views if view.id == str(parsed_bot_id))
+        selected = next((view for view in bot_views if view.id == str(parsed_bot_id)), None)
     elif bot_views:
         candidates = [view for view in bot_views if view.status == "ENABLED"] or bot_views
         selected = next(

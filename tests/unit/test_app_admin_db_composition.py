@@ -53,6 +53,8 @@ def test_build_admin_report_reader_engine_uses_dedicated_validated_identity(
             "password_file": REPORT_READER_PASSWORD_FILE,
             "host": settings.database_host,
             "database": settings.database_name,
+            "sslmode": None,
+            "sslrootcert": None,
         }
     ]
     assert engine_calls[0][0] == "postgresql+asyncpg://reader"

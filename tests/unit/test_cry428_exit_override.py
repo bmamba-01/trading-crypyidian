@@ -126,7 +126,7 @@ def test_validator_allows_only_fields_the_release_already_has() -> None:
     # H19: SL 1 ATR + thang.
     assert "exit.stop_atr_multiple" not in _fields("h19-v1", full)
     # Strategy Card: chỉ giữ tối đa.
-    assert _fields("sc-binance-usdm-vol-breakout-001-v1.0.0", full) == {
+    assert _fields("sc-binance-usdm-vol-breakout-001-v1.1.0", full) == {
         "exit.stop_atr_multiple",
         "exit.trailing_atr_multiple",
         "exit.take_profit_atr_multiple",

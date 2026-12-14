@@ -116,7 +116,11 @@ async def test_risk_appetite_breaker_reads_ledger_with_report_reader_session(
     bot = SimpleNamespace(id=uuid4(), workspace_id=uuid4())
     account = SimpleNamespace(id=uuid4())
     settings = SimpleNamespace(
-        risk=SimpleNamespace(max_equity_age_seconds=30, max_mark_age_seconds=30)
+        risk=SimpleNamespace(
+            max_equity_age_seconds=30,
+            max_mark_age_seconds=30,
+            loss_window_timezone="UTC",
+        )
     )
     await risk_module.RiskAppetiteService._breaker_status(
         reader_session,
@@ -229,7 +233,7 @@ def test_catalog_scalping_ladder_and_structural_stops() -> None:
     assert rows["h18-v1"].stop_atr_multiple is None
     assert "cấu trúc" in rows["h18-v1"].stop_label_vi
     assert "swing" in rows["h20-v1"].stop_label_vi
-    card = rows["sc-binance-usdm-vol-breakout-001-v1.0.0"]
+    card = rows["sc-binance-usdm-vol-breakout-001-v1.1.0"]
     assert card.source == "strategy_card"
     assert card.stop_atr_multiple is None
 

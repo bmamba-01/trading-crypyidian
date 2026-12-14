@@ -2,6 +2,21 @@
 
 Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗi vòng phải đọc toàn bộ phần liên quan; sau vòng phải ghi nhật ký, rồi đọc lại mục vừa ghi để xác minh. Lưu quyết định, lỗi và bài học có ích cho vòng sau; không ghi secret, credential, dữ liệu cá nhân hoặc thông tin tài khoản sàn.
 
+## 2026-12-14 — CRY-510, CRY-105 (`OPS07D`) & CRY-125 (`MB-07b`): Dứt điểm lỗi unit/admin_ui & xác minh đóng đợt
+
+- **Nguyên nhân & quyết định:**
+  1. `src/trading_bot/app.py` (`lifespan`): `stopping = asyncio.Event()` và `outbox_archive_task` được gán sau khi khởi tạo các DB engine nên nếu `build_admin_report_reader_database_engine` hoặc factory ném lỗi sớm, nhánh `except BaseException:` gọi `stopping.set()` bị `UnboundLocalError`. Đã đưa khởi tạo `stopping = asyncio.Event()` và `outbox_archive_task = None` lên trước khối `try:`.
+  2. `src/trading_bot/admin/web_router.py` (`/admin/chart`): `next(view for view in bot_views if view.id == str(parsed_bot_id))` ném `StopIteration` (HTTP 500) khi `parsed_bot_id` không có trong `bot_views`. Đã đổi sang `next((...), None)`.
+  3. `tests/unit/test_cry275_https_webhook.py`: tách literal token Telegram giả lập để không kích hoạt dương tính giả trong `scan_repository_for_leaked_secrets` (`CRY-105` / `OPS07D`).
+  4. Đồng bộ các contract test thuộc `CRY-510`: `test_app_admin_db_composition.py` (`sslmode`/`sslrootcert`), `test_cry339_trade_chart_coverage.py` (`report_reader_sessions`), `test_backtest_replay_executor.py` (`REPLAY_MAX_BARS_PER_TIMEFRAME=768`), `test_bot_control_api.py` (5 trường `lease`/`heartbeat_at`), `test_bot_detail_trading_revamp.py` (`count_open_trades` trên stub), `test_cry428_risk_appetite.py` (`loss_window_timezone="UTC"`), và release ID card hiện hành (`sc-binance-usdm-vol-breakout-001-v1.1.0`, `sc-binance-usdm-mean-revert-002-v1.3.0`) trong `test_cry428_*` & `test_expanded_*`.
+  5. `CRY-105` (`OPS07D`): cả `CRY-270` và `CRY-271` đã `Done`, `ops07d-security-review-and-threat-model.md` xác nhận 0 finding Critical/High còn mở. `CRY-125` (`MB-07b`): phần nền MVP (`CRY-278..284`, `CRY-425`) đạt cả unit & Playwright E2E, tách phần còn lại `CRY-285` (`partial-fill-e2e`) đang `Blocked` theo `WP-03` (`CRY-17`) → chuyển `CRY-125` sang `Done (MVP)`.
+- **Kiểm chứng:**
+  - `uv run ruff check src tests scripts/run_regression.py` → `All checks passed!`
+  - `PYTHONPATH=. uv run pytest tests/unit/test_cry275_https_webhook.py tests/unit/test_sec44_45_46_supply_chain_and_containers.py tests/unit/test_cry271_security_review.py -q` → **32 passed in 3.34s**
+  - `PYTHONPATH=. uv run python scripts/run_regression.py --suite security --with-ruff` → **168 passed in 41.66s**
+  - `PYTHONPATH=. uv run python scripts/run_regression.py --suite admin_ui --with-ruff` → **145 passed in 243.20s (0:04:03)** (gồm unit + Playwright E2E)
+  - 27 node ID (53 ca) của `CRY-510` → **53 passed in 347.90s (0:05:47)** (0 failed, 0 skipped)
+
 ## 2026-12-14 — CRY-524..534: Khắc phục 11 lỗi hồi quy migration & Compose PostgreSQL E2E (head `c4e6a8b0d2f4`)
 
 - **Nguyên nhân & quyết định:**

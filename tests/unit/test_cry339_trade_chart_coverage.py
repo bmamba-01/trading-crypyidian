@@ -187,6 +187,7 @@ async def test_get_trade_chart_returns_window_data_quality_and_close_event() -> 
 
     service = BotReportingService(
         sessions=object(),  # type: ignore[arg-type]
+        report_reader_sessions=object(),  # type: ignore[arg-type]
         unit_of_work=lambda *_args, **_kwargs: _FakeUow(),
         repository=lambda _s: _FakeRepo(),
         grants=lambda _s: _FakeGrants(),

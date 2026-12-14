@@ -96,8 +96,8 @@ EXPANDED_RULE_RELEASES: tuple[str, ...] = (
 )
 
 STRATEGY_CARD_RELEASES: tuple[str, ...] = (
-    "sc-binance-usdm-vol-breakout-001-v1.0.0",
-    "sc-binance-usdm-mean-revert-002-v1.2.1",
+    "sc-binance-usdm-vol-breakout-001-v1.1.0",
+    "sc-binance-usdm-mean-revert-002-v1.3.0",
     "sc-binance-usdm-tsmom-003-v1.0.0",
     "sc-binance-usdm-bbkc-squeeze-004-v1.0.0",
     "sc-binance-usdm-trend-pullback-005-v1.0.0",
@@ -1118,7 +1118,7 @@ def test_walk_forward_no_lookahead_future_mutation_invariance_and_runner_rejecti
 # ---------------------------------------------------------------------------
 def test_replay_and_portfolio_are_deterministic_by_seed() -> None:
     """Cùng seed cho manifest, report hash, trade outcomes, CI và kết quả danh mục giống hệt."""
-    for release_id in ("h04-v1", "sc-binance-usdm-vol-breakout-001-v1.0.0"):
+    for release_id in ("h04-v1", "sc-binance-usdm-vol-breakout-001-v1.1.0"):
         bundle, _ = _build_multi_regime_bundle_for_release(release_id, symbol="BTCUSDT", seed=42)
         plan_1, _, run_1, rep_1 = _run_replay(bundle, release_id=release_id, seed=12345)
         plan_2, _, run_2, rep_2 = _run_replay(bundle, release_id=release_id, seed=12345)
@@ -1177,7 +1177,7 @@ def test_replay_and_portfolio_are_deterministic_by_seed() -> None:
     [
         "h22-v1",
         "h04-v1",
-        "sc-binance-usdm-vol-breakout-001-v1.0.0",
+        "sc-binance-usdm-vol-breakout-001-v1.1.0",
         "sc-binance-usdm-taker-flow-008-v1.0.0",
     ],
 )
@@ -1346,7 +1346,7 @@ def test_fee_and_slippage_match_cost_model_in_replay_and_portfolio(release_id: s
 
 def test_exact_paper_fee_and_slippage_formula_against_known_trade() -> None:
     """Đối chiếu chính xác đến từng tick công thức fee và slippage trên một lệnh đóng thực."""
-    release_id = "sc-binance-usdm-vol-breakout-001-v1.0.0"
+    release_id = "sc-binance-usdm-vol-breakout-001-v1.1.0"
     bundle, series = _build_multi_regime_bundle_for_release(release_id, symbol="BTCUSDT", seed=42)
     fee_rate = Decimal("0.0005")
     slippage_rate = Decimal("0.0002")

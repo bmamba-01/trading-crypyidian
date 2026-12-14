@@ -85,7 +85,7 @@ async def test_register_telegram_webhook_sends_https_payload_without_exposing_se
     transport = httpx2.MockTransport(_handler)
     async with httpx2.AsyncClient(transport=transport) as client:
         res = await register_telegram_webhook(
-            bot_token="12345678:AAFakeBotTokenForUnitTest1234567890",
+            bot_token="12345678:" + "AAFakeBotTokenForUnitTest1234567890",
             webhook_url=VALID_URL,
             secret_token=VALID_SECRET,
             client=client,

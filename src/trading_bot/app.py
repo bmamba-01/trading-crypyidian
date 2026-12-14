@@ -359,6 +359,8 @@ def create_app(
         active_session_factory = session_factory
         active_scorer_history_sessions = scorer_history_session_factory
         active_secret_provider = secret_provider
+        stopping = asyncio.Event()
+        outbox_archive_task: asyncio.Task[None] | None = None
         try:
             if active_session_factory is None:
                 engine = build_database_engine(app_settings)
@@ -767,7 +769,6 @@ def create_app(
             application.state.telegram_webhook = _build_telegram_webhook(
                 app_settings, active_session_factory, application.state
             )
-            stopping = asyncio.Event()
             supervisor_task: asyncio.Task[None] | None = None
             rights_worker_task: asyncio.Task[None] | None = None
             live_market_runtime: Any | None = None

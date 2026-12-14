@@ -1326,7 +1326,7 @@ def test_stale_feature_and_unclosed_bar_keep_parity_for_expanded_rules() -> None
     "release_id",
     [
         "h02-v1",
-        "sc-binance-usdm-vol-breakout-001-v1.0.0",
+        "sc-binance-usdm-vol-breakout-001-v1.1.0",
         "sc-binance-usdm-tsmom-003-v1.0.0",
     ],
 )
@@ -1341,7 +1341,7 @@ async def test_bot_dispatcher_persists_expanded_and_card_checklists(release_id: 
     )
 
     snap = (
-        _h02_snap() if release_id != "sc-binance-usdm-vol-breakout-001-v1.0.0" else _card001_snap()
+        _h02_snap() if release_id != "sc-binance-usdm-vol-breakout-001-v1.1.0" else _card001_snap()
     )
     ev = _evidence(
         observed_at=snap.decision_time - timedelta(minutes=1),

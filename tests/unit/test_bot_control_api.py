@@ -395,6 +395,11 @@ def test_bot_status_matrix(kind: str, expected: int) -> None:
             "workspace_kill_state",
             "workspace_control_revision",
             "entry_allowed",
+            "lease",
+            "last_tick_at",
+            "lease_expires_at",
+            "heartbeat_at",
+            "lease_owner",
         }
 
 
