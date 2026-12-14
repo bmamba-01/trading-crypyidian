@@ -7,6 +7,7 @@ import threading
 import time
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 from uuid import UUID, uuid4
 
 import pytest
@@ -255,6 +256,8 @@ def test_cry373_journal_tags_and_mistake_attribution_desktop_mobile(
         f"?scope=bot&bot_id={BOT1_ID}"
         f"&start=2026-11-01T00:00:00Z&end=2026-11-03T00:00:00Z"
         f"&chart_trade_id={TRADE_ID}&chart_timeframe=1h"
+        "&symbol=ETHUSDT&session_name=LONDON&weekday=0"
+        "&compare_start=2026-10-01T00:00:00Z&compare_end=2026-10-03T00:00:00Z"
     )
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True)
@@ -265,6 +268,15 @@ def test_cry373_journal_tags_and_mistake_attribution_desktop_mobile(
         watch_browser_violations(page)
         _login_admin(page, journal_server_url)
         page.goto(report_url, wait_until="networkidle")
+        original_query = parse_qs(urlsplit(page.url).query)
+        original_query["start"] = ["2026-11-01T00:00:00+00:00"]
+        original_query["end"] = ["2026-11-03T00:00:00+00:00"]
+        original_query["compare_start"] = ["2026-10-01T00:00:00+00:00"]
+        original_query["compare_end"] = ["2026-10-03T00:00:00+00:00"]
+
+        page.locator("#chart-timeframe-switch").select_option("15m")
+        page.get_by_role("button", name="Đổi khung").click()
+        assert parse_qs(urlsplit(page.url).query) == original_query | {"chart_timeframe": ["15m"]}
 
         panel = page.locator("#trade-journal-panel")
         expect(panel).to_be_visible()
@@ -278,6 +290,7 @@ def test_cry373_journal_tags_and_mistake_attribution_desktop_mobile(
         panel.locator('input[name="retention_days"]').fill("180")
         panel.get_by_role("button", name="Lưu Nhật Ký Giao Dịch").click()
         page.wait_for_load_state("networkidle")
+        assert parse_qs(urlsplit(page.url).query) == original_query | {"chart_timeframe": ["15m"]}
 
         mistake_row = page.locator('[data-mistake-row="fomo_entry"]').first
         expect(mistake_row).to_be_visible()
@@ -286,6 +299,15 @@ def test_cry373_journal_tags_and_mistake_attribution_desktop_mobile(
         expect(page.locator('[data-setup-row="breakout_20"]').first).to_contain_text("50.00%")
         expect(page.locator(".trade-journal-audit").first).to_contain_text("CREATED")
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+        page.get_by_role("link", name="Đóng biểu đồ").click()
+        assert parse_qs(urlsplit(page.url).query) == {
+            key: value
+            for key, value in original_query.items()
+            if key not in {"chart_trade_id", "chart_timeframe"}
+        }
+        page.get_by_role("button", name="Xem Biểu Đồ", exact=True).click()
+        assert parse_qs(urlsplit(page.url).query) == original_query
         desktop.close()
 
         # 2. Mobile 390x844: kiểm tra hiển thị responsive không tràn ngang

@@ -11,12 +11,7 @@ from uuid import UUID
 
 import pytest
 
-from trading_bot.adapters.database.repositories.live_monitor import (
-    EVENT_SOURCE_LIMIT,
-    LiveMonitorRepository,
-)
-
-from trading_bot.adapters.database.repositories.live_monitor import EVENT_SOURCE_LIMIT
+from trading_bot.adapters.database.repositories.live_monitor import LiveMonitorRepository
 from trading_bot.application.live_monitor import LiveMonitorService
 from trading_bot.auth.policy import Principal, Role
 from trading_bot.domain.monitoring.live_monitor import LiveCursor
@@ -77,7 +72,10 @@ class FakeRepository:
 
     async def events(self, *, workspace_id: UUID, bot_ids: list[UUID], since: Any) -> Any:
         FakeRepository.calls.append(("events", (list(bot_ids), since)))
-        return list(FakeRepository.rows)
+        return list(FakeRepository.rows), since or LiveCursor(await self.event_snapshot_at()), False
+
+    async def event_snapshot_at(self) -> datetime:
+        return NOW + timedelta(milliseconds=5)
 
     async def database_now(self) -> datetime:
         return NOW + timedelta(milliseconds=5)
@@ -183,44 +181,19 @@ def test_only_visible_and_granted_bots_are_read_in_read_only_snapshot() -> None:
     assert result["cursor"] == LiveCursor(NOW + timedelta(milliseconds=5)).encode()
 
 
-def test_since_queries_overlap_floor_and_keeps_cursor_without_new_rows() -> None:
+def test_cursor_is_forwarded_to_repository() -> None:
     FakeRepository.rows = []
     since = LiveCursor(NOW - timedelta(minutes=1))
     result = _read(since=since)
-    assert FakeRepository.calls[0][1][1] == since.query_floor()
+    assert FakeRepository.calls[0][1][1] == since
     assert result["cursor"] == since.encode()
-
-
-def _row(source: str, index: int, at: datetime) -> dict[str, Any]:
-    return {
-        "source": source,
-        "id": f"{source}{index}",
-        "bot_id": BOT_A,
-        "recorded_at": at,
-        "occurred_at": at,
-        "symbol": "BTCUSDT",
-        "side": "LONG",
-        "quantity": Decimal("1"),
-    }
-
-
-def test_cursor_is_capped_by_source_that_hit_limit() -> None:
-    base = NOW - timedelta(minutes=10)
-    rows = [
-        _row("order", index, base + timedelta(seconds=index)) for index in range(EVENT_SOURCE_LIMIT)
-    ]
-    rows.append(_row("funding", 0, NOW))
-    FakeRepository.rows = rows
-    result = _read(since=LiveCursor(base - timedelta(seconds=1)))
-    capped = base + timedelta(seconds=EVENT_SOURCE_LIMIT - 1)
-    assert result["cursor"] == LiveCursor(capped).encode()
-    assert len(result["events"]) == EVENT_SOURCE_LIMIT + 1
 
 
 def test_cursor_resumes_tied_rows_without_holding_back_another_source(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     snapshot_at = NOW - timedelta(seconds=5)
+    current = NOW + timedelta(milliseconds=5)
     with sqlite3.connect(":memory:") as conn:
         conn.row_factory = sqlite3.Row
         conn.executescript(
@@ -263,16 +236,70 @@ def test_cursor_resumes_tied_rows_without_holding_back_another_source(
             ]
 
         monkeypatch.setattr(FakeRepository, "_rows", rows, raising=False)
+
+        async def event_snapshot_at(_repository: object) -> datetime:
+            return current
+
+        monkeypatch.setattr(FakeRepository, "event_snapshot_at", event_snapshot_at)
         monkeypatch.setattr(FakeRepository, "events", LiveMonitorRepository.events)
+        monkeypatch.setattr(
+            FakeRepository, "_event_rows", LiveMonitorRepository._event_rows, raising=False
+        )
+        monkeypatch.setattr(
+            FakeRepository, "_event_page", LiveMonitorRepository._event_page, raising=False
+        )
         first = _read(since=LiveCursor(snapshot_at))
         assert [event["id"] for event in first["events"]] == [
             *(f"order:{UUID(int=n)}" for n in range(1, 201)),
             f"reservation:{UUID(int=500)}",
         ]
+        assert first["has_more"] is True
         second = _read(since=LiveCursor.parse(first["cursor"]))
-        assert [event["id"] for event in second["events"]] == [
+        assert [event["id"] for event in second["events"] if not event["rechecked"]] == [
             f"order:{UUID(int=n)}" for n in range(201, 222)
         ]
+        assert second["has_more"] is False
+        conn.execute(
+            "INSERT INTO risk_reservation VALUES (?, ?, ?, ?, 'BTCUSDT', '1', 'RESERVED')",
+            (str(UUID(int=499)), str(WORKSPACE), str(BOT_A), NOW.isoformat()),
+        )
+        current = NOW + timedelta(seconds=1)
+        soon = _read(since=LiveCursor.parse(second["cursor"]))
+        assert any(event["id"] == f"reservation:{UUID(int=499)}" for event in soon["events"])
+        conn.execute(
+            "INSERT INTO order_intent VALUES (?, ?, ?, ?, 'BTCUSDT', 'LONG', '1', "
+            "'ACCEPTED', 'PAPER')",
+            (str(UUID(int=0)), str(WORKSPACE), str(BOT_A), order_at.isoformat()),
+        )
+        current = order_at + timedelta(seconds=29)
+        before = _read(since=LiveCursor.parse(second["cursor"]))
+        assert all(event["id"] != f"order:{UUID(int=0)}" for event in before["events"])
+        current = order_at + timedelta(seconds=31)
+        recheck = _read(since=LiveCursor.parse(before["cursor"]))
+        assert recheck["has_more"] is True
+        assert recheck["events"][0]["id"] == f"order:{UUID(int=0)}"
+        assert all(event["rechecked"] for event in recheck["events"])
+        tail = _read(since=LiveCursor.parse(recheck["cursor"]))
+        assert [event["id"] for event in tail["events"] if event["kind"] == "ORDER_ACCEPTED"] == [
+            f"order:{UUID(int=n)}" for n in range(200, 222)
+        ]
+        after = _read(since=LiveCursor.parse(tail["cursor"]))
+        assert all(event["kind"] != "ORDER_ACCEPTED" for event in after["events"])
+
+        # Lượt đầu chỉ hiện 60 hàng, nhưng hàng commit trễ dưới mốc đó vẫn thuộc cửa sổ đọc lại.
+        late = str(UUID(int=42))
+        conn.execute("DELETE FROM order_intent WHERE id = ?", (late,))
+        current = order_at + timedelta(seconds=3)
+        first = _read()
+        assert len(first["events"]) == 60
+        conn.execute(
+            "INSERT INTO order_intent VALUES (?, ?, ?, ?, 'BTCUSDT', 'LONG', '1', "
+            "'ACCEPTED', 'PAPER')",
+            (late, str(WORKSPACE), str(BOT_A), order_at.isoformat()),
+        )
+        current = order_at + timedelta(seconds=31)
+        settled_page = _read(since=LiveCursor.parse(first["cursor"]))
+        assert any(event["id"] == f"order:{late}" for event in settled_page["events"])
 
 
 def test_state_combines_positions_equity_health_and_bots() -> None:

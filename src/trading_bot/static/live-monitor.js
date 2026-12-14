@@ -9,6 +9,8 @@
   if (!root) return;
 
   const FEED_MAX = 300;
+  const SEEN_MAX = 10000;
+  const POLL_BACKLOG_DELAY_MS = 250;
   const ALERT_MAX = 5;
   const SSE_FAILURES_BEFORE_POLL = 3;
   const SSE_RETRY_FROM_POLL_MS = 60000;
@@ -37,13 +39,15 @@
   const showMuted = $('[data-live-show-muted]');
   const soundToggle = $('[data-live-sound]');
 
-  const seen = new Set();
+  const seen = new Map();
+  let evictedThrough = '';
+  let initialThrough = '';
   let cursor = null;
   let source = null;
   let sseFailures = 0;
   let pollTimer = null;
-  let retryTimer = null;
-  let pollInFlight = false;
+  let pollController = null;
+  let polling = false;
   let audioContext = null;
   const botNames = new Map();
 
@@ -156,21 +160,41 @@
   }
 
   function insertEvents(events, initial) {
-    const fresh = events.filter((event) => !seen.has(event.id));
-    fresh.forEach((event) => seen.add(event.id));
-    // Sự kiện đến theo thứ tự ghi tăng dần; danh sách hiển thị mới nhất ở trên cùng.
-    fresh.forEach((event) => {
-      const important = event.severity === 'notice' || event.severity === 'alert';
-      feed.prepend(renderEvent(event, !initial && important));
+    for (const event of events) {
+      if (seen.has(event.id)) continue;
+      // Giữ thứ tự ghi kể cả khi các nguồn tiến với tốc độ khác nhau.
+      let left = 0;
+      let right = feed.children.length;
+      while (left < right) {
+        const mid = Math.floor((left + right) / 2);
+        const { recordedAt, eventId } = feed.children[mid].dataset;
+        if (recordedAt > event.recorded_at ||
+            (recordedAt === event.recorded_at && eventId > event.id)) {
+          left = mid + 1;
+        } else {
+          right = mid;
+        }
+      }
+      const next = feed.children[left];
+      if (next?.dataset.eventId === event.id) continue;
+      seen.set(event.id, event.recorded_at);
+      // Bản đọc lại quá cũ so với bộ nhớ ID có thể là một sự kiện đã hiện trước đó.
+      const important = (!event.rechecked ||
+        (event.recorded_at > initialThrough && event.recorded_at > evictedThrough)) &&
+        (event.severity === 'notice' || event.severity === 'alert');
+      if (next || feed.children.length < FEED_MAX) {
+        feed.insertBefore(renderEvent(event, !initial && important), next || null);
+      }
       if (!initial && important) {
         pushAlert(event);
         beep(event.severity);
       }
-    });
-    while (feed.children.length > FEED_MAX) {
-      const last = feed.lastElementChild;
-      seen.delete(last.dataset.eventId);
-      last.remove();
+      if (feed.children.length > FEED_MAX) feed.lastElementChild.remove();
+    }
+    while (seen.size > SEEN_MAX) {
+      const [id, recordedAt] = seen.entries().next().value;
+      if (recordedAt > evictedThrough) evictedThrough = recordedAt;
+      seen.delete(id);
     }
     feedEmpty.hidden = feed.children.length > 0;
     root.dataset.eventCount = String(feed.children.length);
@@ -349,49 +373,52 @@
     root.dataset.stateAt = state.observed_at || '';
   }
 
-  function onEvents(payload, initial) {
+  function onEvents(payload) {
+    const initial = Boolean(payload.initial) || cursor === null;
+    if (initial && payload.cursor_at) initialThrough = payload.cursor_at;
     if (payload.cursor) cursor = payload.cursor;
     insertEvents(payload.events || [], initial);
   }
 
   // --- poll dự phòng ---------------------------------------------------------------------
   async function pollOnce() {
-    if (pollInFlight) return;
-    pollInFlight = true;
+    const controller = new AbortController();
+    pollController = controller;
+    let delay = pollMs;
     try {
       const response = await fetch(`${root.dataset.snapshotUrl}?${query({ since: cursor })}`, {
         credentials: 'same-origin',
         cache: 'no-store',
-        headers: { Accept: 'application/json' },
+        signal: controller.signal,
+        headers: { Accept: 'application/json', 'X-Crypidian-Background': '1' },
       });
       if (!response.ok) throw new Error(String(response.status));
       const payload = await response.json();
-      const initial = cursor === null;
-      onEvents(payload, initial);
+      if (controller.signal.aborted) return;
+      onEvents(payload);
       renderState(payload.state);
       setConnection('poll', `Poll ${Math.round(pollMs / 1000)} s (dự phòng)`);
+      if (payload.has_more) delay = POLL_BACKLOG_DELAY_MS;
     } catch (_error) {
-      setConnection('error', 'Mất kết nối — đang thử lại');
+      if (!controller.signal.aborted) setConnection('error', 'Mất kết nối — đang thử lại');
     } finally {
-      pollInFlight = false;
+      if (pollController === controller) {
+        pollController = null;
+        if (polling) pollTimer = window.setTimeout(pollOnce, delay);
+      }
     }
   }
 
   function startPolling() {
-    if (pollTimer) return;
+    if (polling) return;
+    polling = true;
     pollOnce();
-    pollTimer = window.setInterval(pollOnce, pollMs);
-    retryTimer = window.setTimeout(() => {
-      stopPolling();
+    window.setTimeout(() => {
+      polling = false;
+      window.clearTimeout(pollTimer);
+      pollController?.abort();
       startStream();
     }, SSE_RETRY_FROM_POLL_MS);
-  }
-
-  function stopPolling() {
-    if (pollTimer) window.clearInterval(pollTimer);
-    if (retryTimer) window.clearTimeout(retryTimer);
-    pollTimer = null;
-    retryTimer = null;
   }
 
   // --- SSE ----------------------------------------------------------------------------------
@@ -408,31 +435,40 @@
       startPolling();
       return;
     }
-    const url = `${root.dataset.streamUrl}?${query({ since: cursor })}`;
-    source = new EventSource(url, { withCredentials: true });
+    const url = `${root.dataset.streamUrl}?${query({ since: cursor, background: '1' })}`;
+    const stream = new EventSource(url, { withCredentials: true });
+    source = stream;
     setConnection('connecting', 'Đang kết nối…');
-    source.addEventListener('open', () => {
+    stream.addEventListener('open', () => {
+      if (source !== stream) return;
       sseFailures = 0;
       setConnection('sse', 'Trực tiếp (SSE)');
     });
-    source.addEventListener('events', (message) => {
+    stream.addEventListener('events', (message) => {
+      if (source !== stream) return;
       const payload = parse(message);
-      if (payload) onEvents(payload, Boolean(payload.initial) && seen.size === 0);
+      if (payload) onEvents(payload);
     });
-    source.addEventListener('state', (message) => {
+    stream.addEventListener('state', (message) => {
+      if (source !== stream) return;
       renderState(parse(message));
       setConnection('sse', 'Trực tiếp (SSE)');
     });
-    source.addEventListener('degraded', () => setConnection('error', 'Ledger tạm không đọc được'));
-    source.addEventListener('auth', () => {
-      source.close();
+    stream.addEventListener('degraded', () => {
+      if (source === stream) setConnection('error', 'Ledger tạm không đọc được');
+    });
+    stream.addEventListener('auth', () => {
+      if (source !== stream) return;
+      stream.close();
+      source = null;
       // fetch đi qua session-guard.js: 401 → chuyển về trang đăng nhập kèm next.
       pollOnce();
     });
-    source.addEventListener('error', () => {
+    stream.addEventListener('error', () => {
+      if (source !== stream) return;
       sseFailures += 1;
-      if (sseFailures >= SSE_FAILURES_BEFORE_POLL || source.readyState === EventSource.CLOSED) {
-        source.close();
+      if (sseFailures >= SSE_FAILURES_BEFORE_POLL || stream.readyState === EventSource.CLOSED) {
+        stream.close();
         source = null;
         startPolling();
       } else {

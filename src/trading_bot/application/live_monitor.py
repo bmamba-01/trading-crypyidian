@@ -8,7 +8,6 @@ hàng và không gọi runtime/sàn, nên không chặn runtime.
 
 from __future__ import annotations
 
-import inspect
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -18,10 +17,7 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from trading_bot.adapters.database.repositories.bot_grants import BotGrantRepository
-from trading_bot.adapters.database.repositories.live_monitor import (
-    EVENT_SOURCE_LIMIT,
-    LiveMonitorRepository,
-)
+from trading_bot.adapters.database.repositories.live_monitor import LiveMonitorRepository
 from trading_bot.application.bot_reporting import AdminReportReadUnitOfWork
 from trading_bot.application.outbox import UnitOfWork
 from trading_bot.auth.bot_policy import BotPermission
@@ -119,25 +115,24 @@ class LiveMonitorService:
                 allowed.append(bot_id)
             repository = self._repository(unit.session)
             now = self._clock()
-            event_kwargs: dict[str, Any] = {
-                "workspace_id": principal.workspace_id,
-                "bot_ids": allowed,
-                "since": since.query_floor() if since else None,
-            }
-            if "cursor" in inspect.signature(repository.events).parameters:
-                event_kwargs["cursor"] = since
-            rows = await repository.events(**event_kwargs)
+            rows, cursor, has_more = await repository.events(
+                workspace_id=principal.workspace_id,
+                bot_ids=allowed,
+                since=since,
+            )
             state = (
                 await self._state(repository, principal, allowed, runtime, now)
                 if include_state
                 else None
             )
-            db_now = state.pop("_db_now") if state else await repository.database_now()
         events = build_live_events(rows)
         return {
             "bot_ids": [str(bot_id) for bot_id in allowed],
             "events": events,
-            "cursor": _next_cursor(rows, since, db_now),
+            "cursor": cursor.encode(),
+            "cursor_at": cursor.recorded_at.isoformat(),
+            "initial": since is None or (bool(since.sources) and since.scope != cursor.scope),
+            "has_more": has_more,
             "state": state,
         }
 
@@ -276,7 +271,6 @@ class LiveMonitorService:
             ),
         )
         return {
-            "_db_now": db_now,
             "observed_at": now.isoformat(),
             "workspace": {"kill_state": workspace_kill},
             "bots": bots,
@@ -288,46 +282,3 @@ class LiveMonitorService:
 
 def _text(value: Decimal | None) -> str | None:
     return format(value.normalize(), "f") if value is not None else None
-
-
-def _next_cursor(
-    rows: Sequence[Mapping[str, Any]], since: LiveCursor | None, db_now: datetime
-) -> str:
-    """Con trỏ kế tiếp: thời điểm ghi lớn nhất đã đọc; nguồn chạm LIMIT giữ điểm nối.
-
-    Nếu nguồn chạm ``EVENT_SOURCE_LIMIT`` có nhiều bản ghi trùng mốc ``created_at`` cuối cùng,
-    lưu thêm ``(source, at, last_id)`` để đọc nốt mà không chặn tiến độ các nguồn khác.
-    """
-    latest: datetime | None = None
-    cap: datetime | None = None
-    source_ties: list[tuple[str, datetime, str]] = []
-    by_source: dict[str, list[tuple[datetime, str]]] = {}
-    for row in rows:
-        recorded = row.get("recorded_at")
-        if not isinstance(recorded, datetime):
-            continue
-        source = str(row.get("source"))
-        row_id = str(row.get("id") or "")
-        by_source.setdefault(source, []).append((recorded, row_id))
-        latest = recorded if latest is None or recorded > latest else latest
-    if since is not None:
-        for source, items in by_source.items():
-            if len(items) >= EVENT_SOURCE_LIMIT:
-                last_at, last_id = max(items, key=lambda item: (item[0], item[1]))
-                tied_at_last = sum(1 for item_at, _ in items if item_at == last_at)
-                if tied_at_last > 1 and last_id:
-                    source_ties.append((source, last_at, last_id))
-                else:
-                    cap = last_at if cap is None or last_at < cap else cap
-    if latest is None:
-        if since is not None and since.source_ties:
-            return LiveCursor(since.recorded_at).encode()
-        return (since or LiveCursor(db_now)).encode()
-    if since is None:
-        # Lượt đầu chỉ lấy N hàng gần nhất mỗi nguồn; từ đây trở đi đọc theo giờ DB hiện tại.
-        latest = max(latest, db_now)
-    if cap is not None and cap < latest:
-        latest = cap
-    if since is not None and latest < since.recorded_at:
-        latest = since.recorded_at
-    return LiveCursor(latest, tuple(sorted(source_ties))).encode()

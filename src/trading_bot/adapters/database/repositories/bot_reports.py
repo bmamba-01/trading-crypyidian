@@ -225,7 +225,7 @@ _MARK_PRICE_LOAD = (
 class ReportChartBot:
     """Thông tin bot tối thiểu cho bộ chọn biểu đồ."""
 
-    bot_id: UUID
+    id: UUID
     name: str
     status: str
 
@@ -255,11 +255,20 @@ class BotReportRepository:
         )
         return [_bot(row) for row in rows.all()]
 
-    async def list_chart_bots(self, *, workspace_id: UUID) -> list[ReportChartBot]:
-        """Trả các bot mà RLS của role đọc báo cáo cho phép xem."""
+    async def list_chart_bot_ids(self, *, workspace_id: UUID) -> list[UUID]:
+        """Lấy mã bot đã qua RLS của role đọc báo cáo."""
+        rows = await self._session.scalars(
+            select(BotInstance.id).where(BotInstance.workspace_id == workspace_id)
+        )
+        return list(rows)
+
+    async def list_chart_bots(
+        self, *, workspace_id: UUID, bot_ids: Sequence[UUID]
+    ) -> list[ReportChartBot]:
+        """Đọc trạng thái qua phiên admin, giới hạn trong mã bot đã qua quyền báo cáo."""
         rows = await self._session.execute(
             select(BotInstance.id, BotInstance.name, BotInstance.status)
-            .where(BotInstance.workspace_id == workspace_id)
+            .where(BotInstance.workspace_id == workspace_id, BotInstance.id.in_(bot_ids))
             .order_by(BotInstance.name, BotInstance.id)
         )
         return [ReportChartBot(bot_id, name, status) for bot_id, name, status in rows]

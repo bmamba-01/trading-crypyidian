@@ -452,19 +452,16 @@
     </form>
     {% endif %}
 
-    {% if can_pause %}
-    <form method="post" action="/admin/bots/{{ bot.id }}/pause" class="bot-action-form">
+    {% if can_pause_bot %}<form method="post" action="/admin/bots/{{ bot.id }}/pause" class="bot-action-form" data-bot-runtime-control="pause" {% if bot.entry_state != "ENABLED" %}hidden{% endif %}>
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <label for="pause-reason">Lý do tạm dừng</label>
       <div class="bot-action-row">
         <input id="pause-reason" name="reason" maxlength="500" required placeholder="Nhập lý do tạm dừng bot..." autocomplete="off">
         <button type="submit" class="btn btn-warning">{{ ico("pause") }}Tạm dừng bot</button>
       </div>
-    </form>
-    {% endif %}
+    </form>{% endif %}
 
-    {% if can_resume %}
-    <form method="post" action="/admin/bots/{{ bot.id }}/resume" class="bot-action-form">
+    {% if can_resume_bot %}<form method="post" action="/admin/bots/{{ bot.id }}/resume" class="bot-action-form" data-bot-runtime-control="resume" {% if bot.entry_state != "PAUSED" %}hidden{% endif %}>
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <input type="hidden" name="expected_revision" value="{{ bot.control_revision }}">
       <label for="resume-reason">Lý do tiếp tục</label>
@@ -472,8 +469,7 @@
         <input id="resume-reason" name="reason" maxlength="500" required placeholder="Nhập lý do tiếp tục vận hành..." autocomplete="off">
         <button type="submit" class="btn btn-success">{{ ico("play") }}Tiếp tục bot</button>
       </div>
-    </form>
-    {% endif %}
+    </form>{% endif %}
 
     {% if is_owner %}
     <form method="post" action="/admin/bots/{{ bot.id }}/disable" class="bot-action-form bot-action-form--danger">

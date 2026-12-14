@@ -253,6 +253,10 @@ class PrincipalBotOperations:
     async def bot_status(self, bot_id: UUID) -> BotRuntimeStatus:
         return await self._read(self._bot_status(bot_id))
 
+    async def bot_control_permissions(self, bot_id: UUID) -> frozenset[BotPermission]:
+        """Trả quyền pause/resume hiệu lực cho bot sau khi kiểm tra grant và phạm vi đọc."""
+        return await self._read(self._bot_control_permissions(bot_id))
+
     async def workspace_status(self) -> WorkspaceRuntimeStatus:
         return await self._read(self._workspace_status())
 
@@ -276,6 +280,22 @@ class PrincipalBotOperations:
             runtime = await repository.bot_runtime(self._principal.workspace_id, bot_id)
             workspace = await repository.workspace_control(self._principal.workspace_id)
             return _status(row, runtime, workspace)
+
+    async def _bot_control_permissions(self, bot_id: UUID) -> frozenset[BotPermission]:
+        async with self._uow(bot_id) as uow:
+            repository = self._service._operations_repository_factory(uow.session)
+            row = await repository.get_bot(self._principal.workspace_id, bot_id)
+            if row is None or not await self._can_read(uow, bot_id):
+                raise BotRuntimeControlError("BOT_NOT_FOUND")
+            grants = self._service._grant_repository_factory(uow.session)
+            allowed: set[BotPermission] = set()
+            for permission in (BotPermission.RUNTIME_PAUSE, BotPermission.RUNTIME_RESUME):
+                try:
+                    await grants.require(self._principal, bot_id=bot_id, permission=permission)
+                except PermissionError:
+                    continue
+                allowed.add(permission)
+            return frozenset(allowed)
 
     async def _workspace_status(self) -> WorkspaceRuntimeStatus:
         bots = await self._list_bots()

@@ -99,13 +99,13 @@ class OperationsStub:
         return object()
 
 
-def _client() -> TestClient:
+def _client(roles: frozenset[Role] = frozenset({Role.OWNER})) -> TestClient:
     app = create_app(AppSettings(app_env="test"))
     principal = Principal(
         workspace_id=WORKSPACE,
         membership_id=UUID("a93c4b18-f76c-4cfb-9bad-9e0aee5ccadc"),
         user_id=UUID("d33fa90f-697d-43bd-8b8f-0a89f3e97f57"),
-        roles=frozenset({Role.OWNER}),
+        roles=roles,
         mfa_verified_at=datetime.now(UTC),
     )
     app.dependency_overrides[current_identity] = lambda: AuthIdentity(
@@ -1325,3 +1325,26 @@ def test_dashboard_snapshot_omits_capital_when_seed_is_missing_or_denied() -> No
 
     assert _snapshot_with_seed(missing)["account"] is None
     assert _snapshot_with_seed(denied)["account"] is None
+
+
+def test_admin_navigation_hides_owner_only_pages_for_strategy_admin() -> None:
+    client = _client(frozenset({Role.STRATEGY_ADMIN}))
+    client.app.state.auth_service = AuthServiceStub()
+
+    page = client.get("/admin")
+
+    assert page.status_code == 200
+    assert 'href="/admin/flatten"' not in page.text
+    assert 'href="/admin/backtests"' not in page.text
+    assert 'href="/admin/settings"' in page.text
+
+
+def test_bot_runtime_actions_follow_effective_bot_permission() -> None:
+    client = _client(frozenset({Role.STRATEGY_ADMIN}))
+    client.app.state.auth_service = AuthServiceStub()
+
+    page = client.get(f"/admin/bots/{BOT_ID}")
+
+    assert page.status_code == 200
+    assert f'action="/admin/bots/{BOT_ID}/pause"' not in page.text
+    assert f'action="/admin/bots/{BOT_ID}/resume"' not in page.text

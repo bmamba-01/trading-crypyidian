@@ -1526,3 +1526,107 @@ def test_admin_dashboard_live_snapshot_selection_polling_and_stale(
         assert external_requests == []
     finally:
         harness.down()
+
+
+CHART_DEFAULT_PROBE = """
+def chart_default_prepare():
+    workspace = _ws("main")
+    with _connect() as connection, connection.transaction():
+        # Bot tắt và bot chưa có vị thế đứng trước bot đang giữ vị thế theo tên.
+        for key, name in (("c", "Chart A"), ("b", "Chart B"), ("a", "Chart C")):
+            connection.execute(
+                "UPDATE bot_instance SET name=%s WHERE workspace_id=%s AND id=%s",
+                (name, workspace["workspace"], workspace["bots"][key]),
+            )
+        connection.execute(
+            "UPDATE bot_grant SET revoked_at = clock_timestamp() "
+            "WHERE workspace_id=%s AND membership_id=%s AND permission='bot:read'",
+            (workspace["workspace"], workspace["members"]["analyst_reviewer"]),
+        )
+    return mb07b_ui_report_grant()
+PHASES["chart_default_prepare"] = chart_default_prepare
+"""
+
+
+def test_admin_market_chart_defaults_with_report_grants_and_paper_positions(
+    browser_page: Page,
+) -> None:
+    harness = AdminWebHarness()
+    harness.probe_code = harness.probe_code.replace(
+        "\n_main()\n", DASHBOARD_LIVE_PROBE + CHART_DEFAULT_PROBE + "\n_main()\n"
+    )
+    try:
+        harness.start("admin-web")
+        base_url = f"http://127.0.0.1:{harness.environment['TRADING_BOT_WEB_PORT']}"
+        browser_page.route(
+            "**/*",
+            lambda route: (
+                route.continue_() if route.request.url.startswith(base_url + "/") else route.abort()
+            ),
+        )
+        harness.state = harness.probe(
+            "seed", "migrator", variants={"main": "1", "other": "1"}, fresh_mark_only=True
+        )
+        harness.probe("genesis")
+        harness.probe("dashboard_live_seed")
+        harness.probe("chart_default_prepare", "migrator")
+        sessions = harness.probe("mb07a_auth_seed", "migrator")["mb07a_sessions"]
+        bot_ids = harness.state["workspaces"]["main"]["bots"]
+        chart_url = f"{base_url}/admin/chart"
+        picker = browser_page.locator("#mc-bot")
+        canvas = browser_page.locator("#market-chart")
+
+        def use_session(role: str) -> None:
+            session = sessions[role]
+            browser_page.context.clear_cookies()
+            browser_page.context.add_cookies(
+                [
+                    {
+                        "name": session_cookie_name(AppSettings(app_env="local")),
+                        "value": f"{session['workspace']}:{session['token']}",
+                        "url": base_url,
+                        "httpOnly": True,
+                        "sameSite": "Strict",
+                    }
+                ]
+            )
+
+        def open_chart(query: str = "") -> None:
+            response = browser_page.goto(f"{chart_url}{query}")
+            assert response is not None
+            assert response.status == 200, harness.compose(
+                "logs", "--no-color", "--tail", "80", "admin-web"
+            ).stdout
+
+        use_session("owner")
+        open_chart("?timeframe=1m")
+        expect(picker).to_have_value(bot_ids["a"])
+        expect(canvas).to_have_attribute("data-symbol", "BTCUSDT")
+        expect(canvas).to_have_attribute("data-timeframe", "1m")
+
+        open_chart()
+        expect(picker).to_have_value(bot_ids["b"])
+
+        open_chart(f"?bot_id={bot_ids['c']}&symbol=BTCUSDT&timeframe=1m")
+        expect(picker).to_have_value(bot_ids["c"])
+
+        use_session("analyst_reviewer")
+        open_chart("?timeframe=1m")
+        expect(picker).to_have_value(bot_ids["a"])
+        expect(picker.locator("option")).to_have_count(1)
+        denied = browser_page.request.get(
+            f"{chart_url}?bot_id={bot_ids['b']}", headers={"Accept": "application/json"}
+        )
+        other_bot = harness.state["workspaces"]["other"]["bots"]["a"]
+        unknown = browser_page.request.get(
+            f"{chart_url}?bot_id={other_bot}", headers={"Accept": "application/json"}
+        )
+        assert denied.status == unknown.status == 404
+        assert denied.json() == unknown.json()
+
+        use_session("operator")
+        open_chart()
+        expect(picker).to_have_count(0)
+        expect(canvas).to_have_count(0)
+    finally:
+        harness.down()

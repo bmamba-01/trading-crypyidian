@@ -8,6 +8,7 @@ không gọi ra ngoài và không tràn ngang ở màn hình hẹp.
 import re
 import time
 from pathlib import Path
+from uuid import UUID
 
 import pytest
 from playwright.sync_api import Page, expect
@@ -70,6 +71,40 @@ def live_monitor_telemetry():
             )
     return {}
 PHASES["live_monitor_telemetry"] = live_monitor_telemetry
+
+
+def live_monitor_cursor_burst():
+    workspace = UUID(_ws("main")["workspace"])
+    intent = UUID(STATE["live_submitted"]["intent_id"])
+    with _connect() as connection, connection.transaction():
+        at = STATE.get("cursor_burst_at")
+        if at is None:
+            at = connection.execute("SELECT clock_timestamp()").fetchone()[0].isoformat()
+        numbers = [1] if STATE.get("cursor_burst_late") else range(2, 223)
+        with connection.cursor() as cursor:
+            cursor.executemany(
+                "INSERT INTO outbox_event (id, workspace_id, event_type, aggregate_type, "
+                "aggregate_id, occurred_at, available_at, created_at, correlation_id, "
+                "idempotency_key, schema_version, payload, status, attempts) "
+                "VALUES (%s, %s, 'paper.order_intent.expired', 'order_intent', %s, %s, %s, "
+                "%s, %s, %s, 1, '{}'::jsonb, 'DELIVERED', 0)",
+                [(UUID(int=n), workspace, intent, at, at, at, uuid4(), f"cursor-test-{n}")
+                 for n in numbers],
+            )
+        if STATE.get("cursor_burst_late"):
+            # Hàng mới ở nguồn thưa cũng mang thời điểm trước mốc đọc của nguồn đó.
+            result = connection.execute(
+                "INSERT INTO position_event (id, workspace_id, bot_id, account_id, mode, "
+                "intent_id, event_key, event_type, quantity, occurred_at, payload, lineage, "
+                "created_at) SELECT %s, workspace_id, bot_id, account_id, mode, intent_id, "
+                "'cursor-test-delayed-close', event_type, quantity, occurred_at, payload, "
+                "lineage, %s FROM position_event WHERE workspace_id = %s AND intent_id = %s "
+                "AND event_type = 'CLOSED'",
+                (UUID(int=700), at, workspace, intent),
+            )
+            assert result.rowcount == 1
+    return {"cursor_burst_at": at}
+PHASES["live_monitor_cursor_burst"] = live_monitor_cursor_burst
 """
 
 
@@ -339,5 +374,103 @@ def test_live_monitor_streams_paper_events_scoped_and_responsive(
         expect(feed.locator('[data-kind="POSITION_CLOSED"]')).to_have_count(2)
         expect(browser_page.locator("[data-live-pos-count]")).to_have_text("0")
         assert external_requests == []
+    finally:
+        harness.down()
+
+
+def test_live_cursor_drains_ties_and_recovers_late_events_through_poll(
+    browser_page: Page,
+) -> None:
+    harness = AdminWebHarness()
+    harness.probe_code = harness.probe_code.replace(
+        "\n_main()\n", LIVE_MONITOR_PROBE + "\n_main()\n"
+    )
+    try:
+        harness.start("admin-web")
+        base_url = f"http://127.0.0.1:{harness.environment['TRADING_BOT_WEB_PORT']}"
+        harness.state = harness.probe(
+            "seed", "migrator", variants={"main": "1", "other": "1"}, fresh_mark_only=True
+        )
+        harness.probe("genesis")
+        harness.state |= harness.probe("live_monitor_seed")
+        harness.state |= harness.probe("mb07a_auth_seed", "migrator")
+        bot = harness.state["workspaces"]["main"]["bots"]["a"]
+        _session_cookie(browser_page, base_url, harness.state["mb07a_sessions"]["owner"])
+        snapshot_url = f"{base_url}/admin/api/live/snapshot?bot={bot}"
+        connection = browser_page.locator("[data-live-connection]")
+        expired = browser_page.locator('[data-live-feed] [data-kind="ORDER_EXPIRED"]')
+        browser_page.add_init_script("""window.EventSource = class extends EventSource {
+            constructor(...args) { super(...args); window.liveTestSource = this; }
+        };""")
+        with browser_page.expect_request("**/admin/api/live/stream*") as opening:
+            browser_page.goto(f"{base_url}/admin/live?bot={bot}", wait_until="domcontentloaded")
+        assert "background=1" in opening.value.url
+        expect(connection).to_have_attribute("data-state", "sse", timeout=15_000)
+        expect(browser_page.locator("[data-live-monitor]")).to_have_attribute(
+            "data-state-at", re.compile(r"^20"), timeout=15_000
+        )
+        initial = browser_page.request.get(snapshot_url)
+        assert initial.ok, initial.text()
+        harness.state |= harness.probe("live_monitor_cursor_burst", "migrator")
+        harness.probe("live_monitor_close")
+        page_one = browser_page.request.get(
+            snapshot_url, params={"since": initial.json()["cursor"]}
+        )
+        assert page_one.ok, page_one.text()
+        first = page_one.json()
+        first_burst = [event["id"] for event in first["events"] if event["kind"] == "ORDER_EXPIRED"]
+        assert first_burst == [f"expired:{UUID(int=n)}" for n in range(2, 202)]
+        assert any(event["kind"] == "POSITION_CLOSED" for event in first["events"])
+
+        # Kiểm tra đường kết nối lại SSE với since cũ và con trỏ mới trong Last-Event-ID.
+        resumed = browser_page.evaluate(
+            r"""async ({bot, since, lastId}) => {
+                const url = '/admin/api/live/stream?' + new URLSearchParams({bot, since});
+                const response = await fetch(url, {headers: {'Last-Event-ID': lastId}});
+                if (!response.ok) return {status: response.status};
+                const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+                let buffer = '';
+                try {
+                    while (true) {
+                        const {value, done} = await reader.read();
+                        if (done) return {status: response.status};
+                        buffer += value;
+                        const blocks = buffer.replaceAll('\r', '').split('\n\n');
+                        for (const block of blocks.slice(0, -1)) {
+                            const lines = block.split('\n');
+                            if (lines.includes('event: events')) {
+                                return JSON.parse(lines.find(line => line.startsWith('data: '))
+                                                       .slice(6));
+                            }
+                        }
+                    }
+                } finally { await reader.cancel(); }
+            }""",
+            {"bot": bot, "since": initial.json()["cursor"], "lastId": first["cursor"]},
+        )
+        assert [event["id"] for event in resumed.get("events", []) if not event["rechecked"]] == [
+            f"expired:{UUID(int=n)}" for n in range(202, 223)
+        ]
+        expect(expired).to_have_count(221, timeout=15_000)
+        closed = browser_page.locator('[data-live-feed] [data-kind="POSITION_CLOSED"]')
+        expect(closed).to_have_count(1)
+
+        # Ép rời SSE đang hoạt động để poll tiếp tục từ con trỏ cuối, rồi ghi hàng đến trễ.
+        browser_page.route("**/admin/api/live/stream*", lambda route: route.abort())
+        with browser_page.expect_request("**/admin/api/live/snapshot*") as fallback:
+            browser_page.evaluate("""() => {
+                const active = window.liveTestSource;
+                for (let i = 0; i < 3; i++) active.dispatchEvent(new Event('error'));
+            }""")
+        assert fallback.value.headers["x-crypidian-background"] == "1"
+        expect(connection).to_have_attribute("data-state", "poll", timeout=15_000)
+        harness.probe("live_monitor_cursor_burst", "migrator", cursor_burst_late=True)
+        delayed_close = browser_page.locator(f'[data-event-id="position:{UUID(int=700)}"]')
+        expect(delayed_close).to_have_class(
+            "live-mon__event live-mon__event--alert is-new", timeout=int(MAX_UPDATE_SECONDS * 1000)
+        )
+        expect(expired).to_have_count(222, timeout=45_000)
+        ids = expired.evaluate_all("nodes => nodes.map(node => node.dataset.eventId)")
+        assert ids == [f"expired:{UUID(int=n)}" for n in range(222, 0, -1)]
     finally:
         harness.down()

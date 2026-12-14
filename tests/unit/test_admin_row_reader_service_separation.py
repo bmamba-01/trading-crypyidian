@@ -21,6 +21,7 @@ from trading_bot.application.bot_reporting import (
 from trading_bot.application.live_monitor import LiveMonitorService
 from trading_bot.auth.bot_policy import BotPermission
 from trading_bot.auth.policy import Principal, Role
+from trading_bot.domain.monitoring.live_monitor import LiveCursor
 
 WORKSPACE = UUID("10000000-0000-4000-8000-000000000001")
 MEMBERSHIP = UUID("10000000-0000-4000-8000-000000000002")
@@ -73,11 +74,8 @@ class RecordingLiveRepository:
     def __init__(self, session: str) -> None:
         self.sessions.append(session)
 
-    async def events(self, **kwargs: Any) -> list[dict[str, Any]]:
-        return []
-
-    async def database_now(self) -> datetime:
-        return NOW
+    async def events(self, **kwargs: Any) -> tuple[list[dict[str, Any]], LiveCursor, bool]:
+        return [], LiveCursor(NOW), False
 
 
 class ProposalResult:

@@ -1604,7 +1604,10 @@
     });
     const url = `/admin/api/chart?${params.toString()}`;
     try {
-      const response = await fetch(url, { credentials: "same-origin", headers: { Accept: "application/json" } });
+      const response = await fetch(url, {
+        credentials: "same-origin",
+        headers: { Accept: "application/json", "X-Crypidian-Background": "1" },
+      });
       if ([401, 403, 404].includes(response.status)) {
         stopped = true;
         return;

@@ -4,16 +4,16 @@
 (() => {
   const toast = (options) => window.crypidianToast?.show(options);
 
-  // Phạm vi "toàn không gian làm việc" không dùng bot: ẩn và vô hiệu hóa ô chọn bot để tránh gửi bot_id thừa.
+  // Ẩn và vô hiệu hóa ô bot để biểu mẫu tổng hợp không gửi bot_id.
   const scope = document.getElementById("scope");
   const botWrap = document.getElementById("bot-select-wrap");
   const botSelect = document.getElementById("bot_id");
-  const syncScope = () => {
-    const isWorkspace = scope?.value === "workspace";
-    if (scope && botWrap) botWrap.hidden = isWorkspace;
-    if (scope && botSelect) botSelect.disabled = isWorkspace;
-  };
-  if (scope) {
+  if (scope && botWrap && botSelect) {
+    const syncScope = () => {
+      const isWorkspace = scope.value === "workspace";
+      botWrap.hidden = isWorkspace;
+      botSelect.disabled = isWorkspace;
+    };
     scope.addEventListener("change", syncScope);
     syncScope();
   }

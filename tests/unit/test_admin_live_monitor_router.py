@@ -15,7 +15,15 @@ from trading_bot.app import create_app
 from trading_bot.auth.policy import Principal, Role
 from trading_bot.auth.router import current_identity
 from trading_bot.auth.service import AuthenticationFailure, AuthIdentity
+from trading_bot.auth.session_activity import session_activity_enabled
 from trading_bot.config.settings import AppSettings
+from trading_bot.domain.monitoring.live_monitor import (
+    LIVE_CURSOR_MAX_LENGTH,
+    LIVE_EVENT_SOURCES,
+    LiveCursor,
+    LiveEventKey,
+    LiveSourceCursor,
+)
 
 WORKSPACE = UUID("9b2299f1-a58e-45c7-b0ad-83feb0862510")
 MEMBERSHIP = UUID("a93c4b18-f76c-4cfb-9bad-9e0aee5ccadc")
@@ -51,6 +59,8 @@ class FakeLiveService:
             "bot_ids": [str(bot_id) for bot_id in kwargs["bot_ids"]],
             "events": [event],
             "cursor": CURSOR,
+            "cursor_at": CURSOR,
+            "initial": kwargs["since"] is None,
             "state": {"observed_at": CURSOR, "positions": []} if kwargs["include_state"] else None,
         }
 
@@ -58,8 +68,10 @@ class FakeLiveService:
 class FakeAuth:
     def __init__(self, fail: bool = False) -> None:
         self.fail = fail
+        self.activity: list[bool] = []
 
     async def authenticate(self, cookie_value: str | None) -> AuthIdentity:
+        self.activity.append(session_activity_enabled())
         if self.fail:
             raise AuthenticationFailure(401, "Phiên hết hạn.")
         return _identity()
@@ -170,7 +182,7 @@ def test_stream_sends_events_with_cursor_id_state_and_rotates() -> None:
     assert events
     assert events[0]["id"] == CURSOR
     first = json.loads(events[0]["data"])
-    assert first["initial"] is True
+    assert first["initial"] is False
     assert first["events"][0]["kind"] == "ORDER_ACCEPTED"
     assert any(message.get("event") == "state" for message in messages)
     assert messages[-1].get("event") == "rotate"
@@ -191,6 +203,40 @@ def test_stream_closes_with_auth_event_when_session_expires(
     response = client.get(f"/admin/api/live/stream?bot={BOT_ON}")
     messages = _sse_messages(response.text)
     assert messages[-1].get("event") == "auth"
+
+
+@pytest.mark.usefixtures("fast_stream")
+def test_both_transports_accept_cursor_with_all_source_keys() -> None:
+    client, live = _client()
+    at = datetime(2026, 11, 17, 12, 0, 0, 999999, tzinfo=UTC)
+    cursor = LiveCursor.from_sources(
+        bytes(range(16)),
+        tuple(
+            LiveSourceCursor(
+                LiveEventKey(at, UUID(int=2 * n + 1)), LiveEventKey(at, UUID(int=2 * n))
+            )
+            for n in range(len(LIVE_EVENT_SOURCES))
+        ),
+    )
+    token = cursor.encode()
+    assert 64 < len(token) <= LIVE_CURSOR_MAX_LENGTH
+    snapshot = client.get("/admin/api/live/snapshot", params={"since": token})
+    assert snapshot.status_code == 200
+    assert live.calls[0]["since"] == cursor
+    response = client.get(
+        "/admin/api/live/stream", params={"since": CURSOR}, headers={"Last-Event-ID": token}
+    )
+    assert response.status_code == 200
+    assert live.calls[1]["since"] == cursor
+    assert client.get("/admin/api/live/snapshot", params={"since": "x" * 513}).status_code == 422
+
+
+def test_stream_rejects_oversized_cursor_without_using_membership_slot() -> None:
+    client, _live = _client()
+    response = client.get("/admin/api/live/stream", headers={"Last-Event-ID": "x" * 513})
+    assert response.status_code == 422
+    slots = getattr(client.app.state, "live_stream_slots", {})  # type: ignore[attr-defined]
+    assert not slots.get(str(MEMBERSHIP))
 
 
 def test_stream_limit_per_membership_returns_429() -> None:

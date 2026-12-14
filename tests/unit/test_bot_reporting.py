@@ -12,7 +12,10 @@ from uuid import UUID, uuid4
 import pytest
 
 from trading_bot.adapters.database.repositories.bot_grants import BotGrantRepository
-from trading_bot.adapters.database.repositories.bot_reports import BotReportRepository
+from trading_bot.adapters.database.repositories.bot_reports import (
+    BotReportRepository,
+    ReportChartBot,
+)
 from trading_bot.application import bot_reporting
 from trading_bot.application.bot_reporting import (
     BotReportError,
@@ -1378,6 +1381,30 @@ async def test_market_chart_data_requires_report_read_on_existing_bot(
             await call
         assert caught.value.status_code == 404
     assert not any(c.startswith("market") for c in STORE.calls)
+
+
+@pytest.mark.asyncio
+async def test_market_chart_scope_propagates_position_query_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def list_bot_ids(self: FakeRepository, *, workspace_id: UUID) -> list[UUID]:
+        return [BOT_A]
+
+    async def list_bots(
+        self: FakeRepository, *, workspace_id: UUID, bot_ids: list[UUID]
+    ) -> list[ReportChartBot]:
+        return [ReportChartBot(BOT_A, "PAPER A", "ENABLED")]
+
+    async def list_open_symbols(self: FakeRepository, **kwargs: Any) -> dict[UUID, list[str]]:
+        raise ConnectionError("Vị thế tạm thời không đọc được")
+
+    monkeypatch.setattr(FakeRepository, "list_chart_bot_ids", list_bot_ids, raising=False)
+    monkeypatch.setattr(FakeRepository, "list_chart_bots", list_bots, raising=False)
+    monkeypatch.setattr(
+        FakeRepository, "list_open_position_symbols", list_open_symbols, raising=False
+    )
+    with pytest.raises(ConnectionError, match="Vị thế tạm thời không đọc được"):
+        await service().get_market_chart_scope(OWNER, bot_id=None, symbol=None, timeframe="5m")
 
 
 @pytest.mark.asyncio

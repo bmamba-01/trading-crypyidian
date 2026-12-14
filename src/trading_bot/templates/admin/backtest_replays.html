@@ -1,7 +1,7 @@
 {% extends "admin/base.html" %}
 {% block title %}Kiểm thử dữ liệu lịch sử (Backtest) — Crypidian{% endblock %}
 {% block head_extra %}
-  {% if active_jobs %}<meta http-equiv="refresh" content="15">{% endif %}
+  {% if active_jobs %}{% set background_refresh_url = request.url.include_query_params(background="1") %}<meta http-equiv="refresh" content="15; url={{ background_refresh_url.path }}?{{ background_refresh_url.query }}">{% endif %}
   <link rel="stylesheet" href="/static/pages/backtests.css">
   <script src="/static/backtest-replay-form.js" defer></script>
 {% endblock %}

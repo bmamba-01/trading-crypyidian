@@ -12,11 +12,13 @@ from fastapi import FastAPI
 from fastapi.templating import Jinja2Templates
 from fastapi.testclient import TestClient
 
+from trading_bot.adapters.database.repositories.bot_reports import ReportChartBot
 from trading_bot.admin.backtest_replay_router import router as backtest_replay_router
 from trading_bot.admin.learning_model_registry_page_router import (
     router as learning_model_registry_page_router,
 )
 from trading_bot.admin.web_router import router as web_router
+from trading_bot.application.bot_reporting import MarketChartScope
 from trading_bot.auth.cookies import SESSION_COOKIE_BASE_NAME
 from trading_bot.auth.policy import MfaMethod, Principal, Role
 from trading_bot.auth.service import AuthIdentity
@@ -127,7 +129,9 @@ def _build_client() -> TestClient:
             "report_hash": "b" * 64,
         }
     )
-    report_service.list_market_series.return_value = {"BTCUSDT": ["1h"]}
+    report_service.get_market_chart_scope.return_value = MarketChartScope(
+        [ReportChartBot(BOT_ID, "Bot thử", "ENABLED")], {"BTCUSDT": ["1h"]}, {}
+    )
     report_service.get_market_bars.return_value = []
     report_service.get_latest_signal.return_value = None
     report_service.get_market_overview.return_value = None

@@ -207,7 +207,7 @@ class _Reporting:
     ) -> MarketChartScope:
         if self.error is not None:
             raise self.error
-        if bot_id is not None and bot_id not in {bot.bot_id for bot in self.bots}:
+        if bot_id is not None and bot_id not in {bot.id for bot in self.bots}:
             raise BotReportError(404, "REPORT_NOT_FOUND", NOT_FOUND_MESSAGE)
         positions = {
             bot: [

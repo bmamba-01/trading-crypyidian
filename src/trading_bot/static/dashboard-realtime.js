@@ -152,7 +152,8 @@
     fetch(url, {
       method: 'GET',
       headers: {
-        'Accept': 'application/json'
+        'Accept': 'application/json',
+        'X-Crypidian-Background': '1'
       },
       cache: 'no-store'
     })

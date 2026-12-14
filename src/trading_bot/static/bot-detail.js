@@ -54,6 +54,10 @@
     setText("bot-entry-state", label(bot.entry_state));
     setText("bot-entry-allowed", bot.entry_allowed ? "Có" : "Không");
     setText("bot-control-revision", String(bot.control_revision));
+    document.querySelectorAll("[data-bot-runtime-control]").forEach((form) => {
+      const expected = form.dataset.botRuntimeControl === "pause" ? "ENABLED" : "PAUSED";
+      form.hidden = bot.entry_state !== expected;
+    });
     if (Number(bot.control_revision) !== Number(pageConfig.control_revision)) {
       markStale(`Trạng thái điều khiển đã đổi (phiên bản ${bot.control_revision}). Tải lại trang trước khi gửi thao tác.`);
     }
@@ -87,7 +91,10 @@
       const url = currentFp
         ? `/admin/api/bots/${encodeURIComponent(botId)}/realtime?fp=${encodeURIComponent(currentFp)}`
         : `/admin/api/bots/${encodeURIComponent(botId)}/realtime`;
-      const res = await fetch(url, { credentials: "same-origin", headers: { Accept: "application/json" } });
+      const res = await fetch(url, {
+        credentials: "same-origin",
+        headers: { Accept: "application/json", "X-Crypidian-Background": "1" },
+      });
       if (res.status === 401) {
         stopWithMessage("Phiên đăng nhập đã hết hạn; tải lại trang để đăng nhập.");
         return;

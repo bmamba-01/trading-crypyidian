@@ -449,6 +449,7 @@
     try {
       const response = await fetch(`/admin/dashboard/bots/${encodeURIComponent(botId)}/snapshot`, {
         credentials: "same-origin", cache: "no-store", signal: request.signal,
+        headers: { "X-Crypidian-Background": "1" },
       });
       if (token !== generation || document.hidden || disposed) return;
       if ([401, 403, 404].includes(response.status)) {

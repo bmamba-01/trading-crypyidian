@@ -1054,8 +1054,16 @@ class BotReportingService:
             snapshot_read_only=True,
         ) as unit:
             repository = self._repository(unit.session)
-            bots = await repository.list_chart_bots(workspace_id=workspace_id)
-            if bot_id is not None and not any(bot.bot_id == bot_id for bot in bots):
+            visible_ids = await repository.list_chart_bot_ids(workspace_id=workspace_id)
+            if bot_id is not None and bot_id not in visible_ids:
+                raise _not_found()
+            if not visible_ids:
+                return MarketChartScope([], {}, {})
+            # Role đọc báo cáo không có cột status; phiên admin chỉ đọc các mã đã qua RLS.
+            bots = await self._repository(unit.authorization_session).list_chart_bots(
+                workspace_id=workspace_id, bot_ids=visible_ids
+            )
+            if bot_id is not None and not any(bot.id == bot_id for bot in bots):
                 raise _not_found()
             if not bots:
                 return MarketChartScope([], {}, {})
@@ -1069,7 +1077,7 @@ class BotReportingService:
             if symbols and (bot_id is None or symbol is None):
                 open_symbols = await repository.list_open_position_symbols(
                     workspace_id=workspace_id,
-                    bot_ids=[bot_id] if bot_id is not None else [bot.bot_id for bot in bots],
+                    bot_ids=[bot_id] if bot_id is not None else [bot.id for bot in bots],
                     symbols=symbols,
                 )
             return MarketChartScope(bots, series, open_symbols)

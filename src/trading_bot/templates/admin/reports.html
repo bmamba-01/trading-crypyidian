@@ -99,6 +99,12 @@
 {%- endmacro -%}
 {%- macro missing() -%}<span class="value-muted">Ledger chưa lưu</span>{%- endmacro -%}
 
+{% macro report_inputs(params) %}
+  {% for name, value in params.items() %}
+  <input type="hidden" name="{{ name }}" value="{{ value }}">
+  {% endfor %}
+{% endmacro %}
+
 <div class="report-page">
 <!-- Bộ lọc: một hàng trên màn hình rộng, tự xuống dòng trên màn hình hẹp. -->
 <section class="report-filter glass-card" aria-label="Bộ lọc báo cáo">
@@ -133,14 +139,16 @@
         {% if report %}
         <a
           class="btn btn-secondary report-export"
-          href="{{ export_csv_url }}"
+          href="{{ export_url }}"
           data-testid="export-reports-csv"
         >{{ ico("download") }} Xuất CSV</a>
         {% endif %}
       </div>
     </div>
-    {% set f = filters | default({}) %}
-    <details class="report-advanced-filters"{% if f.symbol or f.side or f.timeframe or f.strategy or f.session_name or f.weekday is not none or compare_start or compare_end %} open{% endif %}>
+    {% set f = filters %}
+    {% if f.session_name is not none %}<input type="hidden" name="session_name" value="{{ f.session_name }}">{% endif %}
+    {% if f.weekday is not none %}<input type="hidden" name="weekday" value="{{ f.weekday }}">{% endif %}
+    <details class="report-advanced-filters"{% if f.symbol or f.side or f.timeframe or f.strategy or compare_start or compare_end %} open{% endif %}>
       <summary>Bộ lọc chi tiết &amp; so sánh khoảng thời gian</summary>
       <div class="report-filter__row report-filter__row--sub">
         <div class="report-field">
@@ -400,8 +408,7 @@
         <form class="pm-timeframe" method="get" action="/admin/reports">
           <input type="hidden" name="scope" value="{{ scope }}">
           <input type="hidden" name="bot_id" value="{{ bot_id }}">
-          <input type="hidden" name="start" value="{{ start }}">
-          <input type="hidden" name="end" value="{{ end }}">
+          {{ report_inputs(navigation_params) }}
           <input type="hidden" name="chart_trade_id" value="{{ selected_trade.trade_id }}">
           <label class="visually-hidden" for="chart-timeframe-switch">Khung thời gian của biểu đồ</label>
           <select id="chart-timeframe-switch" name="chart_timeframe">
@@ -411,7 +418,7 @@
         </form>
         <a class="btn btn-secondary btn-sm" href="/admin/chart?bot_id={{ selected_trade.bot_id }}&symbol={{ selected_trade.symbol | urlencode }}&timeframe={{ chart_data.timeframe | urlencode }}">{{ ico("chart") }}Chart Cockpit</a>
         <a class="btn btn-secondary btn-sm" href="{% if ea.strategy_id %}/admin/strategy-cards/{{ ea.strategy_id | urlencode }}/microscope?bot_id={{ selected_trade.bot_id }}{% else %}/admin/strategy-cards{% endif %}">{{ ico("strategy") }}Microscope</a>
-        <a class="icon-link" href="/admin/reports?scope={{ scope | urlencode }}&bot_id={{ bot_id | urlencode }}&start={{ start | urlencode }}&end={{ end | urlencode }}">{{ ico("close") }}<span>Đóng biểu đồ</span></a>
+        <a class="icon-link" href="/admin/reports?{{ dict(scope=scope, bot_id=bot_id, **navigation_params) | urlencode }}">{{ ico("close") }}<span>Đóng biểu đồ</span></a>
       </div>
     </header>
     {% if chart_data.notice %}<p class="report-note" role="status">{{ chart_data.notice }}</p>{% endif %}
@@ -550,8 +557,7 @@
           <input type="hidden" name="csrf_token" value="{{ csrf_token | default('', true) }}">
           <input type="hidden" name="bot_id" value="{{ selected_trade.bot_id }}">
           <input type="hidden" name="trade_id" value="{{ selected_trade.trade_id }}">
-          <input type="hidden" name="start" value="{{ start | default('', true) }}">
-          <input type="hidden" name="end" value="{{ end | default('', true) }}">
+          {{ report_inputs(navigation_params) }}
           <input type="hidden" name="chart_timeframe" value="{{ chart_timeframe | default('1h', true) }}">
           <label class="journal-field">
             <span>Ghi chú thủ công</span>
@@ -714,8 +720,7 @@
           <form class="chart-select-form" method="get" action="/admin/reports">
             <input type="hidden" name="scope" value="{{ scope }}">
             <input type="hidden" name="bot_id" value="{{ bot_id }}">
-            <input type="hidden" name="start" value="{{ start }}">
-            <input type="hidden" name="end" value="{{ end }}">
+            {{ report_inputs(navigation_params) }}
             <input type="hidden" name="chart_trade_id" value="{{ trade.trade_id }}">
             <label class="visually-hidden" for="mobile-timeframe-{{ loop.index }}">Khung biểu đồ cho {{ trade.symbol }}</label>
             <select id="mobile-timeframe-{{ loop.index }}" name="chart_timeframe">
@@ -754,8 +759,7 @@
                 <form method="get" action="/admin/reports">
                   <input type="hidden" name="scope" value="{{ scope }}">
                   <input type="hidden" name="bot_id" value="{{ bot_id }}">
-                  <input type="hidden" name="start" value="{{ start }}">
-                  <input type="hidden" name="end" value="{{ end }}">
+                  {{ report_inputs(navigation_params) }}
                   <input type="hidden" name="chart_trade_id" value="{{ trade.trade_id }}">
                   <input type="hidden" name="chart_timeframe" value="{{ chart_timeframe or '1h' }}">
                   <button type="submit" class="btn btn-secondary btn-compact"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg> Xem Biểu Đồ</button>
@@ -834,7 +838,7 @@
               <td class="num">{{ pnl(item.net_pnl, asset) }}</td>
               <td class="num">{{ money(item.total_cost, asset) }}</td>
               <td class="num">{{ money(item.max_drawdown, asset) }}</td>
-              <td class="report-table__action"><a class="icon-link" href="/admin/reports?scope=bot&bot_id={{ row.bot_id | urlencode }}{% if bot_drilldown_suffix %}&{{ bot_drilldown_suffix }}{% endif %}">{{ ico("search") }}<span>Xem báo cáo bot</span></a></td>
+              <td class="report-table__action"><a class="icon-link" href="/admin/reports?{{ dict(scope='bot', bot_id=row.bot_id, **navigation_params) | urlencode }}">{{ ico("search") }}<span>Xem báo cáo bot</span></a></td>
             </tr>
             {% else %}
             <tr><td>{% if row.bot_id in bot_names %}<strong>{{ bot_names[row.bot_id] }}</strong>{% else %}{{ id_chip(row.bot_id, "mã bot") }}{% endif %}</td><td colspan="7" class="value-muted">Không có giao dịch đã đóng trong khoảng.</td></tr>

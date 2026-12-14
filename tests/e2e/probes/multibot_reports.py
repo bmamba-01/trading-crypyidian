@@ -190,7 +190,8 @@ async def ledger_async():
             quantity = Decimal(spec["quantity"])
             plan_hash = _hex(f"mb06-plan:{label}")
             candidate = _hex(f"mb06-candidate:{label}")
-            expires = base + timedelta(hours=2)
+            # Hạn giữ chỗ theo giờ ghi DB, kể cả khi phép thử dùng mốc lịch sử cố định.
+            expires = max(base, datetime.now(UTC)) + timedelta(hours=2)
             async with UnitOfWork(sessions, workspace_id=workspace) as uow:
                 await uow.bind_account(account)
                 decision_id, reservation_id = uuid4(), uuid4()

@@ -8958,3 +8958,34 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
 - **E2E PAPER Tổng quan và Báo cáo/CSV, 2 đạt trong 103,50 giây, 0 bỏ qua:** `PYTHONPATH="/tmp/crypidian-dashboard-e2e.YdSDoN:$PWD" uv run --locked pytest -q --tb=short -p dashboard_test_networks tests/e2e/test_admin_dashboard_breaker_playwright.py tests/e2e/test_admin_reports_fractional_paper.py`. Ca Tổng quan ghi chuyển đổi cầu dao trong PostgreSQL, giữ dấu vân tay bot và kiểm tra phục hồi giao diện sau lỗi `503`. Ca báo cáo ghi ba giao dịch qua ledger role `crypidian_trading_runtime`, so sánh mã băm HTML/CSV và đối soát PnL từ tệp tải xuống.
 - **E2E PAPER Theo dõi trực tiếp, 3 đạt trong 195,19 giây, 0 bỏ qua:** `PYTHONPATH="/tmp/crypidian-live-red.ZTl96t:$PWD" .venv/bin/pytest -p live_test_networks tests/e2e/test_admin_live_monitor_playwright.py -q -p no:randomly -x`. Chromium ở 390×844, 800×900 và 1280×800 kiểm tra SSE, poll dự phòng, quyền theo bot, thao tác PAPER tạm dừng, giá dự phòng, thiếu giá và cảnh báo outbox cùng lúc. Dải IP tự cấp của Docker đã cạn khi chạy song song. Hai plugin pytest tạm trong `/tmp` chỉ gắn cấu hình subnet riêng cho các stack kiểm thử.
 - **Rà soát và kiểm tra tĩnh:** rà diff độc lập, đã xử lý hai góc biên ở trung bình/tổng bội số R. Ruff check/format trên các tệp Python thay đổi, `node --check` cho `dashboard-realtime.js` và `live-monitor.js`, cùng `git diff --check` đều đạt.
+
+
+### 2026-12-14 — CRY-537 `[WP-04C/admin-p2]` — Bộ lọc Báo cáo/CSV, chọn bot Biểu đồ, sự kiện Live và quyền Admin
+
+- **Báo cáo/CSV:** dùng cùng bộ tiêu chí lọc đã chuẩn hóa cho HTML, CSV, drill-down từng bot, chọn khung biểu đồ và lưu nhật ký. Khi chuyển sang workspace, ô bot bị vô hiệu hóa và không gửi `bot_id`; giữ `session_name` và `weekday=0` trên mọi đường điều hướng.
+- **Biểu đồ:** tìm bot và mã trong phạm vi `REPORT_READ` của report reader RLS. Đọc trạng thái tối thiểu bằng phiên Admin giới hạn theo tập bot đã qua RLS; vị thế đọc bằng report reader. Mặc định chọn bot `ENABLED`, ưu tiên bot có vị thế mở trên mã có nến đã đóng đúng khung. Lựa chọn rõ ràng vẫn được giữ nếu có quyền; mã không có nến nào trong workspace bị từ chối; phạm vi rỗng hiển thị trạng thái trống. E2E xác minh tách biệt grant `READ` và `REPORT_READ`.
+- **Live:** cursor mới lưu cặp `(created_at, id)` theo từng nguồn, scope theo workspace + bot và tương thích cursor ISO cũ. Mỗi nguồn đọc tối đa 200 hàng mỗi lượt, có `has_more` để tiếp tục backlog; lượt xem trước tối đa 32 hàng mới gần nhất bắt sự kiện có timestamp nằm trước cursor đã gửi, trong khi lane kiểm tra lại bù các transaction commit trễ trong cửa sổ 30 giây. SSE dùng `Last-Event-ID`; polling tiếp tục cùng cursor; trình duyệt khử trùng theo ID và sắp theo `recorded_at`. Giới hạn còn lại: đây không phải feed theo thứ tự commit bền vững; phục hồi commit trễ phụ thuộc các request tiếp tục trong cùng scope và cửa sổ 30 giây.
+- **Phiên và quyền Admin:** API polling GET/HEAD mang `X-Crypidian-Background: 1` hoặc `background=1`; `AuthService.authenticate` và `issue_csrf_token` vẫn kiểm tra phiên nhưng không cập nhật `last_seen_at`. SSE kiểm tra phiên định kỳ trong ngữ cảnh thụ động. Trang Backtest dùng query marker khi tự làm mới. Menu dùng tập quyền hiệu lực; trang owner-only chỉ hiện với owner. Form pause/resume chỉ hiện theo grant hiệu lực của bot và trạng thái điều khiển; backend mutation vẫn kiểm tra quyền như cũ.
+- **RED Live đã xác nhận:** cursor chỉ theo timestamp bỏ qua UUID nhỏ hơn khi transaction cùng timestamp commit sau; full viewport ở 1280px cũng bắt được một vị thế đóng thay vì hai trong 8 giây. Chuyển sang khóa ghép `(created_at, id)`, lane xem trước gần đây và lane bù commit trễ; targeted Compose PAPER kiểm lại cuộc đua và 221 hàng cùng thời điểm.
+- **Unit/regression sau khi tích hợp `dev@a069664c`:** **422 passed, 1 deselected trong 31,76 giây**. Ca duy nhất không tính đạt là `test_sec10_and_sec11_role_change_and_mfa_reset_revoke_or_rotate_sessions`; kỳ vọng HTTP 200 cũ trái với SEC-21 maker-checker và test tái hiện `409 APPROVAL_REQUIRED` trên baseline `dev@4fcfab4c`.
+  ```bash
+  uv run --locked pytest -q --tb=short \
+    tests/unit/test_cry371_report_filters_comparison.py tests/unit/test_cry81_r_multiple_grouping.py \
+    tests/unit/test_bot_reporting.py tests/unit/test_admin_reports_page_layout.py \
+    tests/unit/test_admin_reports_revamp.py tests/unit/test_admin_web_views.py \
+    tests/unit/test_admin_realtime_api.py tests/unit/test_admin_dashboard_ui.py \
+    tests/unit/test_admin_session_redirect.py tests/unit/test_admin_operations_health_and_csv.py \
+    tests/unit/test_admin_operational_telemetry_projection.py tests/unit/test_live_monitor_domain.py \
+    tests/unit/test_live_monitor_service.py tests/unit/test_admin_live_monitor_router.py \
+    tests/unit/test_circuit_breaker.py tests/unit/test_paper_runtime_application.py \
+    tests/unit/test_bot_operations_service.py tests/unit/test_cry274_operational_alert_outbox.py \
+    tests/unit/test_admin_all_pages_param_matrix.py tests/unit/test_admin_market_chart.py \
+    tests/unit/test_admin_row_reader_service_separation.py \
+    tests/unit/test_admin_background_session_reads.py tests/unit/test_sec09_12_session_lifecycle.py \
+    -k 'not test_sec10_and_sec11_role_change_and_mfa_reset_revoke_or_rotate_sessions'
+  ```
+- **Playwright không Compose:** báo cáo/journal + chart **11 passed trong 57,07 giây**.
+- **E2E PAPER/PostgreSQL trên cây tích hợp:** Tổng quan + Báo cáo/CSV **2 passed trong 88,06 giây**; quyền report-reader/DB chart **1 passed trong 21,24 giây**; Live **4 passed trong 248,18 giây** (3 viewport và cursor/backlog); quyền phiên/menu/nút bot **1 passed trong 57,46 giây** — tổng **8 passed, 0 skipped**. Lệnh lần lượt dùng `-p dashboard_test_networks`, `test_admin_report_reader_rls_and_chart_e2e.py`, `-p live_test_networks` và `-p security_test_networks`; mỗi Compose stack dùng subnet riêng, không can thiệp stack `crypidian-review`.
+- **Static check:** `ruff check` và `ruff format --check` trên `src/trading_bot`, `tests/e2e`, `tests/unit`; `node --check` trên toàn bộ JS liên quan; `git diff --check` đều đạt. Kiểm tra kiểu chart còn 16 lỗi mypy baseline trong `web_router.py` (nhánh cũ có 18); không phát sinh migration.
+- **Trạng thái bàn giao:** P1 + P2 đã tích hợp trên `dev@a069664c` và kiểm thử đạt theo các kết quả trên; Owner ủy quyền commit và push trực tiếp lên `dev`.
+- **Nguồn tham khảo kiểm tra 14/12/2026:** PostgreSQL 18 [row-wise comparison](https://www.postgresql.org/docs/18/functions-comparisons.html#ROW-WISE-COMPARISON), [transaction isolation](https://www.postgresql.org/docs/18/transaction-iso.html), [date/time functions](https://www.postgresql.org/docs/18/functions-datetime.html#FUNCTIONS-DATETIME-CURRENT) và WHATWG [Server-Sent Events — Last-Event-ID](https://html.spec.whatwg.org/multipage/server-sent-events.html#the-last-event-id-header).

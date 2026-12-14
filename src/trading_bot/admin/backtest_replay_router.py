@@ -22,10 +22,10 @@ from trading_bot.admin.form_choices import (
 )
 from trading_bot.admin.web_router import (
     AdminHTMLRoute,
-    _auth_service,
     _parse_form,
     _templates,
     _verify_form_csrf,
+    issue_admin_csrf_token,
 )
 from trading_bot.application.backtest_replay_jobs import BacktestReplayJobSubmission
 from trading_bot.application.scalping_validation_reports import (
@@ -33,7 +33,6 @@ from trading_bot.application.scalping_validation_reports import (
     ScalpingValidationReportService,
 )
 from trading_bot.application.strategy_catalog import strategy_registry
-from trading_bot.auth.cookies import read_session_cookie
 from trading_bot.auth.policy import Permission
 from trading_bot.auth.route_policy import CsrfMode, owner_route, permission_route
 from trading_bot.auth.router import current_identity
@@ -232,7 +231,7 @@ async def backtest_replay_page(
         bundle_choices = (
             tuple(await list_bundles(identity.principal)) if callable(list_bundles) else ()
         )
-        csrf_token = await _auth_service(request).issue_csrf_token(read_session_cookie(request))
+        csrf_token = await issue_admin_csrf_token(request)
     except (PermissionError, ValueError) as service_error:
         raise HTTPException(
             status_code=403, detail="Không đủ quyền xem danh sách kiểm thử."

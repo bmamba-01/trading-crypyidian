@@ -13,7 +13,6 @@ và số luồng đồng thời mỗi membership bị giới hạn để chịu 
 from __future__ import annotations
 
 import asyncio
-import inspect
 import time
 from collections.abc import AsyncIterator
 from typing import Annotated, Any, cast
@@ -38,7 +37,12 @@ from trading_bot.auth.cookies import read_session_cookie
 from trading_bot.auth.route_policy import bot_scoped_route
 from trading_bot.auth.router import current_identity
 from trading_bot.auth.service import AuthenticationFailure, AuthIdentity
-from trading_bot.domain.monitoring.live_monitor import LiveCursor, dedupe_events
+from trading_bot.auth.session_activity import passive_session_read
+from trading_bot.domain.monitoring.live_monitor import (
+    LIVE_CURSOR_MAX_LENGTH,
+    LiveCursor,
+    dedupe_events,
+)
 
 router = APIRouter(prefix="/admin", tags=["admin web"], route_class=AdminHTMLRoute)
 
@@ -123,7 +127,7 @@ async def live_snapshot(
     response: Response,
     identity: Annotated[AuthIdentity, Depends(current_identity)],
     bot_ids: BotQuery = [],  # noqa: B006
-    since: Annotated[str | None, Query(max_length=64)] = None,
+    since: Annotated[str | None, Query(max_length=LIVE_CURSOR_MAX_LENGTH)] = None,
 ) -> dict[str, Any]:
     """Đường poll dự phòng khi trình duyệt/proxy không giữ được SSE: sự kiện mới + trạng thái."""
     response.headers["Cache-Control"] = "no-store"
@@ -185,22 +189,27 @@ class _StreamContext:
         token: str,
         runtime: dict[str, dict[str, Any]],
         selected: list[UUID],
+        cursor: LiveCursor | None,
     ) -> None:
         self.service = service
         self.token = token
         self.runtime = runtime
         self.selected = selected
+        self.cursor = cursor
 
 
 async def _stream_context(
     request: Request,
     identity: Annotated[AuthIdentity, Depends(current_identity)],
     bot_ids: BotQuery = [],  # noqa: B006
+    since: Annotated[str | None, Query(max_length=LIVE_CURSOR_MAX_LENGTH)] = None,
+    last_event_id: Annotated[str | None, Header(max_length=LIVE_CURSOR_MAX_LENGTH)] = None,
 ) -> _StreamContext:
     service = _service(request)
     runtime = await _runtime(request, identity)
     token = _acquire_stream_slot(request, identity)
-    return _StreamContext(service, token, runtime, _selected(runtime, bot_ids))
+    cursor = LiveCursor.parse(last_event_id) or LiveCursor.parse(since)
+    return _StreamContext(service, token, runtime, _selected(runtime, bot_ids), cursor)
 
 
 @router.get(
@@ -214,15 +223,13 @@ async def live_stream(
     request: Request,
     identity: Annotated[AuthIdentity, Depends(current_identity)],
     context: Annotated[_StreamContext, Depends(_stream_context)],
-    since: Annotated[str | None, Query(max_length=64)] = None,
-    last_event_id: Annotated[str | None, Header(max_length=64)] = None,
 ) -> AsyncIterator[ServerSentEvent]:
     """Luồng SSE: ``events`` (sự kiện ledger mới, ``id`` = con trỏ) và ``state`` (vị thế, vốn,
-    sức khỏe). Kết nối lại dùng ``Last-Event-ID`` để không mất/không lặp sự kiện."""
+    sức khỏe). Kết nối lại dùng ``Last-Event-ID`` và giao diện lọc hàng đọc lại theo ID."""
     service = context.service
     runtime = context.runtime
     selected = context.selected
-    cursor = LiveCursor.parse(last_event_id) or LiveCursor.parse(since)
+    cursor = context.cursor
     seen: dict[str, None] = {}
     started = time.monotonic()
     last_auth = started
@@ -241,15 +248,8 @@ async def live_stream(
             include_state = tick % STREAM_STATE_EVERY_TICKS == 0
             if now - last_auth >= STREAM_AUTH_RECHECK_SECONDS:
                 try:
-                    auth_service = _auth_service(request)
-                    cookie_val = read_session_cookie(request)
-                    if (
-                        "refresh_last_seen"
-                        in inspect.signature(auth_service.authenticate).parameters
-                    ):
-                        await auth_service.authenticate(cookie_val, refresh_last_seen=False)
-                    else:
-                        await auth_service.authenticate(cookie_val)
+                    with passive_session_read():
+                        await _auth_service(request).authenticate(read_session_cookie(request))
                 except AuthenticationFailure:
                     yield ServerSentEvent(event="auth", data={"status": 401})
                     return
@@ -277,13 +277,19 @@ async def live_stream(
                 continue
             errors = 0
             fresh = dedupe_events(payload["events"], seen)
-            cursor = LiveCursor.parse(payload["cursor"]) or cursor
-            if fresh or tick == 0:
+            next_cursor = LiveCursor.parse(payload["cursor"]) or cursor
+            if fresh or tick == 0 or next_cursor != cursor:
                 yield ServerSentEvent(
                     event="events",
                     id=payload["cursor"],
-                    data={"events": fresh, "cursor": payload["cursor"], "initial": tick == 0},
+                    data={
+                        "events": fresh,
+                        "cursor": payload["cursor"],
+                        "initial": payload["initial"],
+                        "cursor_at": payload["cursor_at"],
+                    },
                 )
+            cursor = next_cursor
             if payload["state"] is not None:
                 yield ServerSentEvent(event="state", data=payload["state"])
             tick += 1

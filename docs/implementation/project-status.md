@@ -1,8 +1,13 @@
 # Project plan và trạng thái triển khai
 
-**14/12/2026 — CRY-523 `[QA/e2e-regression]` Done:** Khôi phục `min-height: 44px` cho toàn bộ input/select/button trên `.bt-page` (`/admin/backtests`) trong `admin-density.css`. `test_backtest_admin_ui.py` + `test_dark_mode_theme_sync.py` đạt **3 passed / 0 skipped**. Chi tiết [implementation memory](./implementation-memory.md).
+
 
 **14/12/2026 — CRY-535 `[WP-04C/admin-p1]`:** Nhánh `codex/admin-p1-fixes` sửa lỗi 500 của Báo cáo/CSV với tỷ lệ lẻ, làm mới cầu dao trên Tổng quan dù trạng thái bot giữ nguyên và hiển thị rõ dữ liệu thiếu tại Theo dõi trực tiếp. Unit **361 đạt**, Playwright hồi quy **9 đạt**, E2E Chromium + PostgreSQL trên PAPER **5 đạt**, 0 ca bỏ qua. Chi tiết [implementation memory](./implementation-memory.md#2026-12-14--cry-535-wp-04cadmin-p1--báo-cáo-cầu-dao-tổng-quan-và-theo-dõi-trực-tiếp).
+
+**14/12/2026 — CRY-537 `[WP-04C/admin-p2]` Done:** Đã sửa lệch bộ lọc Báo cáo/CSV, chọn bot Biểu đồ theo quyền `REPORT_READ`, mất sự kiện Live khi cursor/trùng timestamp, gia hạn idle session do polling và nút/menu Admin sai quyền. Sau khi tích hợp `dev@a069664c`, unit chọn lọc **422 passed / 1 test baseline deselected**; Playwright **11 passed**; E2E PostgreSQL PAPER **8 passed / 0 skipped**. Owner đã ủy quyền commit và push trực tiếp lên `dev`. Chi tiết [implementation memory](./implementation-memory.md#2026-12-14--cry-537-wp-04cadmin-p2--bộ-lọc-báo-cáocsv-chọn-bot-biểu-đồ-sự-kiện-live-và-quyền-admin).
+
+**14/12/2026 — CRY-523 `[QA/e2e-regression]` Done:** Khôi phục `min-height: 44px` cho toàn bộ input/select/button trên `.bt-page` (`/admin/backtests`) trong `admin-density.css`. `test_backtest_admin_ui.py` + `test_dark_mode_theme_sync.py` đạt **3 passed / 0 skipped**. Chi tiết [implementation memory](./implementation-memory.md).
+
 
 **14/12/2026 — Rà soát & tinh chỉnh toàn bộ `/admin/reports`:** Chuẩn hóa `.report-filter__row--sub` thành lưới 3 cột đối xứng, `.metric-grid` thành 3–4 cột dễ đọc theo breakpoint, và đưa form `Bối cảnh thị trường` lên cùng 1 hàng gọn gàng. Unit + Playwright desktop/mobile **13 passed / 0 skipped**; đã kiểm tra trực quan toàn bộ tab & khung. Chi tiết [implementation memory](./implementation-memory.md).
 

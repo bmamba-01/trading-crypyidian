@@ -24,6 +24,7 @@ from trading_bot.auth.policy import RECENT_MFA_LIFETIME as RECENT_MFA_LIFETIME
 from trading_bot.auth.policy import MfaMethod, Principal, Role
 from trading_bot.auth.security import DUMMY_PASSWORD_HASH as DUMMY_PASSWORD_HASH
 from trading_bot.auth.security import PasswordManager, TotpManager
+from trading_bot.auth.session_activity import session_activity_enabled
 from trading_bot.auth.session_lifecycle import (
     DEFAULT_SESSION_IDLE_TIMEOUT,
     LAST_SEEN_REFRESH_INTERVAL,
@@ -441,10 +442,14 @@ class AuthService:
                 elif session.mfa_verified_at is None or session.csrf_token_hash is None:
                     failure = AuthenticationFailure(401, "Phiên đăng nhập cần xác thực lại")
                 else:
-                    if refresh_last_seen and should_refresh_last_seen(
-                        session,
-                        now=now,
-                        refresh_interval=self._last_seen_refresh_interval,
+                    if (
+                        refresh_last_seen
+                        and session_activity_enabled()
+                        and should_refresh_last_seen(
+                            session,
+                            now=now,
+                            refresh_interval=self._last_seen_refresh_interval,
+                        )
                     ):
                         session.last_seen_at = now
                     roles = frozenset(
@@ -590,7 +595,7 @@ class AuthService:
                         401, "Phiên đăng nhập không hợp lệ hoặc đã hết hạn"
                     )
                 else:
-                    if should_refresh_last_seen(
+                    if session_activity_enabled() and should_refresh_last_seen(
                         session,
                         now=now,
                         refresh_interval=self._last_seen_refresh_interval,

@@ -105,6 +105,11 @@ class Principal:
     mfa_method: MfaMethod | None = None
     session_id: UUID | None = None
 
+    @property
+    def permissions(self) -> frozenset[Permission]:
+        """Tập quyền hiệu lực để giao diện trình bày đúng với phân quyền backend."""
+        return permissions_for_roles(self.roles)
+
 
 def permissions_for_roles(roles: Iterable[Role | str]) -> frozenset[Permission]:
     """Tổng hợp tập quyền hiệu lực từ danh sách vai trò."""

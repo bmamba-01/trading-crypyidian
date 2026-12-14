@@ -12,8 +12,9 @@ Nguồn sự kiện lấy từ ledger PAPER (đủ symbol/giá/PnL); outbox ch�
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
+from hashlib import blake2s
 from typing import Any
 from uuid import UUID
 
@@ -22,13 +23,21 @@ from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from trading_bot.application.outbox_catalog import MANAGED_OUTBOX_EVENT_TYPES
+from trading_bot.domain.monitoring.live_monitor import (
+    CURSOR_OVERLAP,
+    LIVE_EVENT_SOURCES,
+    LiveCursor,
+    LiveEventKey,
+    LiveSourceCursor,
+)
 
 EVENT_SOURCE_LIMIT = 200
+RECENT_RECHECK_LIMIT = 32
 INITIAL_EVENT_LIMIT = 60
 # Lượt đầu chỉ nhìn lại một cửa sổ gần đây để dùng chỉ mục thời gian, không quét toàn lịch sử
 # (bot_decision tăng ~10k hàng/ngày với 20 coin × nhiều bot).
-INITIAL_LOOKBACK = {"decision": "2 hours"}
-INITIAL_LOOKBACK_DEFAULT = "7 days"
+INITIAL_LOOKBACK = {"decision": timedelta(hours=2)}
+INITIAL_LOOKBACK_DEFAULT = timedelta(days=7)
 EQUITY_CURVE_LIMIT = 200
 # Feed giá: nguồn live trước, REST backfill sau (cùng thứ tự với chính sách mark của ledger).
 FEED_SOURCES = ("BINANCE_USDM", "BINANCE_USDM_REST_BACKFILL")
@@ -53,7 +62,7 @@ _EVENT_QUERIES: dict[str, str] = {
         "WHERE d.workspace_id = :workspace_id AND d.bot_id = ANY(:bot_ids) {window}"
         ") d "
         "LEFT JOIN shared_signal_evidence e "
-        "ON e.workspace_id = d.workspace_id AND e.id = d.evidence_id"
+        "ON e.workspace_id = d.workspace_id AND e.id = d.evidence_id {outer_order}"
     ),
     "reservation": (
         "SELECT r.id, r.bot_id, r.created_at AS recorded_at, r.created_at AS occurred_at, "
@@ -73,7 +82,7 @@ _EVENT_QUERIES: dict[str, str] = {
         "FROM outbox_event x JOIN order_intent o "
         "ON o.workspace_id = x.workspace_id AND o.id = x.aggregate_id "
         "WHERE x.workspace_id = :workspace_id AND x.event_type = 'paper.order_intent.expired' "
-        "AND o.bot_id = ANY(:bot_ids) {window}"
+        "AND o.bot_id = ANY(:bot_ids) AND o.mode = 'PAPER' {window}"
     ),
     "fill": (
         "SELECT f.id, f.bot_id, f.created_at AS recorded_at, f.occurred_at, o.symbol, o.side, "
@@ -93,7 +102,7 @@ _EVENT_QUERIES: dict[str, str] = {
         "LEFT JOIN trade t ON t.workspace_id = p.workspace_id AND t.account_id = p.account_id "
         "AND t.intent_id = p.intent_id AND p.event_type = 'CLOSED' "
         "LEFT JOIN trade_plan pl ON pl.workspace_id = t.workspace_id AND pl.bot_id = t.bot_id "
-        "AND pl.plan_hash = t.lineage->>'plan_hash' "
+        "AND pl.account_id = t.account_id AND pl.plan_hash = t.lineage->>'plan_hash' "
         "WHERE p.workspace_id = :workspace_id AND p.bot_id = ANY(:bot_ids) AND p.mode = 'PAPER' "
         "{window}"
     ),
@@ -132,6 +141,10 @@ _FEED_CLOCK_SQL = (
 )
 
 
+def _event_key(row: dict[str, Any]) -> LiveEventKey:
+    return LiveEventKey(row["recorded_at"], row["id"])
+
+
 class LiveMonitorRepository:
     """Đọc trong transaction READ ONLY do caller (UnitOfWork) quản lý."""
 
@@ -149,51 +162,118 @@ class LiveMonitorRepository:
         """Giờ thực của DB (``clock_timestamp``, không phải giờ bắt đầu transaction)."""
         return (await self._session.execute(text("SELECT clock_timestamp()"))).scalar_one()
 
+    async def event_snapshot_at(self) -> datetime:
+        """Giờ bắt đầu transaction, không muộn hơn lúc PostgreSQL chụp snapshot đọc."""
+        return (await self._session.execute(text("SELECT transaction_timestamp()"))).scalar_one()
+
     async def events(
-        self,
-        *,
-        workspace_id: UUID,
-        bot_ids: Sequence[UUID],
-        since: datetime | None,
-        cursor: Any | None = None,
-    ) -> list[dict[str, Any]]:
-        """Hàng sự kiện mọi nguồn; ``since=None`` → các hàng gần nhất của mỗi nguồn."""
+        self, *, workspace_id: UUID, bot_ids: Sequence[UUID], since: LiveCursor | None
+    ) -> tuple[list[dict[str, Any]], LiveCursor, bool]:
+        """Phân trang độc lập mỗi nguồn, đọc lại một lần sau cửa sổ cho commit trễ."""
+        snapshot_at = await self.event_snapshot_at()
+        now_key = LiveEventKey.end_of(snapshot_at)
+        settled_key = LiveEventKey.end_of(snapshot_at - CURSOR_OVERLAP)
+        scope = blake2s(
+            workspace_id.bytes + b"".join(bot.bytes for bot in sorted(set(bot_ids))), digest_size=16
+        ).digest()
+        if since and since.sources and since.scope != scope:
+            since = None
         if not bot_ids:
-            return []
+            cursor = LiveSourceCursor(now_key, settled_key)
+            return [], LiveCursor.from_sources(scope, (cursor,) * len(LIVE_EVENT_SOURCES)), False
+
         rows: list[dict[str, Any]] = []
-        for source, template in _EVENT_QUERIES.items():
-            alias = _ALIAS[source]
-            params: dict[str, Any] = {"workspace_id": workspace_id, "bot_ids": list(bot_ids)}
-            tie = cursor.tie_for(source) if cursor is not None else None
-            if tie is not None:
-                tie_at, tie_id = tie
-                window = (
-                    f"AND ({alias}.created_at > :since "
-                    f"OR ({alias}.created_at = :since AND {alias}.id > :since_id)) "
-                    f"ORDER BY {alias}.created_at, {alias}.id LIMIT {EVENT_SOURCE_LIMIT}"
-                )
-                params["since"] = tie_at
-                params["since_id"] = UUID(tie_id)
-            elif since is None:
+        cursors: list[LiveSourceCursor] = []
+        has_more = False
+        base_params = {"workspace_id": workspace_id, "bot_ids": list(bot_ids)}
+        for index, source in enumerate(LIVE_EVENT_SOURCES):
+            if since is None:
                 lookback = INITIAL_LOOKBACK.get(source, INITIAL_LOOKBACK_DEFAULT)
-                window = (
-                    f"AND {alias}.created_at > clock_timestamp() - interval '{lookback}' "
-                    f"ORDER BY {alias}.created_at DESC, {alias}.id LIMIT {INITIAL_EVENT_LIMIT}"
+                initial = await self._event_rows(
+                    source,
+                    base_params,
+                    LiveEventKey.end_of(snapshot_at - lookback),
+                    now_key,
+                    limit=INITIAL_EVENT_LIMIT,
+                    descending=True,
                 )
+                cursors.append(LiveSourceCursor(now_key, settled_key))
+                rows.extend(row | {"source": source} for row in initial)
+                continue
+
+            if since.sources:
+                current = since.sources[index]
             else:
-                effective_since = (
-                    cursor.recorded_at
-                    if cursor is not None and getattr(cursor, "source_ties", ())
-                    else since
+                floor = LiveEventKey.end_of(min(since.query_floor(), snapshot_at))
+                current = LiveSourceCursor(floor, floor)
+            fresh, live, more_live = await self._event_page(
+                source, base_params, current.live, now_key
+            )
+            # Kiểm tra lại phần đã đi qua khi đã đủ 30 giây. Mỗi nguồn có ngân sách riêng,
+            # nên nguồn có backlog không chặn sự kiện mới hoặc giao dịch commit trễ của nguồn khác.
+            delayed, settled, more_settled = await self._event_page(
+                source, base_params, current.settled, min(current.live, settled_key)
+            )
+            # Xem trước phần gần đây cho nguồn đã bắt kịp, để có thể cảnh báo ngay khi
+            # transaction commit sau mốc đọc. Lượt đọc có mốc riêng ở trên xử lý phần bị cắt.
+            if since.sources and not more_live:
+                recent = await self._event_rows(
+                    source,
+                    base_params,
+                    settled_key,
+                    min(current.live, now_key),
+                    limit=RECENT_RECHECK_LIMIT,
+                    descending=True,
                 )
-                window = (
-                    f"AND {alias}.created_at > :since "
-                    f"ORDER BY {alias}.created_at, {alias}.id LIMIT {EVENT_SOURCE_LIMIT}"
-                )
-                params["since"] = effective_since
-            for row in await self._rows(template.format(window=window), params):
-                rows.append(row | {"source": source})
-        return rows
+                rows.extend(row | {"source": source, "rechecked": True} for row in recent)
+            rows.extend(row | {"source": source, "rechecked": True} for row in delayed)
+            rows.extend(row | {"source": source} for row in fresh)
+            cursors.append(LiveSourceCursor(live, settled))
+            has_more |= more_live or more_settled
+        return rows, LiveCursor.from_sources(scope, tuple(cursors)), has_more
+
+    async def _event_page(
+        self, source: str, params: dict[str, Any], lower: LiveEventKey, upper: LiveEventKey
+    ) -> tuple[list[dict[str, Any]], LiveEventKey, bool]:
+        if lower >= upper:
+            return [], lower, False
+        rows = await self._event_rows(source, params, lower, upper, limit=EVENT_SOURCE_LIMIT + 1)
+        if len(rows) > EVENT_SOURCE_LIMIT:
+            rows = rows[:EVENT_SOURCE_LIMIT]
+            return rows, _event_key(rows[-1]), True
+        return rows, upper, False
+
+    async def _event_rows(
+        self,
+        source: str,
+        params: dict[str, Any],
+        lower: LiveEventKey,
+        upper: LiveEventKey,
+        *,
+        limit: int,
+        descending: bool = False,
+    ) -> list[dict[str, Any]]:
+        if lower >= upper:
+            return []
+        alias = _ALIAS[source]
+        direction = "DESC" if descending else "ASC"
+        key = f"({alias}.created_at, {alias}.id)"
+        window = (
+            f"AND {key} > (:lower_at, :lower_id) AND {key} <= (:upper_at, :upper_id) "
+            f"ORDER BY {alias}.created_at {direction}, {alias}.id {direction} LIMIT {limit}"
+        )
+        return await self._rows(
+            _EVENT_QUERIES[source].format(
+                window=window, outer_order=f"ORDER BY d.created_at {direction}, d.id {direction}"
+            ),
+            params
+            | {
+                "lower_at": lower.recorded_at,
+                "lower_id": lower.row_id,
+                "upper_at": upper.recorded_at,
+                "upper_id": upper.row_id,
+            },
+        )
 
     async def open_positions(
         self, *, workspace_id: UUID, bot_ids: Sequence[UUID]

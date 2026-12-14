@@ -239,7 +239,7 @@
     const response = await fetch(apiRoot, {
       credentials: "same-origin",
       cache: "no-store",
-      headers: { Accept: "application/json" },
+      headers: { Accept: "application/json", "X-Crypidian-Background": "1" },
     });
     if (!response.ok) throw new Error("Không cập nhật được trạng thái tác vụ huấn luyện.");
     const snapshot = await response.json();

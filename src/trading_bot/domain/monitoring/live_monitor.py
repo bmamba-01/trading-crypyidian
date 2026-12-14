@@ -12,12 +12,15 @@ thì trả ``None`` (giao diện ghi "chưa có dữ liệu"), không suy diễn
 
 from __future__ import annotations
 
+from base64 import b64decode, urlsafe_b64encode
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from enum import StrEnum
+from struct import Struct
 from typing import Any
+from uuid import UUID
 
 from trading_bot.domain.risk.circuit_breaker import (
     BreakerState,
@@ -29,6 +32,16 @@ from trading_bot.domain.risk.circuit_breaker import (
 # Hàng ghi trễ (transaction dài commit sau) có thể mang created_at sớm hơn con trỏ; đọc chồng
 # lấn một cửa sổ rồi khử trùng theo id để không bỏ sót sự kiện.
 CURSOR_OVERLAP = timedelta(seconds=30)
+# Thứ tự cố định của các nguồn trong định dạng con trỏ l2.
+LIVE_EVENT_SOURCES = ("decision", "reservation", "order", "expired", "fill", "position", "funding")
+LIVE_CURSOR_MAX_LENGTH = 512
+_CURSOR_PREFIX = "l2."
+_SCOPE_LENGTH = 16
+_KEY_FORMAT = Struct("!q16s")
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+_MIN_UTC = datetime.min.replace(tzinfo=UTC)
+_MICROSECOND = timedelta(microseconds=1)
+_LAST_UUID = UUID(int=(1 << 128) - 1)
 # Nến 1m của feed đóng mỗi 60 giây; breaker chỉ xét phần trễ vượt nhịp này.
 FEED_BAR_INTERVAL_SECONDS = 60
 FEED_OK_SECONDS = 90
@@ -81,26 +94,54 @@ class LiveSeverity(StrEnum):
     ALERT = "alert"
 
 
-@dataclass(frozen=True, slots=True)
-class LiveCursor:
-    """Con trỏ dòng sự kiện theo thời điểm ghi DB (``created_at``), dùng làm SSE ``id``."""
+@dataclass(frozen=True, order=True, slots=True)
+class LiveEventKey:
+    """Khóa phân trang nhất quán với thứ tự ``(created_at, id)`` trong PostgreSQL."""
 
     recorded_at: datetime
-    # Điểm nối cho từng nguồn chạm LIMIT tại cùng mốc ``created_at``: (source, at, last_id).
-    source_ties: tuple[tuple[str, datetime, str], ...] = ()
+    row_id: UUID
+
+    @classmethod
+    def end_of(cls, recorded_at: datetime) -> LiveEventKey:
+        return cls(recorded_at, _LAST_UUID)
+
+    def pack(self) -> bytes:
+        return _KEY_FORMAT.pack((self.recorded_at - _EPOCH) // _MICROSECOND, self.row_id.bytes)
+
+    @classmethod
+    def unpack(cls, raw: bytes, offset: int) -> LiveEventKey:
+        micros, row_id = _KEY_FORMAT.unpack_from(raw, offset)
+        return cls(_EPOCH + timedelta(microseconds=micros), UUID(bytes=row_id))
+
+
+@dataclass(frozen=True, slots=True)
+class LiveSourceCursor:
+    """Mốc đọc ngay và mốc kiểm tra lại các giao dịch commit trễ của một nguồn."""
+
+    live: LiveEventKey
+    settled: LiveEventKey
+
+
+@dataclass(frozen=True, slots=True)
+class LiveCursor:
+    """Con trỏ dòng sự kiện, hỗ trợ cả thời điểm ISO từ phiên bản trước."""
+
+    recorded_at: datetime
+    sources: tuple[LiveSourceCursor, ...] = ()
+    scope: bytes = b""
 
     def encode(self) -> str:
-        base = self.recorded_at.astimezone(UTC).isoformat()
-        if not self.source_ties:
-            return base
-        parts = [
-            f"{source}@{at.astimezone(UTC).isoformat()}#{row_id}"
-            for source, at, row_id in sorted(self.source_ties)
-        ]
-        return f"{base}|" + ";".join(parts)
+        if not self.sources:
+            return self.recorded_at.astimezone(UTC).isoformat()
+        raw = self.scope + b"".join(page.live.pack() + page.settled.pack() for page in self.sources)
+        return _CURSOR_PREFIX + urlsafe_b64encode(raw).decode("ascii").rstrip("=")
 
     def query_floor(self) -> datetime:
-        return self.recorded_at - CURSOR_OVERLAP
+        return max(self.recorded_at, _MIN_UTC + CURSOR_OVERLAP) - CURSOR_OVERLAP
+
+    @classmethod
+    def from_sources(cls, scope: bytes, sources: tuple[LiveSourceCursor, ...]) -> LiveCursor:
+        return cls(max(source.live.recorded_at for source in sources), sources, scope)
 
     def tie_for(self, source: str) -> tuple[datetime, str] | None:
         for item_source, at, row_id in self.source_ties:
@@ -110,35 +151,34 @@ class LiveCursor:
 
     @classmethod
     def parse(cls, raw: str | None) -> LiveCursor | None:
-        """Đọc con trỏ từ ``Last-Event-ID``/query; giá trị lạ hoặc không có múi giờ bị bỏ."""
-        if not raw or len(raw) > 2048:
+        """Đọc con trỏ từ ``Last-Event-ID``/query, bỏ giá trị sai định dạng."""
+        if not raw or len(raw) > LIVE_CURSOR_MAX_LENGTH:
             return None
         cleaned = raw.strip()
         base_part, sep, ties_part = cleaned.partition("|")
         try:
-            # Query string chưa mã hóa biến "+00:00" thành " 00:00"; khôi phục dấu múi giờ.
-            value = datetime.fromisoformat(base_part.replace(" ", "+"))
-        except ValueError:
+            if raw.startswith(_CURSOR_PREFIX):
+                encoded = raw.removeprefix(_CURSOR_PREFIX)
+                body = b64decode(encoded + "=" * (-len(encoded) % 4), altchars=b"-_", validate=True)
+                pair_size = 2 * _KEY_FORMAT.size
+                if len(body) != _SCOPE_LENGTH + len(LIVE_EVENT_SOURCES) * pair_size:
+                    return None
+                sources = tuple(
+                    LiveSourceCursor(
+                        LiveEventKey.unpack(body, offset),
+                        LiveEventKey.unpack(body, offset + _KEY_FORMAT.size),
+                    )
+                    for offset in range(_SCOPE_LENGTH, len(body), pair_size)
+                )
+                if any(source.settled > source.live for source in sources):
+                    return None
+                cursor = cls.from_sources(body[:_SCOPE_LENGTH], sources)
+                return cursor if cursor.encode() == raw else None
+            # Query chưa mã hóa có thể làm mất dấu cộng trước múi giờ.
+            value = datetime.fromisoformat(raw.strip().replace(" ", "+"))
+            return cls(value.astimezone(UTC)) if value.tzinfo else None
+        except ValueError, OverflowError:
             return None
-        if value.tzinfo is None:
-            return None
-        parsed_ties: list[tuple[str, datetime, str]] = []
-        if sep:
-            if not ties_part:
-                return None
-            for chunk in ties_part.split(";"):
-                source, at_sep, rest = chunk.partition("@")
-                ts_raw, id_sep, row_id = rest.partition("#")
-                if not source or not at_sep or not id_sep or not row_id:
-                    return None
-                try:
-                    tie_at = datetime.fromisoformat(ts_raw.replace(" ", "+"))
-                except ValueError:
-                    return None
-                if tie_at.tzinfo is None:
-                    return None
-                parsed_ties.append((source, tie_at.astimezone(UTC), row_id))
-        return cls(value.astimezone(UTC), tuple(parsed_ties))
 
 
 def _decimal(value: object) -> Decimal | None:
@@ -199,6 +239,7 @@ def _event(
     return {
         "id": f"{row['source']}:{row['id']}",
         "cursor": LiveCursor(recorded_at).encode(),
+        "rechecked": bool(row.get("rechecked")),
         "kind": kind.value,
         "severity": severity.value,
         "bot_id": str(row.get("bot_id")),

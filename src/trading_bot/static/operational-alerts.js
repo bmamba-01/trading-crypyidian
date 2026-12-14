@@ -84,7 +84,7 @@
     var include = includeDelivered && includeDelivered.checked ? "true" : "false";
     panel.setAttribute("aria-busy", "true");
     fetch("/api/v1/incidents/operational-alerts?include_delivered=" + include + "&limit=50", {
-      headers: { Accept: "application/json" },
+      headers: { Accept: "application/json", "X-Crypidian-Background": "1" },
       credentials: "same-origin",
       cache: "no-store",
     })

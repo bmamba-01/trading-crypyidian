@@ -131,7 +131,11 @@ from trading_bot.auth.action_challenge import (
     extract_step_up_proof,
     http_step_up_scope,
 )
-from trading_bot.auth.bot_policy import BotPermission, role_allows_bot_permission
+from trading_bot.auth.bot_policy import (
+    WORKSPACE_BOT_ROLES,
+    BotPermission,
+    role_allows_bot_permission,
+)
 from trading_bot.auth.cookies import (
     clear_session_cookie,
     read_session_cookie,
@@ -177,6 +181,7 @@ from trading_bot.auth.service import (
     AuthIdentity,
     AuthService,
 )
+from trading_bot.auth.session_activity import passive_session_read
 from trading_bot.config.bot_settings import BotConfigOverlay
 from trading_bot.config.workspace_settings import decimal_text
 from trading_bot.domain.market.chart_timeline import (
@@ -689,6 +694,13 @@ async def issue_admin_csrf_token(request: Request) -> str:
     cookie_value = read_session_cookie(request)
     if not cookie_value:
         return ""
+    passive = request.method.upper() in {"GET", "HEAD"} and (
+        request.headers.get("X-Crypidian-Background", "").strip() == "1"
+        or request.query_params.get("background") == "1"
+    )
+    if passive:
+        with passive_session_read():
+            return str(await auth_service.issue_csrf_token(cookie_value))
     return str(await auth_service.issue_csrf_token(cookie_value))
 
 
@@ -2834,6 +2846,19 @@ async def bot_detail(
             except BotReportError, HTTPException, SQLAlchemyError, ValueError:
                 return None
 
+        async def _load_bot_control_permissions() -> frozenset[BotPermission]:
+            operations = _operations(request, identity)
+            loader = getattr(operations, "bot_control_permissions", None)
+            if callable(loader):
+                return frozenset(await loader(bot_id))
+            return frozenset(
+                permission
+                for permission in (BotPermission.RUNTIME_PAUSE, BotPermission.RUNTIME_RESUME)
+                if role_allows_bot_permission(
+                    identity.principal.roles & WORKSPACE_BOT_ROLES, permission
+                )
+            )
+
         (
             ai_proposals,
             runtime_raw,
@@ -2843,6 +2868,7 @@ async def bot_detail(
             drawdown_breaker,
             signal_view,
             root_universe,
+            bot_control_permissions,
         ) = await asyncio.gather(
             _ai_proposals(request, identity, bot_id),
             _operations(request, identity).bot_status(bot_id),
@@ -2852,6 +2878,7 @@ async def bot_detail(
             _load_bot_drawdown_breaker(request, identity.principal, bot_id, bot),
             _load_latest_signal(),
             _root_universe(request, identity.principal),
+            _load_bot_control_permissions(),
         )
         runtime = _runtime_dict(runtime_raw)
     except BotAdminError as error:
@@ -2932,6 +2959,8 @@ async def bot_detail(
                 identity.principal.roles, BotPermission.CONFIG_PUBLISH
             ),
             "bot": bot_view,
+            "can_pause_bot": BotPermission.RUNTIME_PAUSE in bot_control_permissions,
+            "can_resume_bot": BotPermission.RUNTIME_RESUME in bot_control_permissions,
             "bot_strategy_card_id": bot_strategy_card_id,
             "csrf_token": csrf_token,
             "config_parent_version_id": published.get("id", "") if published else "",
@@ -4165,29 +4194,28 @@ async def reports(
         except TradeJournalError:
             journal_attribution = None
 
-    resolved_scope = (scope or "bot").strip() or "bot"
-    start_text = parsed_start.isoformat() if parsed_start is not None else ""
-    end_text = parsed_end.isoformat() if parsed_end is not None else ""
-    normalized_criteria = criteria.normalized()
-    filter_pairs = [
-        (key, str(value))
-        for key, value in (
-            ("symbol", normalized_criteria.symbol),
-            ("side", normalized_criteria.side),
-            ("timeframe", normalized_criteria.timeframe),
-            ("strategy", normalized_criteria.strategy),
-            ("session_name", normalized_criteria.session_name),
-            ("weekday", normalized_criteria.weekday),
-        )
-        if value is not None and str(value) != ""
-    ]
-    export_params: list[tuple[str, str]] = [("scope", resolved_scope)]
-    if resolved_scope == "bot" and parsed_bot_id is not None:
-        export_params.append(("bot_id", str(parsed_bot_id)))
-    export_params.extend([("start", start_text), ("end", end_text), *filter_pairs])
-    export_csv_url = f"/admin/reports/export.csv?{urlencode(export_params)}"
-    bot_drilldown_suffix = urlencode([("start", start_text), ("end", end_text), *filter_pairs])
-
+    selection = {
+        "scope": (scope or "bot").strip() or "bot",
+        "bot_id": str(parsed_bot_id or ""),
+    }
+    window_params = {
+        "start": parsed_start.isoformat() if parsed_start is not None else "",
+        "end": parsed_end.isoformat() if parsed_end is not None else "",
+    }
+    comparison_params = {
+        "compare_start": parsed_compare_start.isoformat()
+        if parsed_compare_start is not None
+        else "",
+        "compare_end": parsed_compare_end.isoformat() if parsed_compare_end is not None else "",
+    }
+    filters = criteria.as_dict()
+    trade_params = window_params | {
+        name: value for name, value in filters.items() if value is not None
+    }
+    export_params = {name: value for name, value in selection.items() if value} | trade_params
+    navigation_params = trade_params | {
+        name: value for name, value in comparison_params.items() if value
+    }
     return templates.TemplateResponse(
         request=request,
         name="admin/reports.html",
@@ -4199,23 +4227,18 @@ async def reports(
             "report_error": report_error,
             "chart_data": chart_data,
             "chart_timeframe": chart_timeframe,
-            "start": start_text,
-            "end": end_text,
-            "scope": resolved_scope,
-            "bot_id": str(parsed_bot_id or "") if resolved_scope == "bot" else "",
-            "filters": criteria.as_dict(),
-            "export_csv_url": export_csv_url,
-            "bot_drilldown_suffix": bot_drilldown_suffix,
+            **selection,
+            **window_params,
+            **comparison_params,
+            "filters": filters,
+            "navigation_params": navigation_params,
+            "export_url": f"/admin/reports/export.csv?{urlencode(export_params)}",
             "breakdown": breakdown,
             "r_by_dimensions": r_by_dimensions,
             "mtm_analytics": mtm_analytics,
             "filtered_totals": filtered_totals,
             "filtered_hash": filtered_hash,
             "period_comparison": period_comparison,
-            "compare_start": parsed_compare_start.isoformat()
-            if parsed_compare_start is not None
-            else "",
-            "compare_end": parsed_compare_end.isoformat() if parsed_compare_end is not None else "",
             "journal_attribution": journal_attribution,
             "selected_journal": selected_journal,
         },
@@ -4651,18 +4674,16 @@ async def market_chart_page(
         )
     except BotReportError as error:
         raise _report_http_error(error) from error
-    bot_views = [
-        _bot_view({"id": bot.bot_id, "name": bot.name, "status": bot.status}) for bot in scope.bots
-    ]
-    selected: AdminBotView | None = None
+    selected = None
     if parsed_bot_id is not None:
-        selected = next((view for view in bot_views if view.id == str(parsed_bot_id)), None)
-    elif bot_views:
-        candidates = [view for view in bot_views if view.status == "ENABLED"] or bot_views
+        selected = next(bot for bot in scope.bots if bot.id == parsed_bot_id)
+    elif scope.bots:
+        candidates = [bot for bot in scope.bots if bot.status == "ENABLED"] or scope.bots
         selected = next(
-            (view for view in candidates if scope.open_symbols.get(UUID(view.id))), candidates[0]
+            (bot for bot in candidates if scope.open_symbols.get(bot.id)), candidates[0]
         )
     series = scope.series
+    available_symbols = [code for code, frames in series.items() if timeframe in frames]
     selected_symbol: str | None = None
     payload: dict[str, Any] | None = None
     signal_view: dict[str, Any] | None = None
@@ -4677,13 +4698,10 @@ async def market_chart_page(
                         status_code=404, detail="Chưa có nến đã lưu cho mã giao dịch này."
                     )
                 selected_symbol = requested_symbol
-            elif series:
+            elif available_symbols:
                 selected_symbol = next(
-                    iter(scope.open_symbols.get(UUID(selected.id), ())),
-                    next(
-                        (code for code, frames in series.items() if timeframe in frames),
-                        next(iter(series)),
-                    ),
+                    iter(scope.open_symbols.get(selected.id, ())),
+                    available_symbols[0],
                 )
             if selected_symbol is not None:
                 ob_higher = higher_ob_timeframe(timeframe)
@@ -4703,35 +4721,31 @@ async def market_chart_page(
                 ) = await asyncio.gather(
                     service.get_market_bars(
                         identity.principal,
-                        bot_id=UUID(selected.id),
+                        bot_id=selected.id,
                         symbol=selected_symbol,
                         timeframe=timeframe,
                         limit=MARKET_CHART_DEFAULT_LIMIT,
                     ),
                     service.get_market_bars(
                         identity.principal,
-                        bot_id=UUID(selected.id),
+                        bot_id=selected.id,
                         symbol=selected_symbol,
                         timeframe=ob_higher,
                         limit=MARKET_CHART_DEFAULT_LIMIT,
                     )
                     if ob_higher is not None
                     else _no_higher(),
-                    service.get_latest_signal(identity.principal, bot_id=UUID(selected.id)),
+                    service.get_latest_signal(identity.principal, bot_id=selected.id),
                     _calendar_events(request, identity.principal),
                     service.get_trade_history(
                         identity.principal,
-                        bot_id=UUID(selected.id),
+                        bot_id=selected.id,
                         symbol=selected_symbol,
                         start=now_utc - STATISTICS_WINDOW,
                         end=now_utc,
                     ),
-                    _decision_log_safe(
-                        service, identity.principal, bot_id=UUID(selected.id), limit=40
-                    ),
-                    _macro_h06_status(
-                        service, identity.principal, bot_id=UUID(selected.id), now=now_utc
-                    ),
+                    _decision_log_safe(service, identity.principal, bot_id=selected.id, limit=40),
+                    _macro_h06_status(service, identity.principal, bot_id=selected.id, now=now_utc),
                 )
                 # CK-2 mục 3: vai trò khung lấy từ setup/strategy đang ghim, không cứng trong UI.
                 strategy_id = ((signal_view or {}).get("card") or {}).get("strategy_id")
@@ -4745,21 +4759,17 @@ async def market_chart_page(
                     ),
                     service.get_market_overview(
                         identity.principal,
-                        bot_id=UUID(selected.id),
+                        bot_id=selected.id,
                         symbol=selected_symbol,
                         timeframe=timeframe,
                         mtf_roles=resolve_mtf_roles(strategy_id),
                     ),
                 )
                 payload["signal_card"] = _card_for_symbol(signal_view, selected_symbol)
-                # CK-6: bảng Entry — setup của các bot giao dịch mã này (hoặc chưa ghim mã).
+                # CK-6: bảng Entry theo phạm vi đọc báo cáo hiện hành.
                 setups = await service.get_setup_board(
                     identity.principal,
-                    bots=[
-                        (UUID(view.id), view.name)
-                        for view in bot_views
-                        if view.symbol in (None, selected_symbol)
-                    ],
+                    bots=[(bot.id, bot.name) for bot in scope.bots],
                     bonus=context_conditions(
                         datetime.now(UTC),
                         next_funding_time=_next_funding(overview),
@@ -4832,7 +4842,7 @@ async def market_chart_page(
                 }
             else:
                 signal_view = await service.get_latest_signal(
-                    identity.principal, bot_id=UUID(selected.id)
+                    identity.principal, bot_id=selected.id
                 )
         except BotReportError as error:
             raise _report_http_error(error) from error
@@ -4842,7 +4852,7 @@ async def market_chart_page(
         context={
             "identity": identity,
             "csrf_token": await issue_admin_csrf_token(request),
-            "bots": bot_views,
+            "bots": scope.bots,
             "selected_bot": selected,
             "series": series,
             "symbol_choices": coin_choices(

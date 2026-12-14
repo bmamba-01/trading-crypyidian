@@ -157,6 +157,7 @@
         const response = await fetch(window.location.href, {
           credentials: "same-origin",
           cache: "no-store",
+          headers: { "X-Crypidian-Background": "1" },
           headers: { Accept: "text/html" },
         });
         if (!response.ok) throw new Error(String(response.status));

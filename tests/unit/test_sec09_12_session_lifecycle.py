@@ -35,6 +35,7 @@ from trading_bot.auth.route_policy import assert_all_routes_have_policy
 from trading_bot.auth.router import current_identity, get_auth_service, require_csrf
 from trading_bot.auth.security import PasswordManager, TotpManager
 from trading_bot.auth.service import AuthenticationFailure, AuthIdentity, AuthService
+from trading_bot.auth.session_activity import passive_session_read
 from trading_bot.config.settings import AppSettings
 from trading_bot.ports.secrets import SecretProvider
 
@@ -617,6 +618,19 @@ async def test_sec09_idle_timeout_and_last_seen_throttle_and_absolute_12h() -> N
     new_csrf = await service.issue_csrf_token(login_res.cookie_value)
     assert session_row.last_seen_at == csrf_refresh_time
     await service.verify_csrf(login_res.cookie_value, new_csrf)
+
+    # Polling nền vẫn kiểm tra idle timeout nhưng không làm mới mốc hoạt động.
+    clock.advance(seconds=65)
+    passive_read_time = clock()
+    with passive_session_read():
+        await service.authenticate(login_res.cookie_value)
+        passive_csrf = await service.issue_csrf_token(login_res.cookie_value)
+    assert session_row.last_seen_at == csrf_refresh_time
+    await service.verify_csrf(login_res.cookie_value, passive_csrf)
+
+    # Ngữ cảnh passive được khôi phục sau request; thao tác chủ động vẫn làm mới phiên.
+    await service.authenticate(login_res.cookie_value)
+    assert session_row.last_seen_at == passive_read_time
 
     # Hoạt động liên tục mỗi 20 phút vẫn hợp lệ,
     # nhưng chạm trần tuyệt đối 12 giờ từ lúc login -> 401 dù vừa hoạt động!

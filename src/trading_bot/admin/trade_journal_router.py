@@ -317,7 +317,19 @@ async def save_report_journal_form(
         "bot_id": str(bot_id),
         "chart_trade_id": str(trade_id),
     }
-    for key in ("start", "end", "chart_timeframe"):
+    for key in (
+        "start",
+        "end",
+        "chart_timeframe",
+        "symbol",
+        "side",
+        "timeframe",
+        "strategy",
+        "session_name",
+        "weekday",
+        "compare_start",
+        "compare_end",
+    ):
         val = str(form.get(key) or "").strip()
         if val:
             params[key] = val
