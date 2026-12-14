@@ -2,6 +2,19 @@
 
 Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗi vòng phải đọc toàn bộ phần liên quan; sau vòng phải ghi nhật ký, rồi đọc lại mục vừa ghi để xác minh. Lưu quyết định, lỗi và bài học có ích cho vòng sau; không ghi secret, credential, dữ liệu cá nhân hoặc thông tin tài khoản sàn.
 
+## 2026-12-14 — Rà soát toàn diện & tinh chỉnh chi tiết `/admin/reports` (tất cả tab và khung)
+
+- **Phát hiện từ ảnh chụp toàn trang desktop/mobile:**
+  - `.report-filter__row--sub` (6 ô lọc chi tiết) bị rớt ô thứ 6 (`Đối chiếu đến`) xuống dòng riêng giãn hết chiều ngang.
+  - `.report-page .metric-grid` tự chia thành 5 cột hẹp trên `1440px` làm nhiều nhãn tiếng Việt xuống 2–3 dòng.
+  - `.report-market-context__form` để ô `Symbol` giãn 100% chiều ngang tách rời khỏi nút `Kiểm tra bối cảnh`.
+- **Thay đổi trong `src/trading_bot/static/pages/reports.css`:**
+  - Đặt `.report-filter__row--sub` thành lưới đối xứng 2 cột (`>= 720px`) / 3 cột (`>= 1024px`).
+  - Đặt `.report-page .metric-grid` thành 2 / 3 / 4 cột theo breakpoint (`720px` / `1080px` / `1380px`).
+  - Thu gọn `.report-market-context__form input` (`max-width: 14rem`) nằm cùng hàng với nút `Kiểm tra bối cảnh`.
+- **Kiểm chứng:** `pytest tests/unit/test_admin_reports_page_layout.py tests/e2e/test_cry371_reports_filters_playwright.py tests/unit/test_dark_mode_theme_sync.py -v` → **13 passed in 9.35s, 0 skipped**; đã kiểm tra lại ảnh chụp toàn trang + từng tab trên desktop (`1440×900`) và mobile (`390×844`, `overflow <= 1px`).
+
+
 ## 2026-12-14 — Tối ưu giao diện `/admin/reports`: xóa khối lặp, đồng bộ cỡ chữ & lưới 3–4 cột
 
 - **Phát hiện:**
