@@ -8,6 +8,7 @@ Repository không bao giờ ghi hay tính lại hàng ledger.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 from typing import Any
@@ -220,6 +221,15 @@ _MARK_PRICE_LOAD = (
 )
 
 
+@dataclass(frozen=True, slots=True)
+class ReportChartBot:
+    """Thông tin bot tối thiểu cho bộ chọn biểu đồ."""
+
+    bot_id: UUID
+    name: str
+    status: str
+
+
 class BotReportRepository:
     """Đọc ledger trong transaction do caller (UnitOfWork) quản lý."""
 
@@ -244,6 +254,35 @@ class BotReportRepository:
             .limit(limit)
         )
         return [_bot(row) for row in rows.all()]
+
+    async def list_chart_bots(self, *, workspace_id: UUID) -> list[ReportChartBot]:
+        """Trả các bot mà RLS của role đọc báo cáo cho phép xem."""
+        rows = await self._session.execute(
+            select(BotInstance.id, BotInstance.name, BotInstance.status)
+            .where(BotInstance.workspace_id == workspace_id)
+            .order_by(BotInstance.name, BotInstance.id)
+        )
+        return [ReportChartBot(bot_id, name, status) for bot_id, name, status in rows]
+
+    async def list_open_position_symbols(
+        self, *, workspace_id: UUID, bot_ids: Sequence[UUID], symbols: Sequence[str]
+    ) -> dict[UUID, list[str]]:
+        """Các mã đang mở vị thế của các bot đã được cấp quyền, mới nhất trước."""
+        rows = await self._session.execute(
+            select(TradeRecord.bot_id, TradeRecord.symbol)
+            .where(
+                TradeRecord.workspace_id == workspace_id,
+                TradeRecord.bot_id.in_(bot_ids),
+                TradeRecord.symbol.in_(symbols),
+                TradeRecord.status == "OPEN",
+            )
+            .group_by(TradeRecord.bot_id, TradeRecord.symbol)
+            .order_by(func.max(TradeRecord.opened_at).desc(), TradeRecord.symbol)
+        )
+        result: dict[UUID, list[str]] = {}
+        for bot_id, symbol in rows:
+            result.setdefault(bot_id, []).append(symbol)
+        return result
 
     async def load_bot_ledger(
         self,

@@ -8819,3 +8819,21 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - Ghi chú tiền tồn tại trên `dev`: `tests/unit/test_sec09_12_session_lifecycle.py::test_sec10_and_sec11_role_change_and_mfa_reset_revoke_or_rotate_sessions` đang trả `409` sẵn trên `dev` trước nhánh này.
   - Compose PostgreSQL E2E (`tests/e2e/test_cry237_member_admin_privileges_e2e.py`): **1 passed in 27.30s** (kiểm chứng `upgrade head`, `alembic check`, single head `5d0f3b2c8e19`, quyền `crypidian_admin_web`, RLS cách ly chéo workspace, từ chối `DELETE user_membership/user_invitation`/`UPDATE token_hash`, `downgrade 4c9e2a1b7d08` và re-upgrade).
   - Playwright E2E (`tests/e2e/test_cry506_members_playwright.py`): **1 passed in 4.74s** (0 CSP/console/page errors).
+
+### 2026-12-14 — `CRY-537` (`[WP-04C/admin-p2]`) Sửa độ chính xác Báo cáo, Biểu đồ, Live và quyền Admin
+
+- **Thay đổi đã triển khai:**
+  1. **Lệch bộ lọc HTML/CSV & đổi phạm vi workspace (`/admin/reports`):**
+     - `src/trading_bot/admin/web_router.py`, `src/trading_bot/templates/admin/reports.html`, `src/trading_bot/static/reports.js`: dùng `criteria.normalized()` dựng chung `export_csv_url` và `bot_drilldown_suffix` (giữ đầy đủ `symbol`, `side`, `timeframe`, `strategy`, `session_name`, `weekday`), bỏ `bot_id` rỗng và disable `#bot_id` khi `scope=workspace` (cả phía server lẫn JS).
+  2. **Chọn bot mặc định đúng quyền/trạng thái (`/admin/chart`):**
+     - `src/trading_bot/adapters/database/repositories/bot_reports.py`, `src/trading_bot/application/bot_reporting.py`, `src/trading_bot/admin/web_router.py`: bổ sung `list_chart_bots()`, `list_open_position_symbols()` và `get_market_chart_scope()` để `/admin/chart` ưu tiên bot `ENABLED` đang giữ vị thế mở trong phạm vi `REPORT_READ` theo RLS.
+  3. **Đọc hết sự kiện Live cùng thời điểm (`/admin/live`):**
+     - `src/trading_bot/domain/monitoring/live_monitor.py`, `src/trading_bot/application/live_monitor.py`, `src/trading_bot/adapters/database/repositories/live_monitor.py`: mở rộng `LiveCursor` lưu `source_ties` `(source, at, last_id)` khi một nguồn chạm `EVENT_SOURCE_LIMIT` tại cùng mốc `created_at`, dùng `(created_at > :since OR (created_at = :since AND id > :since_id))` để đọc nốt mà không kìm tiến độ các nguồn khác.
+  4. **Lượt đọc nền không gia hạn phiên (`last_seen_at`):**
+     - `src/trading_bot/auth/service.py`, `src/trading_bot/auth/dependencies.py`, `src/trading_bot/admin/live_monitor_router.py`: thêm `refresh_last_seen: bool = True` trên `AuthService.authenticate()`, truyền `refresh_last_seen=False` cho `BACKGROUND_READ_PATHS` (polling `/admin/api/...`, `/api/v1/incidents/operational-alerts`) và vòng kiểm tra SSE `/admin/api/live/stream`.
+  5. **Hiển thị thao tác Admin theo quyền thực tế (`/admin/bots/{id}`):**
+     - `src/trading_bot/admin/web_router.py`, `src/trading_bot/templates/admin/bot_detail.html`: truyền và áp dụng `is_owner`, `can_pause`, `can_resume`, `can_config_write`, `can_config_publish` theo `BotPermission` để ẩn form tạm dừng/tiếp tục/tắt/tạo & duyệt bản nháp khi role không có quyền.
+- **Kiểm chứng:**
+  - `ruff format --check` & `ruff check` trên toàn bộ 15 file sửa/mới + `git diff --check`: đạt.
+  - Unit tests (`test_cry537_admin_p2.py`, `test_admin_market_chart.py`, `test_admin_reports_page_layout.py`, `test_live_monitor_domain.py`, `test_live_monitor_service.py`, `test_admin_live_monitor_router.py`): **81 passed** (0 failed, 0 skipped).
+  - Playwright E2E (`test_cry371_reports_filters_playwright.py` + `test_admin_live_monitor_playwright.py` trong lượt chạy tổng hợp đạt 100%, `test_admin_market_chart_playwright.py` **6 passed in 41.96s**).

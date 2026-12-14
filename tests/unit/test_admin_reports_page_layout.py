@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import csv
 import json
 import re
 from datetime import UTC, datetime, timedelta
+from html import unescape
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
+from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 from fastapi import FastAPI
@@ -238,17 +241,87 @@ def test_workspace_report_lists_bots_with_drilldown_and_hides_bot_picker() -> No
         }
     )
     response = _client(_identity("owner"), service).get(
-        "/admin/reports", params={"scope": "workspace", "start": START, "end": END}
+        "/admin/reports",
+        params={"scope": "workspace", "start": START, "end": END, "weekday": "0"},
     )
     assert response.status_code == 200
     html = response.text
     assert 'id="bot-select-wrap" hidden' in html
+    assert '<select id="bot_id" name="bot_id" disabled>' in html
     assert 'id="tab-report-bots"' in html
     assert 'id="tab-report-closed"' not in html
     assert "<strong>Bot ETH ngắn hạn</strong>" in html
-    assert f"scope=bot&bot_id={BOT_ID}" in html
+    drilldown = re.search(r'href="(/admin/reports\?scope=bot[^"]+)"', html)
+    assert drilldown is not None
+    assert parse_qs(urlsplit(unescape(drilldown[1])).query) == {
+        "scope": ["bot"],
+        "bot_id": [BOT_ID],
+        "start": [START],
+        "end": [END],
+        "weekday": ["0"],
+    }
+    export = re.search(r'href="(/admin/reports/export\.csv\?[^"]+)"', html)
+    assert export is not None
+    assert parse_qs(urlsplit(unescape(export[1])).query, keep_blank_values=True) == {
+        "scope": ["workspace"],
+        "start": [START],
+        "end": [END],
+        "weekday": ["0"],
+    }
     assert "Không có giao dịch đã đóng trong khoảng." in html
     assert "Số bot tổng hợp" in html
+
+
+def test_report_export_link_keeps_all_trade_filters_and_matches_html() -> None:
+    payload = _bot_payload(FULL_TOTALS)
+    matching = dict(
+        TRADE,
+        closed_at="2026-11-09T07:00:00+00:00",
+        opened_at="2026-11-09T06:00:00+00:00",
+        timeframe="1h",
+        strategy_release_id="h01 + h02 & qa",
+    )
+    payload["trades"] = [
+        matching,
+        dict(matching, trade_id=str(uuid4()), closed_at="2026-11-09T09:00:00+00:00"),
+        dict(matching, trade_id=str(uuid4()), closed_at="2026-11-10T07:00:00+00:00"),
+    ]
+    service = _bot_service(FULL_TOTALS)
+    service.get_bot_report.return_value = _Report(payload)
+    client = _client(_identity("owner"), service)
+    html = _get(
+        client,
+        symbol=" ethusdt ",
+        side=" short ",
+        timeframe="1H",
+        strategy="h01 + h02 & qa",
+        session_name=" asia ",
+        weekday="0",
+        compare_start="2026-11-01T00:00:00+00:00",
+        compare_end="2026-11-02T00:00:00+00:00",
+        chart_trade_id=TRADE_ID,
+    )
+
+    export = re.search(r'href="(/admin/reports/export\.csv\?[^"]+)"', html)
+    assert export is not None
+    href = unescape(export[1])
+    assert parse_qs(urlsplit(href).query, keep_blank_values=True) == {
+        "scope": ["bot"],
+        "bot_id": [BOT_ID],
+        "start": [START],
+        "end": [END],
+        "symbol": ["ETHUSDT"],
+        "side": ["SHORT"],
+        "timeframe": ["1h"],
+        "strategy": ["h01 + h02 & qa"],
+        "session_name": ["ASIA"],
+        "weekday": ["0"],
+    }
+    response = client.get(href)
+    assert response.status_code == 200
+    assert f'data-copy="{response.headers["x-report-hash"]}"' in html
+    rows = list(csv.DictReader(response.text.lstrip("\ufeff").splitlines()))
+    assert [(row["trade_id"], row["net_pnl"]) for row in rows] == [(TRADE_ID, "-59.99")]
 
 
 def test_empty_reports_page_shows_guidance_without_null_json() -> None:

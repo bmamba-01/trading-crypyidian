@@ -172,7 +172,11 @@ async def ledger_async():
 
     workspace = UUID(STATE["workspaces"]["qa"])
     prepared = STATE["prepared"]
-    base = datetime.now(UTC).replace(microsecond=0)
+    base = (
+        datetime.fromisoformat(STATE["base"])
+        if "base" in STATE
+        else datetime.now(UTC).replace(microsecond=0)
+    )
     repository = PaperLedgerRepository()
     engine, sessions = sessions_factory()
     created = {}

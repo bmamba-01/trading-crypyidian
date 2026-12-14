@@ -27,7 +27,10 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from trading_bot.adapters.database.repositories.bot_grants import BotGrantRepository
-from trading_bot.adapters.database.repositories.bot_reports import BotReportRepository
+from trading_bot.adapters.database.repositories.bot_reports import (
+    BotReportRepository,
+    ReportChartBot,
+)
 from trading_bot.application.market_chart import (
     MARKET_CHART_INTERVAL_SECONDS,
     MARKET_CHART_MAX_LIMIT,
@@ -67,6 +70,7 @@ __all__ = [
     "BotReportError",
     "BotReportQuery",
     "BotReportingService",
+    "MarketChartScope",
     "ReportScope",
 ]
 
@@ -309,6 +313,15 @@ class AdminReportReadUnitOfWork:
             await self._authorization_unit.__aexit__(type(error), error, error.__traceback__)
             raise
         await self._authorization_unit.__aexit__(exc_type, exc, traceback)
+
+
+@dataclass(frozen=True, slots=True)
+class MarketChartScope:
+    """Bot, khung nến và mã đang giữ vị thế mà người xem có quyền đọc."""
+
+    bots: list[ReportChartBot]
+    series: dict[str, list[str]]
+    open_symbols: dict[UUID, list[str]]
 
 
 class BotReportingService:
@@ -1002,57 +1015,64 @@ class BotReportingService:
                 raise _not_found() from error
             if await repository.get_bot(workspace_id=principal.workspace_id, bot_id=bot_id) is None:
                 raise _not_found()
-            cached = self._series_cache.get(principal.workspace_id)
-            now_mono = time.monotonic()
-            if (
-                cached is not None
-                and cached[1]
-                and (now_mono - cached[0]) < self._series_cache_ttl_seconds
-            ):
-                return {symbol: list(frames) for symbol, frames in cached[1].items()}
-            pairs: list[str] = await repository.list_market_series(
-                workspace_id=principal.workspace_id, as_of=datetime.now(UTC)
-            )
+            return await self._load_market_series(repository, principal.workspace_id)
+
+    async def _load_market_series(
+        self, repository: BotReportRepository, workspace_id: UUID
+    ) -> dict[str, list[str]]:
+        cached = self._series_cache.get(workspace_id)
+        if cached is not None and (time.monotonic() - cached[0]) < self._series_cache_ttl_seconds:
+            return {symbol: list(frames) for symbol, frames in cached[1].items()}
+        pairs = await repository.list_market_series(
+            workspace_id=workspace_id, as_of=datetime.now(UTC)
+        )
         series: dict[str, list[str]] = {}
         for pair in pairs:
             symbol, timeframe, _source = pair.split("|", 2)
-            frames = (
-                series.setdefault(symbol, []) if timeframe in MARKET_CHART_INTERVAL_SECONDS else []
-            )
-            if timeframe in MARKET_CHART_INTERVAL_SECONDS and timeframe not in frames:
-                frames.append(timeframe)
+            if timeframe in MARKET_CHART_INTERVAL_SECONDS:
+                frames = series.setdefault(symbol, [])
+                if timeframe not in frames:
+                    frames.append(timeframe)
         order = list(MARKET_CHART_INTERVAL_SECONDS)
         result = {symbol: sorted(frames, key=order.index) for symbol, frames in series.items()}
         if result:
-            self._series_cache[principal.workspace_id] = (time.monotonic(), result)
+            self._series_cache[workspace_id] = (time.monotonic(), result)
         return {symbol: list(frames) for symbol, frames in result.items()}
 
-    async def list_open_position_symbols(self, principal: Principal, *, bot_id: UUID) -> list[str]:
-        """Danh sách symbol đang có vị thế mở của ``bot_id`` (theo thứ tự mới nhất)."""
+    async def get_market_chart_scope(
+        self, principal: Principal, *, bot_id: UUID | None, symbol: str | None, timeframe: str
+    ) -> MarketChartScope:
+        """RLS áp quyền REPORT_READ hiện hành cho bot và vị thế trong cùng snapshot."""
+        if not role_allows_bot_permission(principal.roles, BotPermission.REPORT_READ):
+            if bot_id is not None:
+                raise _not_found()
+            return MarketChartScope([], {}, {})
+        workspace_id = principal.workspace_id
         async with self._read_unit(
-            workspace_id=principal.workspace_id,
-            bot_id=bot_id,
+            workspace_id=workspace_id,
             actor_membership_id=principal.membership_id,
             snapshot_read_only=True,
         ) as unit:
             repository = self._repository(unit.session)
-            try:
-                await self._grants(unit.authorization_session).require(
-                    principal, bot_id=bot_id, permission=BotPermission.REPORT_READ
-                )
-            except PermissionError as error:
-                raise _not_found() from error
-            if await repository.get_bot(workspace_id=principal.workspace_id, bot_id=bot_id) is None:
+            bots = await repository.list_chart_bots(workspace_id=workspace_id)
+            if bot_id is not None and not any(bot.bot_id == bot_id for bot in bots):
                 raise _not_found()
-            positions = await repository.open_positions(
-                workspace_id=principal.workspace_id, bot_id=bot_id
-            )
-        symbols: list[str] = []
-        for pos in positions:
-            sym = str(pos.get("symbol") or "").strip().upper()
-            if sym and sym not in symbols:
-                symbols.append(sym)
-        return symbols
+            if not bots:
+                return MarketChartScope([], {}, {})
+            series = await self._load_market_series(repository, workspace_id)
+            symbols = [
+                code
+                for code, frames in series.items()
+                if timeframe in frames and (symbol is None or code == symbol)
+            ]
+            open_symbols = {}
+            if symbols and (bot_id is None or symbol is None):
+                open_symbols = await repository.list_open_position_symbols(
+                    workspace_id=workspace_id,
+                    bot_ids=[bot_id] if bot_id is not None else [bot.bot_id for bot in bots],
+                    symbols=symbols,
+                )
+            return MarketChartScope(bots, series, open_symbols)
 
     async def get_market_bars(
         self,

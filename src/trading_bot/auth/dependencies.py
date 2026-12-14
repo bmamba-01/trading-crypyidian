@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 from typing import Annotated, NoReturn, cast
 from urllib.parse import urlsplit
 
@@ -34,13 +35,43 @@ def raise_auth_failure(error: AuthenticationFailure) -> NoReturn:
     raise HTTPException(status_code=error.status_code, detail=detail) from error
 
 
+# Các endpoint đọc nền (polling / SSE) không được tự động gia hạn phiên (last_seen_at).
+BACKGROUND_READ_PATHS: frozenset[str] = frozenset(
+    {
+        "/admin/api/live/snapshot",
+        "/admin/api/live/stream",
+        "/admin/api/dashboard/realtime",
+        "/admin/api/bots/{bot_id}/realtime",
+        "/admin/api/chart",
+        "/admin/api/chart/overview",
+        "/admin/api/chart/strategy-diagnostics",
+        "/admin/api/workers/readiness",
+        "/admin/api/workbench/metrics-alerts",
+        "/api/v1/incidents/operational-alerts",
+    }
+)
+
+
+def _is_background_read(request: Request) -> bool:
+    if request.method.upper() != "GET":
+        return False
+    route = request.scope.get("route")
+    route_path = getattr(route, "path", None)
+    path = route_path if isinstance(route_path, str) else request.url.path
+    return path in BACKGROUND_READ_PATHS
+
+
 async def current_identity(
     request: Request, service: Annotated[AuthService, Depends(get_auth_service)]
 ) -> AuthIdentity:
     """Xác thực cookie phiên ở mọi request và trả về ``AuthIdentity`` hiện hành."""
     cookie_value = read_session_cookie(request)
+    refresh_last_seen = not _is_background_read(request)
     try:
-        identity = await service.authenticate(cookie_value)
+        if "refresh_last_seen" in inspect.signature(service.authenticate).parameters:
+            identity = await service.authenticate(cookie_value, refresh_last_seen=refresh_last_seen)
+        else:
+            identity = await service.authenticate(cookie_value)
     except AuthenticationFailure as error:
         raise_auth_failure(error)
     request.state.security_identity = identity

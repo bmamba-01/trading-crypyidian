@@ -85,26 +85,59 @@ class LiveCursor:
     """Con trỏ dòng sự kiện theo thời điểm ghi DB (``created_at``), dùng làm SSE ``id``."""
 
     recorded_at: datetime
+    # Điểm nối cho từng nguồn chạm LIMIT tại cùng mốc ``created_at``: (source, at, last_id).
+    source_ties: tuple[tuple[str, datetime, str], ...] = ()
 
     def encode(self) -> str:
-        return self.recorded_at.astimezone(UTC).isoformat()
+        base = self.recorded_at.astimezone(UTC).isoformat()
+        if not self.source_ties:
+            return base
+        parts = [
+            f"{source}@{at.astimezone(UTC).isoformat()}#{row_id}"
+            for source, at, row_id in sorted(self.source_ties)
+        ]
+        return f"{base}|" + ";".join(parts)
 
     def query_floor(self) -> datetime:
         return self.recorded_at - CURSOR_OVERLAP
 
+    def tie_for(self, source: str) -> tuple[datetime, str] | None:
+        for item_source, at, row_id in self.source_ties:
+            if item_source == source:
+                return at, row_id
+        return None
+
     @classmethod
     def parse(cls, raw: str | None) -> LiveCursor | None:
         """Đọc con trỏ từ ``Last-Event-ID``/query; giá trị lạ hoặc không có múi giờ bị bỏ."""
-        if not raw or len(raw) > 64:
+        if not raw or len(raw) > 2048:
             return None
+        cleaned = raw.strip()
+        base_part, sep, ties_part = cleaned.partition("|")
         try:
             # Query string chưa mã hóa biến "+00:00" thành " 00:00"; khôi phục dấu múi giờ.
-            value = datetime.fromisoformat(raw.strip().replace(" ", "+"))
+            value = datetime.fromisoformat(base_part.replace(" ", "+"))
         except ValueError:
             return None
         if value.tzinfo is None:
             return None
-        return cls(value.astimezone(UTC))
+        parsed_ties: list[tuple[str, datetime, str]] = []
+        if sep:
+            if not ties_part:
+                return None
+            for chunk in ties_part.split(";"):
+                source, at_sep, rest = chunk.partition("@")
+                ts_raw, id_sep, row_id = rest.partition("#")
+                if not source or not at_sep or not id_sep or not row_id:
+                    return None
+                try:
+                    tie_at = datetime.fromisoformat(ts_raw.replace(" ", "+"))
+                except ValueError:
+                    return None
+                if tie_at.tzinfo is None:
+                    return None
+                parsed_ties.append((source, tie_at.astimezone(UTC), row_id))
+        return cls(value.astimezone(UTC), tuple(parsed_ties))
 
 
 def _decimal(value: object) -> Decimal | None:

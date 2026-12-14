@@ -452,6 +452,7 @@
     </form>
     {% endif %}
 
+    {% if can_pause %}
     <form method="post" action="/admin/bots/{{ bot.id }}/pause" class="bot-action-form">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <label for="pause-reason">Lý do tạm dừng</label>
@@ -460,7 +461,9 @@
         <button type="submit" class="btn btn-warning">{{ ico("pause") }}Tạm dừng bot</button>
       </div>
     </form>
+    {% endif %}
 
+    {% if can_resume %}
     <form method="post" action="/admin/bots/{{ bot.id }}/resume" class="bot-action-form">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <input type="hidden" name="expected_revision" value="{{ bot.control_revision }}">
@@ -470,6 +473,7 @@
         <button type="submit" class="btn btn-success">{{ ico("play") }}Tiếp tục bot</button>
       </div>
     </form>
+    {% endif %}
 
     {% if is_owner %}
     <form method="post" action="/admin/bots/{{ bot.id }}/disable" class="bot-action-form bot-action-form--danger">
@@ -672,7 +676,7 @@
             <td data-label="PnL ròng (USDT)">{{ item.baseline.net_pnl or "—" }} → {{ item.variant.net_pnl or "—" }}</td>
             <td data-label="Drawdown/coin">{{ item.baseline.max_drawdown or "—" }} → {{ item.variant.max_drawdown or "—" }}</td>
             <td data-label="Thao tác">
-              {% if item.draftable %}
+              {% if item.draftable and can_config_write %}
               <form method="post" action="/admin/bots/{{ bot.id }}/ai-proposals/{{ item.id }}/draft">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                 <button type="submit" class="btn btn-sm btn-outline">Tạo bản nháp từ đề xuất</button>
@@ -713,15 +717,19 @@
     <div class="bot-draft">
       <p class="bot-draft__title">Bản nháp <code class="bot-draft__id" title="{{ config_draft.id }}">{{ config_draft.id }}</code> — phiên bản {{ config_draft.revision }}<button type="button" class="copy-btn" data-copy="{{ config_draft.id }}" aria-label="Sao chép mã bản nháp {{ config_draft.id }}" title="Sao chép mã đầy đủ">{{ ico("copy") }}</button></p>
       <div class="bot-draft__actions">
+        {% if can_config_write %}
         <form method="post" action="/admin/bots/{{ bot.id }}/config-drafts/{{ config_draft.id }}/validate">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <button type="submit" class="btn btn-sm btn-outline">Kiểm định bản nháp</button>
         </form>
+        {% endif %}
+        {% if can_config_publish %}
         <form method="post" action="/admin/bots/{{ bot.id }}/config-drafts/{{ config_draft.id }}/publish">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <input type="hidden" name="expected_revision" value="{{ config_draft.revision }}">
           <button type="submit" class="btn btn-sm btn-primary">Công bố bản nháp</button>
         </form>
+        {% endif %}
       </div>
       {% if exit_review %}
       <div class="bot-exit-review" id="exit-review">
@@ -737,6 +745,7 @@
     </div>
     {% endif %}
 
+    {% if can_config_write %}
     {% set overlay = overlay_form %}
     <form class="bot-filter-form bot-overlay-form" method="post" action="/admin/bots/{{ bot.id }}/config-drafts" aria-describedby="overlay-form-help">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -810,6 +819,9 @@
         <button type="submit" class="btn btn-outline bot-filter-form__submit">Tạo bản nháp từ JSON</button>
       </form>
     </details>
+    {% else %}
+    <p class="bot-field-help">Vai trò hiện tại chỉ có quyền xem cấu hình, không có quyền tạo hoặc công bố bản nháp.</p>
+    {% endif %}
   </section>
   </div>
 </div>

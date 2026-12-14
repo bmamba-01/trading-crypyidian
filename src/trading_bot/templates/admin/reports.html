@@ -113,7 +113,7 @@
       </div>
       <div class="report-field report-field--bot" id="bot-select-wrap"{% if scope == "workspace" %} hidden{% endif %}>
         <label for="bot_id">Bot giao dịch</label>
-        <select id="bot_id" name="bot_id">
+        <select id="bot_id" name="bot_id"{% if scope == "workspace" %} disabled{% endif %}>
           <option value="">Không chọn bot</option>
           {% for bot in bots %}
             <option value="{{ bot.id }}" {% if bot_id == bot.id %}selected{% endif %}>{{ bot.name }}</option>
@@ -131,17 +131,16 @@
       <div class="report-filter__actions">
         <button type="submit" class="btn btn-primary btn--icon" aria-label="Phân tích báo cáo" title="Phân tích báo cáo">{{ ico("chart") }}</button>
         {% if report %}
-        {% set f = filters | default({}) %}
         <a
           class="btn btn-secondary report-export"
-          href="/admin/reports/export.csv?scope={{ scope | urlencode }}&bot_id={{ bot_id | urlencode }}&start={{ start | urlencode }}&end={{ end | urlencode }}&symbol={{ (f.symbol or '') | urlencode }}&side={{ (f.side or '') | urlencode }}&timeframe={{ (f.timeframe or '') | urlencode }}&strategy={{ (f.strategy or '') | urlencode }}"
+          href="{{ export_csv_url }}"
           data-testid="export-reports-csv"
         >{{ ico("download") }} Xuất CSV</a>
         {% endif %}
       </div>
     </div>
     {% set f = filters | default({}) %}
-    <details class="report-advanced-filters"{% if f.symbol or f.side or f.timeframe or f.strategy or compare_start or compare_end %} open{% endif %}>
+    <details class="report-advanced-filters"{% if f.symbol or f.side or f.timeframe or f.strategy or f.session_name or f.weekday is not none or compare_start or compare_end %} open{% endif %}>
       <summary>Bộ lọc chi tiết &amp; so sánh khoảng thời gian</summary>
       <div class="report-filter__row report-filter__row--sub">
         <div class="report-field">
@@ -835,7 +834,7 @@
               <td class="num">{{ pnl(item.net_pnl, asset) }}</td>
               <td class="num">{{ money(item.total_cost, asset) }}</td>
               <td class="num">{{ money(item.max_drawdown, asset) }}</td>
-              <td class="report-table__action"><a class="icon-link" href="/admin/reports?scope=bot&bot_id={{ row.bot_id | urlencode }}&start={{ start | urlencode }}&end={{ end | urlencode }}">{{ ico("search") }}<span>Xem báo cáo bot</span></a></td>
+              <td class="report-table__action"><a class="icon-link" href="/admin/reports?scope=bot&bot_id={{ row.bot_id | urlencode }}{% if bot_drilldown_suffix %}&{{ bot_drilldown_suffix }}{% endif %}">{{ ico("search") }}<span>Xem báo cáo bot</span></a></td>
             </tr>
             {% else %}
             <tr><td>{% if row.bot_id in bot_names %}<strong>{{ bot_names[row.bot_id] }}</strong>{% else %}{{ id_chip(row.bot_id, "mã bot") }}{% endif %}</td><td colspan="7" class="value-muted">Không có giao dịch đã đóng trong khoảng.</td></tr>

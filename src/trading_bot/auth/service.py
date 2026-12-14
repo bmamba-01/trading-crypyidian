@@ -390,7 +390,9 @@ class AuthService:
             email=normalized_email,
         )
 
-    async def authenticate(self, cookie_value: str | None) -> AuthIdentity:
+    async def authenticate(
+        self, cookie_value: str | None, *, refresh_last_seen: bool = True
+    ) -> AuthIdentity:
         workspace_id, raw_token = parse_cookie_value(cookie_value)
         now = self._clock()
         failure: AuthenticationFailure | None = None
@@ -439,7 +441,7 @@ class AuthService:
                 elif session.mfa_verified_at is None or session.csrf_token_hash is None:
                     failure = AuthenticationFailure(401, "Phiên đăng nhập cần xác thực lại")
                 else:
-                    if should_refresh_last_seen(
+                    if refresh_last_seen and should_refresh_last_seen(
                         session,
                         now=now,
                         refresh_interval=self._last_seen_refresh_interval,

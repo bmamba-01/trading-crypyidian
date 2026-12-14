@@ -31,8 +31,14 @@ from tests.e2e.csp_harness import (
     watch_browser_violations,
 )
 from tests.e2e.test_admin_trading_revamp_playwright import MockRevampAuthService
+from trading_bot.adapters.database.repositories.bot_reports import ReportChartBot
 from trading_bot.admin.presentation import label_vi, local_time, number_vi, pnl_tone
 from trading_bot.admin.web_router import router as admin_web_router
+from trading_bot.application.bot_reporting import (
+    NOT_FOUND_MESSAGE,
+    BotReportError,
+    MarketChartScope,
+)
 from trading_bot.application.market_overview import build_market_overview
 from trading_bot.auth.policy import Principal
 from trading_bot.auth.security import LoginRateLimiter
@@ -138,18 +144,6 @@ SIGNAL_VIEW = {
 }
 
 
-class _AdminService:
-    async def list_bots(self, principal: Principal) -> list[dict[str, Any]]:
-        return [
-            {
-                "id": str(BOT_ID),
-                "name": "Bot BTC kiểm thử",
-                "status": "ENABLED",
-                "account": {"mode": "PAPER", "status": "ACTIVE"},
-            }
-        ]
-
-
 class _Reporting:
     def __init__(self) -> None:
         self.bars = _bars()
@@ -158,8 +152,16 @@ class _Reporting:
         self.setup_calls: list[dict[str, Any]] = []
         self.history_calls: list[dict[str, Any]] = []
 
-    async def list_market_series(self, principal: Principal, *, bot_id: UUID) -> dict:
-        return {"BTCUSDT": ["5m", "4h"], "ETHUSDT": ["1h"]}
+    async def get_market_chart_scope(
+        self, principal: Principal, *, bot_id: UUID | None, symbol: str | None, timeframe: str
+    ) -> MarketChartScope:
+        if bot_id is not None and bot_id != BOT_ID:
+            raise BotReportError(404, "REPORT_NOT_FOUND", NOT_FOUND_MESSAGE)
+        return MarketChartScope(
+            bots=[ReportChartBot(BOT_ID, "Bot BTC kiểm thử", "ENABLED")],
+            series={"BTCUSDT": ["5m", "4h"], "ETHUSDT": ["1h"]},
+            open_symbols={},
+        )
 
     async def get_latest_signal(self, principal: Principal, *, bot_id: UUID) -> dict:
         return SIGNAL_VIEW
@@ -496,7 +498,6 @@ def _app() -> FastAPI:
     app.state.templates = templates
     app.state.login_limiter = LoginRateLimiter()
     app.state.auth_service = MockRevampAuthService()
-    app.state.bot_admin_service = _AdminService()
     app.state.bot_reporting_service = _Reporting()
     app.state.market_scanner_service = _Scanner()
     app.state.worker_readiness_provider = lambda: [
