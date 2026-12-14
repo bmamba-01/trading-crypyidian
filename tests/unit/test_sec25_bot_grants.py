@@ -116,7 +116,7 @@ def test_bot_grant_model_and_migration_have_expiry_reason_and_history_guard() ->
     table = BotGrant.__table__
     assert {"expires_at", "reason", "revoke_reason"} <= set(table.columns.keys())
 
-    migration = Path("migrations/versions/e9f1a3b5c7d9_sec25_bot_grant_expiry_reason.py").read_text(
+    migration = Path("migrations/versions/7a2b4c6d8e0f_sec25_bot_grant_expiry_reason.py").read_text(
         encoding="utf-8"
     )
     assert 'down_revision: str | None = "e1f3a5b7c9d1"' in migration

@@ -39,7 +39,7 @@ def test_member_admin_migration_single_head() -> None:
     assert module.down_revision == "4c9e2a1b7d08"
     alembic_cfg = Config(str(ROOT / "alembic.ini"))
     alembic_cfg.set_main_option("script_location", str(ROOT / "migrations"))
-    assert ScriptDirectory.from_config(alembic_cfg).get_heads() == ["c4e6a8b0d2f4"]
+    assert ScriptDirectory.from_config(alembic_cfg).get_heads() == ["7a2b4c6d8e0f"]
 
 
 def test_member_admin_upgrade_enables_rls_and_minimal_grants(

@@ -40,7 +40,7 @@ def test_revision_chain_and_single_head() -> None:
     assert module.down_revision == "4c9e2a1b7d08"
     cfg = Config(str(ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(ROOT / "migrations"))
-    assert ScriptDirectory.from_config(cfg).get_heads() == ["c4e6a8b0d2f4"]
+    assert ScriptDirectory.from_config(cfg).get_heads() == ["7a2b4c6d8e0f"]
 
 
 def test_upgrade_grants_only_least_privilege_and_enables_forced_rls(

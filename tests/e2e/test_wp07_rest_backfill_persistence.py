@@ -131,7 +131,7 @@ def run_backfill_compose_probe(
             )
             assert error_marker is not None, downgrade_output[:3000]
         current = compose("run", "--rm", "--no-deps", "migrator", "alembic", "current")
-        assert re.fullmatch(r"c4e6a8b0d2f4 \(head\)(?: \(mergepoint\))?", current.stdout.strip()), (
+        assert re.fullmatch(r"7a2b4c6d8e0f \(head\)(?: \(mergepoint\))?", current.stdout.strip()), (
             current.stdout
         )
         compose("run", "--rm", "--no-deps", "migrator", "alembic", "check")

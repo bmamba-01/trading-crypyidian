@@ -39,7 +39,7 @@ def test_risk_decision_idempotency_index_migration(monkeypatch: pytest.MonkeyPat
     assert module.down_revision == "5d0f3b2c8e19"
     alembic_cfg = Config(str(ROOT / "alembic.ini"))
     alembic_cfg.set_main_option("script_location", str(ROOT / "migrations"))
-    assert ScriptDirectory.from_config(alembic_cfg).get_heads() == ["c4e6a8b0d2f4"]
+    assert ScriptDirectory.from_config(alembic_cfg).get_heads() == ["7a2b4c6d8e0f"]
 
     up = " ".join(_statements(module, "upgrade", monkeypatch))
     assert "CREATE INDEX IF NOT EXISTS ix_risk_decision_idempotency_key" in up
