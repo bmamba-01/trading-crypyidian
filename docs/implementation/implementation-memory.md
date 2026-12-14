@@ -8852,3 +8852,12 @@ Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗ
   - `ruff format --check` & `ruff check` trên toàn bộ 15 file sửa/mới + `git diff --check`: đạt.
   - Unit tests (`test_cry537_admin_p2.py`, `test_admin_market_chart.py`, `test_admin_reports_page_layout.py`, `test_live_monitor_domain.py`, `test_live_monitor_service.py`, `test_admin_live_monitor_router.py`): **81 passed** (0 failed, 0 skipped).
   - Playwright E2E (`test_cry371_reports_filters_playwright.py` + `test_admin_live_monitor_playwright.py` trong lượt chạy tổng hợp đạt 100%, `test_admin_market_chart_playwright.py` **6 passed in 41.96s**).
+
+### 2026-12-14 — `CRY-154` (`[WP-03D/Task7]`) Done: Đối soát khởi động/reconnect & readiness venue
+
+- **Bằng chứng:** CRY-294 (`1821e409`) đã triển khai `VenueAuthoritativeSnapshot`, `reconcile_venue_startup/reconnect`, 7 outcome fail-closed, `VenueStartupReadinessGate`, incident foreign trên PostgreSQL; CRY-295 (`ff54e406`) đã viết runbook `docs/operations/wp03d-venue-execution-runbook.md` 6 kịch bản + `test_wp03d_runbook_verification.py`.
+- **Kiểm chứng (worktree `cry-154-wp03d`, base `origin/dev@3c5d2d58`):**
+  - `uv run pytest -q tests/unit/test_wp03d_runbook_verification.py tests/unit/test_venue_readiness.py tests/unit/test_venue_reconciliation.py tests/e2e/test_wp03d_venue_reconciliation_e2e.py` → **6 passed in 19.06s**, 0 skipped (trên nhánh tạm đã dọn duplicate migration để E2E chạy).
+  - `ruff check` & `ruff format --check` trên 5 file → clean; `git diff --check` sạch.
+- **Blocker repo (không thuộc CRY-154):** duplicate Alembic head `5d0f3b2c8e19` (file `_cry237...` cũ vs `_wp01d...` mới) gây `Multiple head revisions`; owner CRY-237 cần dọn bản trùng và cập nhật test migration. E2E WP-03D pass trên nhánh tạm đã bỏ bản trùng.
+- **Trạng thái:** CRY-154 → Done, comment #5908; không mở LIVE/entitlement, không thêm schema. WP-03C (CRY-153) vẫn Backlog và phụ thuộc stream/partial-fill riêng; WP-03/Task9 (CRY-156) vẫn là gate tích hợp cuối.
