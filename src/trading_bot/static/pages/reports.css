@@ -417,9 +417,18 @@
   --bs-gutter-x: 0;
   --bs-gutter-y: 0;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 13rem), 1fr));
-  column-gap: 1.25rem;
+  grid-template-columns: minmax(0, 1fr);
+  column-gap: 1.5rem;
   margin: 0;
+}
+@media (min-width: 720px) {
+  .report-page .metric-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (min-width: 1080px) {
+  .report-page .metric-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (min-width: 1380px) {
+  .report-page .metric-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 .report-page .metric-grid > .metric-item {
   display: flex;
@@ -615,7 +624,18 @@
 /* CRY-371: bộ lọc chi tiết, so sánh hai khoảng và phân rã hiệu năng (desktop + mobile). */
 .report-advanced-filters { margin-top: 0.65rem; }
 .report-advanced-filters > summary { cursor: pointer; font-size: 0.875rem; font-weight: 600; color: var(--text-muted); }
-.report-filter__row--sub { margin-top: 0.55rem; }
+.report-filter__row--sub {
+  margin-top: 0.55rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.55rem 0.75rem;
+}
+@media (min-width: 720px) {
+  .report-filter__row--sub { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (min-width: 1024px) {
+  .report-filter__row--sub { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
 .report-comparison, .report-breakdown { padding: 0.7rem 0.85rem; margin-bottom: 0.75rem; min-width: 0; }
 .report-comparison h3, .report-breakdown h3 { margin: 0 0 0.5rem; font-size: var(--fs-md); font-weight: 700; }
 .report-comparison-grid, .report-breakdown-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: 0.55rem; }
@@ -639,8 +659,8 @@
 .report-market-context { padding: 0.85rem 1rem; margin-bottom: 1rem; min-width: 0; }
 .report-market-context h3 { margin: 0 0 0.4rem; font-size: 1rem; }
 .report-market-context__form { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-bottom: 0.6rem; }
-.report-market-context__form label { font-size: 0.82rem; color: var(--text-muted); }
-.report-market-context__form input { min-width: 8rem; max-width: 100%; padding: 0.35rem 0.5rem; font: inherit; }
+.report-market-context__form label { font-size: 0.82rem; color: var(--text-muted); margin: 0; }
+.report-market-context__form input { width: auto; min-width: 10rem; max-width: 14rem; padding: 0.35rem 0.55rem; font: inherit; }
 .report-market-context__result { min-height: 1.2rem; font-size: 0.82rem; overflow-wrap: anywhere; }
 .market-context-summary { margin: 0 0 0.5rem; color: var(--text-muted); }
 .market-context-alerts { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-bottom: 0.5rem; }
