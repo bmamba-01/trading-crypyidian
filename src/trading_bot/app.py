@@ -128,6 +128,7 @@ from trading_bot.application.bot_runtime_registry import BotRuntimeRegistry
 from trading_bot.application.bot_runtime_supervisor import BotRuntimeSupervisor
 from trading_bot.application.economic_calendar import EconomicCalendarService
 from trading_bot.application.flatten_all import FlattenAllService
+from trading_bot.application.killzone_schedule import KillzoneScheduleService
 from trading_bot.application.learning_incident_entry_hold import (
     LearningIncidentEntryHoldService,
 )
@@ -604,6 +605,9 @@ def create_app(
                 EconomicCalendarService(active_session_factory)
                 if active_session_factory is not None
                 else None
+            )
+            application.state.killzone_schedule_service = KillzoneScheduleService(
+                active_session_factory
             )
             application.state.analyst_review_service = (
                 AnalystReviewService(

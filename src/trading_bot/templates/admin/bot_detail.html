@@ -798,6 +798,16 @@
         <p class="bot-field-help">Release này không có thông số thoát chỉnh được.</p>
         {% endif %}
       </fieldset>
+      <div class="bot-field">
+        <label for="overlay-htf-filter">Bộ lọc khung lớn (CK-2)</label>
+        <select id="overlay-htf-filter" name="higher_timeframe_filter" aria-describedby="overlay-htf-filter-help">
+          <option value="">Kế thừa (tắt mặc định)</option>
+          <option value="block">Chặn khi ngược khung lớn</option>
+          <option value="warn">Chỉ cảnh báo</option>
+          <option value="off">Tắt bộ lọc</option>
+        </select>
+        <p id="overlay-htf-filter-help" class="bot-field-help">Chọn Chặn / Chỉ cảnh báo / Tắt sẽ lưu ở overlay schema v2; không đổi hash release cũ.</p>
+      </div>
       <button type="submit" class="btn btn-secondary bot-filter-form__submit">Tạo bản nháp</button>
     </form>
 

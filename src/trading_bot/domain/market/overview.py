@@ -11,7 +11,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Literal
+from typing import Any, Literal
 
 from trading_bot.domain.market.sessions import (
     DEFAULT_SESSIONS,
@@ -287,3 +287,56 @@ def mtf_consensus(cells: Sequence[TimeframeTrend], *, primary: str) -> MtfConsen
         f"{aligned}/{len(directional)} khung có xu hướng cùng chiều"
     )
     return MtfConsensus(primary, primary_cell.trend, aligned, len(directional), label)
+
+
+HigherTimeframeFilterMode = Literal["block", "warn", "off"]
+
+
+def evaluate_higher_timeframe_filter(
+    *,
+    mode: HigherTimeframeFilterMode,
+    setup_direction: str,
+    higher_trend: TrendState | None,
+) -> dict[str, Any]:
+    """Đánh giá bộ lọc khung lớn cho setup (CRY-221 / CK-2): Chặn / Chỉ cảnh báo / Tắt."""
+    if mode not in ("block", "warn", "off"):
+        raise ValueError("Chế độ bộ lọc khung lớn không hợp lệ.")
+    norm = (setup_direction or "").strip().upper()
+    setup_trend: TrendState = (
+        "up"
+        if norm in ("LONG", "BUY", "UP", "BULLISH")
+        else "down"
+        if norm in ("SHORT", "SELL", "DOWN", "BEARISH")
+        else "unknown"
+    )
+    if mode == "off" or higher_trend not in ("up", "down") or setup_trend not in ("up", "down"):
+        return {
+            "mode": mode,
+            "allowed": True,
+            "warning": None,
+            "reason_code": None,
+            "higher_trend": higher_trend,
+        }
+    if setup_trend == higher_trend:
+        return {
+            "mode": mode,
+            "allowed": True,
+            "warning": None,
+            "reason_code": None,
+            "higher_trend": higher_trend,
+        }
+    if mode == "block":
+        return {
+            "mode": mode,
+            "allowed": False,
+            "warning": "Setup ngược xu hướng khung lớn — đã chặn.",
+            "reason_code": "HIGHER_TIMEFRAME_CONFLICT",
+            "higher_trend": higher_trend,
+        }
+    return {
+        "mode": mode,
+        "allowed": True,
+        "warning": "Cảnh báo: setup ngược xu hướng khung lớn.",
+        "reason_code": "HIGHER_TIMEFRAME_WARNING",
+        "higher_trend": higher_trend,
+    }

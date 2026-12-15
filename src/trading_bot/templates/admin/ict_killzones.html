@@ -1,0 +1,83 @@
+{% extends "admin/base.html" %}
+{% block title %}Bảng giờ Killzone ICT &amp; Macro · Crypidian{% endblock %}
+{% block content %}
+<section class="page-head">
+  <div>
+    <h1>Bảng giờ Killzone ICT &amp; Macro</h1>
+    <p class="muted">
+      Quy ước giờ New York (<code>America/New_York</code>, tự xử lý DST).
+      Phiên bản: <code>{{ schedule.version }}</code> · Mã băm: <code>{{ schedule.table_hash[:12] }}</code>
+    </p>
+  </div>
+  <div class="actions">
+    <a class="btn btn-secondary" href="/admin/chart">Quay lại biểu đồ</a>
+  </div>
+</section>
+
+{% if killzone_notice %}
+<div class="notice success" role="status">{{ killzone_notice }}</div>
+{% endif %}
+
+<form method="post" action="/admin/ict-killzones" class="card stack">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+
+  <div class="stack">
+    <h2>Khung Killzone &amp; Silver Bullet</h2>
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>Khóa</th>
+          <th>Nhãn hiển thị</th>
+          <th>Loại</th>
+          <th>Mở (HH:MM NY)</th>
+          <th>Đóng (HH:MM NY)</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in base_rows %}
+        <tr>
+          <td>
+            <code>{{ row.key }}</code>
+            <input type="hidden" name="kz_key" value="{{ row.key }}" />
+            <input type="hidden" name="kz_kind" value="{{ row.kind }}" />
+          </td>
+          <td>
+            <input type="text" name="kz_label" value="{{ row.label_vi }}" {% if not can_write %}readonly{% endif %} required />
+          </td>
+          <td>{{ "Silver Bullet" if row.kind == "silver_bullet" else "Killzone" }}</td>
+          <td>
+            <input type="text" name="kz_start" value="{{ row.start.strftime('%H:%M') }}" pattern="\d{2}:\d{2}" {% if not can_write %}readonly{% endif %} required />
+          </td>
+          <td>
+            <input type="text" name="kz_end" value="{{ row.end.strftime('%H:%M') }}" pattern="\d{2}:\d{2}" {% if not can_write %}readonly{% endif %} required />
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <div class="stack">
+    <h2>Cửa sổ Macro (xx:50–xx:10 giờ New York)</h2>
+    <p class="muted">Chọn các giờ để bật cửa sổ macro 20 phút (<code>xx:50</code> đến <code>(xx+1):10</code>).</p>
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;">
+      {% for h in all_hours %}
+      <label class="checkbox-pill">
+        <input type="checkbox" name="macro_hours" value="{{ h }}" {% if h in macro_hours %}checked{% endif %} {% if not can_write %}disabled{% endif %} />
+        <span>{{ "%02d:50–%02d:10" % (h, (h + 1) % 24) }}</span>
+      </label>
+      {% endfor %}
+    </div>
+  </div>
+
+  {% if can_write %}
+  <div class="stack">
+    <label for="kz-reason">Lý do thay đổi (bắt buộc để ghi audit, 3–300 ký tự)</label>
+    <input id="kz-reason" type="text" name="reason" minlength="3" maxlength="300" placeholder="Ví dụ: Bật thêm cửa sổ Macro 13:50–14:10 phiên NY chiều" required />
+  </div>
+  <div class="actions">
+    <button type="submit" class="btn btn-primary">Lưu bảng giờ &amp; tăng version</button>
+  </div>
+  {% endif %}
+</form>
+{% endblock %}

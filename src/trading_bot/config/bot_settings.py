@@ -203,20 +203,30 @@ class BotExitOverlay(FrozenSettingsModel):
         return exit_override_from_payload(self.model_dump(mode="json", exclude_none=True))
 
 
-class BotConfigOverlay(FrozenSettingsModel):
-    """Overlay bot schema v1; resolver kiểm thêm ràng buộc so với root đã publish."""
+HigherTimeframeFilterMode = Literal["block", "warn", "off"]
 
-    schema_version: Literal[1]
+
+class BotConfigOverlay(FrozenSettingsModel):
+    """Overlay bot schema v1/v2; v2 bổ sung ``higher_timeframe_filter`` (CRY-221)."""
+
+    schema_version: Literal[1, 2]
     strategy: BotStrategyOverlay | None = None
     universe: BotUniverseOverlay | None = None
     risk: BotRiskOverlay | None = None
     exit: BotExitOverlay | None = None
+    higher_timeframe_filter: HigherTimeframeFilterMode | None = None
 
     @model_validator(mode="before")
     @classmethod
     def reject_secret_fields(cls, value: Any) -> Any:
         _reject_secret_keys(value, "")
         return value
+
+    @model_validator(mode="after")
+    def validate_v1_forbids_htf_filter(self) -> BotConfigOverlay:
+        if self.schema_version == 1 and self.higher_timeframe_filter is not None:
+            raise ValueError("Trường higher_timeframe_filter yêu cầu overlay schema_version=2.")
+        return self
 
 
 def canonical_overlay(overlay: BotConfigOverlay) -> dict[str, Any]:

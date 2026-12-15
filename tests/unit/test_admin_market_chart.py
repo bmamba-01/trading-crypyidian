@@ -542,7 +542,7 @@ def test_payload_has_ict_layer_with_killzones_zones_and_counts() -> None:
     payload = build_market_chart_payload(symbol="BTCUSDT", timeframe="5m", bars=bars)
     ict = payload["ict"]
     assert payload["formula_versions"]["ict"] == "ck3-ict-v1"
-    assert payload["formula_versions"]["killzone_table"] == "ck3-killzone-v1"
+    assert payload["formula_versions"]["killzone_table"] == "ck3-killzone-v2"
     # 5m: có dải killzone trong khoảng dữ liệu, tối đa 3 ngày gần nhất.
     assert ict["killzones"]
     first_bar, last_bar = bars[0]["time"], bars[-1]["time"] + 300

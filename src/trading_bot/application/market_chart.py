@@ -22,8 +22,10 @@ from trading_bot.domain.market.chart_overlays import (
 )
 from trading_bot.domain.market.features import atr, ema, macd, rsi, vwap
 from trading_bot.domain.market.ict import (
+    DEFAULT_KILLZONES,
     ICT_FORMULA_VERSION,
     KILLZONE_TABLE_VERSION,
+    KillzoneDefinition,
     PriceZone,
     balanced_price_ranges,
     equal_levels,
@@ -272,6 +274,7 @@ def _ict_payload(
     higher_bars: Sequence[Mapping[str, Any]] | None = None,
     higher_timeframe: str | None = None,
     higher_interval: timedelta | None = None,
+    killzone_definitions: Sequence[KillzoneDefinition] = DEFAULT_KILLZONES,
 ) -> dict[str, Any]:
     """Lớp ICT/SMC (CK-3) đã giới hạn số vùng; OB thêm đúng một khung lớn hơn đã đóng."""
     if not open_times:
@@ -299,7 +302,7 @@ def _ict_payload(
                 "start": int(item.open_at.timestamp()),
                 "end": int(item.close_at.timestamp()),
             }
-            for item in killzone_windows(window_start, last_close_at)
+            for item in killzone_windows(window_start, last_close_at, killzone_definitions)
         ]
     gaps = fair_value_gaps(opens, highs, lows, closes, atr_values=atr_values)
     groups: dict[str, tuple[PriceZone, ...]] = {
@@ -524,6 +527,8 @@ def build_market_chart_payload(
     bars: Sequence[Mapping[str, Any]],
     higher_bars: Sequence[Mapping[str, Any]] | None = None,
     generated_at: datetime | None = None,
+    killzone_definitions: Sequence[KillzoneDefinition] = DEFAULT_KILLZONES,
+    killzone_table_version: str = KILLZONE_TABLE_VERSION,
 ) -> dict[str, Any]:
     """Dữ liệu JSON cho trang chart; ``bars`` đã sắp tăng dần theo ``time`` (epoch giây UTC)."""
     if timeframe not in MARKET_CHART_INTERVAL_SECONDS:
@@ -545,7 +550,7 @@ def build_market_chart_payload(
             "liquidity": LIQUIDITY_FORMULA_VERSION,
             "volume_profile": VOLUME_PROFILE_FORMULA_VERSION,
             "ict": ICT_FORMULA_VERSION,
-            "killzone_table": KILLZONE_TABLE_VERSION,
+            "killzone_table": killzone_table_version,
             "tpo": TPO_FORMULA_VERSION,
             "vsa": VSA_FORMULA_VERSION,
             "zigzag": ZIGZAG_FORMULA_VERSION,
@@ -583,7 +588,7 @@ def build_market_chart_payload(
         )
         return payload
 
-    cache_key = (symbol, timeframe, str(payload["fingerprint"]))
+    cache_key = (symbol, timeframe, f"{payload['fingerprint']}:{killzone_table_version}")
     with _CHART_PAYLOAD_CACHE_LOCK:
         cached = _CHART_PAYLOAD_CACHE.get(cache_key)
         if cached is not None:
@@ -786,6 +791,7 @@ def build_market_chart_payload(
         higher_interval=(
             timedelta(seconds=MARKET_CHART_INTERVAL_SECONDS[higher]) if higher is not None else None
         ),
+        killzone_definitions=killzone_definitions,
     )
 
     if open_times and interval_seconds <= SESSION_MAX_INTERVAL_SECONDS:

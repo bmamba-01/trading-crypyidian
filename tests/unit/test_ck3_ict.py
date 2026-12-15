@@ -25,7 +25,7 @@ from trading_bot.domain.market.structure import SwingPoint, market_structure
 
 def test_versions_are_pinned() -> None:
     assert ICT_FORMULA_VERSION == "ck3-ict-v1"
-    assert KILLZONE_TABLE_VERSION == "ck3-killzone-v1"
+    assert KILLZONE_TABLE_VERSION == "ck3-killzone-v2"
 
 
 def test_killzones_follow_new_york_dst_and_cross_midnight() -> None:

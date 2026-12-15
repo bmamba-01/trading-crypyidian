@@ -88,6 +88,10 @@ from trading_bot.application.economic_calendar import (
     EconomicCalendarService,
 )
 from trading_bot.application.flatten_all import FlattenAllError, FlattenAllService
+from trading_bot.application.killzone_schedule import (
+    KillzoneScheduleError,
+    KillzoneScheduleService,
+)
 from trading_bot.application.learning_post_mortem import LearningPostMortemService
 from trading_bot.application.market_chart import (
     MARKET_CHART_DEFAULT_LIMIT,
@@ -3229,6 +3233,10 @@ def _overlay_from_form(values: dict[str, str]) -> dict[str, Any]:
     exit_block = _exit_from_form(values)
     if exit_block:
         overlay["exit"] = exit_block
+    htf_filter = values.get("higher_timeframe_filter", "").strip()
+    if htf_filter:
+        overlay["schema_version"] = 2
+        overlay["higher_timeframe_filter"] = htf_filter
     return overlay
 
 
@@ -4749,6 +4757,17 @@ async def market_chart_page(
                 )
                 # CK-2 mục 3: vai trò khung lấy từ setup/strategy đang ghim, không cứng trong UI.
                 strategy_id = ((signal_view or {}).get("card") or {}).get("strategy_id")
+                kz_state = _killzone_schedule_service(request).get_for_workspace(
+                    identity.principal.workspace_id
+                )
+                overview_kwargs: dict[str, Any] = {
+                    "bot_id": selected.id,
+                    "symbol": selected_symbol,
+                    "timeframe": timeframe,
+                    "mtf_roles": resolve_mtf_roles(strategy_id),
+                }
+                if kz_state.revision > 0:
+                    overview_kwargs["killzone_definitions"] = kz_state.definitions
                 payload, overview = await asyncio.gather(
                     asyncio.to_thread(
                         build_market_chart_payload,
@@ -4756,14 +4775,10 @@ async def market_chart_page(
                         timeframe=timeframe,
                         bars=bars,
                         higher_bars=higher_bars,
+                        killzone_definitions=kz_state.definitions,
+                        killzone_table_version=kz_state.version,
                     ),
-                    service.get_market_overview(
-                        identity.principal,
-                        bot_id=selected.id,
-                        symbol=selected_symbol,
-                        timeframe=timeframe,
-                        mtf_roles=resolve_mtf_roles(strategy_id),
-                    ),
+                    service.get_market_overview(identity.principal, **overview_kwargs),
                 )
                 payload["signal_card"] = _card_for_symbol(signal_view, selected_symbol)
                 # CK-6: bảng Entry theo phạm vi đọc báo cáo hiện hành.
@@ -5020,8 +5035,16 @@ async def market_chart_api(
     )
     if fp is not None and fp == fingerprint:
         return {"status": "unchanged", "fingerprint": fingerprint}
+    kz_state = _killzone_schedule_service(request).get_for_workspace(
+        identity.principal.workspace_id
+    )
     payload = build_market_chart_payload(
-        symbol=chart_symbol, timeframe=timeframe, bars=bars, higher_bars=higher_bars
+        symbol=chart_symbol,
+        timeframe=timeframe,
+        bars=bars,
+        higher_bars=higher_bars,
+        killzone_definitions=kz_state.definitions,
+        killzone_table_version=kz_state.version,
     )
     try:
         signal_view = await _reporting_service(request).get_latest_signal(
@@ -5051,8 +5074,18 @@ async def market_overview_api(
     if chart_symbol is None:
         raise HTTPException(status_code=422, detail="Thiếu mã giao dịch (symbol).")
     try:
+        kz_state = _killzone_schedule_service(request).get_for_workspace(
+            identity.principal.workspace_id
+        )
+        overview_kwargs: dict[str, Any] = {
+            "bot_id": bot_id,
+            "symbol": chart_symbol,
+            "timeframe": timeframe,
+        }
+        if kz_state.revision > 0:
+            overview_kwargs["killzone_definitions"] = kz_state.definitions
         overview = await _reporting_service(request).get_market_overview(
-            identity.principal, bot_id=bot_id, symbol=chart_symbol, timeframe=timeframe
+            identity.principal, **overview_kwargs
         )
     except BotReportError as error:
         raise _report_http_error(error) from error
@@ -5859,6 +5892,118 @@ async def economic_calendar_delete(
     except EconomicCalendarError as error:
         raise _calendar_http_error(error) from error
     return _calendar_redirect("deleted")
+
+
+_KILLZONE_NOTICES = {
+    "updated": "Đã cập nhật bảng giờ killzone ICT và ghi nhật ký kiểm toán.",
+}
+
+
+def _killzone_schedule_service(request: Request) -> KillzoneScheduleService:
+    service = cast(
+        KillzoneScheduleService | None,
+        getattr(request.app.state, "killzone_schedule_service", None),
+    )
+    if service is None:
+        service = KillzoneScheduleService(getattr(request.app.state, "session_factory", None))
+        request.app.state.killzone_schedule_service = service
+    return service
+
+
+@router.get(
+    "/ict-killzones",
+    dependencies=[
+        permission_route(
+            Permission.SETTINGS_READ,
+            denied_detail="Không đủ quyền xem cấu hình bảng giờ killzone ICT.",
+        )
+    ],
+)
+async def ict_killzones_page(
+    request: Request,
+    identity: Annotated[AuthIdentity, Depends(current_identity)],
+    notice: str | None = None,
+) -> Response:
+    """Trang cấu hình bảng giờ killzone ICT và cửa sổ macro ``xx:50–xx:10`` (CRY-223)."""
+    csrf_token = await _auth_service(request).issue_csrf_token(read_session_cookie(request))
+    schedule = _killzone_schedule_service(request).get_for_workspace(
+        identity.principal.workspace_id
+    )
+    base_rows = [item for item in schedule.definitions if item.kind != "macro"]
+    return _templates(request).TemplateResponse(
+        request=request,
+        name="admin/ict_killzones.html",
+        context={
+            "identity": identity,
+            "csrf_token": csrf_token,
+            "schedule": schedule,
+            "base_rows": base_rows,
+            "macro_hours": set(schedule.macro_hours),
+            "all_hours": list(range(24)),
+            "killzone_notice": _KILLZONE_NOTICES.get(notice or ""),
+            "can_write": authorize(identity.principal, Permission.SETTINGS_WRITE),
+        },
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@router.post(
+    "/ict-killzones",
+    dependencies=[
+        permission_route(
+            Permission.SETTINGS_WRITE,
+            csrf=CsrfMode.FORM,
+            denied_detail="Không đủ quyền chỉnh sửa bảng giờ killzone ICT.",
+        )
+    ],
+)
+async def ict_killzones_update(
+    request: Request,
+    identity: Annotated[AuthIdentity, Depends(current_identity)],
+) -> Response:
+    """Lưu bảng giờ killzone ICT & giờ macro do owner chọn, tăng version và ghi audit (CRY-223)."""
+    multi_fields = frozenset(
+        {"kz_key", "kz_label", "kz_kind", "kz_start", "kz_end", "macro_hours"}
+    )
+    values = await _parse_form(request, multi_value_fields=multi_fields)
+    await _verify_form_csrf(request, values)
+
+    macro_hours: list[int] = []
+    raw_macro = values.get("macro_hours", "").strip()
+    if raw_macro:
+        for item in raw_macro.splitlines():
+            part = item.strip()
+            if not part:
+                continue
+            try:
+                macro_hours.append(int(part))
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail="Giờ macro không hợp lệ.") from exc
+
+    keys = values.get("kz_key", "").splitlines()
+    labels = values.get("kz_label", "").splitlines()
+    kinds = values.get("kz_kind", "").splitlines()
+    starts = values.get("kz_start", "").splitlines()
+    ends = values.get("kz_end", "").splitlines()
+    if not (len(keys) == len(labels) == len(kinds) == len(starts) == len(ends)) or not keys:
+        raise HTTPException(status_code=422, detail="Dữ liệu bảng giờ killzone không đầy đủ.")
+    rows = [
+        {"key": k, "label_vi": lbl, "kind": knd, "start": st, "end": en}
+        for k, lbl, knd, st, en in zip(keys, labels, kinds, starts, ends, strict=True)
+    ]
+    try:
+        await _killzone_schedule_service(request).update_for_workspace(
+            identity.principal,
+            rows=rows,
+            macro_hours=macro_hours,
+            reason=values.get("reason", ""),
+        )
+    except KillzoneScheduleError as error:
+        raise HTTPException(status_code=error.status_code, detail=error.message) from error
+    return Response(
+        status_code=303,
+        headers={"Location": "/admin/ict-killzones?notice=updated", "Cache-Control": "no-store"},
+    )
 
 
 SCANNER_VOLUME_CHOICES = (0, 1_000_000, 5_000_000, 10_000_000, 50_000_000, 100_000_000)

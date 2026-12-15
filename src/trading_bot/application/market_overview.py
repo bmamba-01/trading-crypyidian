@@ -14,7 +14,7 @@ from typing import Any
 
 from trading_bot.application.market_chart import MARKET_CHART_INTERVAL_SECONDS
 from trading_bot.domain.market.chart_quality import data_status
-from trading_bot.domain.market.ict import active_killzones
+from trading_bot.domain.market.ict import DEFAULT_KILLZONES, KillzoneDefinition, active_killzones
 from trading_bot.domain.market.overview import (
     MTF_FORMULA_VERSION,
     OVERVIEW_FORMULA_VERSION,
@@ -187,6 +187,7 @@ def build_market_overview(
     open_gaps: Sequence[Mapping[str, Any]] = (),
     source_label: str = "—",
     mtf_roles: tuple[tuple[str, str], ...] | None = None,
+    killzone_definitions: Sequence[KillzoneDefinition] = DEFAULT_KILLZONES,
 ) -> dict[str, Any]:
     """JSON cho dải thông số (CK-1) và ma trận đa khung (CK-2) của một mã."""
     roles = mtf_roles or MTF_ROLES
@@ -315,7 +316,7 @@ def build_market_overview(
                 "kind": item.kind,
                 "close_at": item.close_at.isoformat(),
             }
-            for item in active_killzones(now)
+            for item in active_killzones(now, killzone_definitions)
         ],
         "mtf": {
             "cells": payload_cells,

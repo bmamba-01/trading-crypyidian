@@ -24,17 +24,20 @@ Quy ước:
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import hashlib
+import json
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
-from typing import Literal
+from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
 from trading_bot.domain.market.structure import StructureBreak, SwingPoint
 
 ICT_FORMULA_VERSION = "ck3-ict-v1"
-KILLZONE_TABLE_VERSION = "ck3-killzone-v1"
+KILLZONE_TABLE_VERSION = "ck3-killzone-v2"
 KILLZONE_TIMEZONE = "America/New_York"
+DEFAULT_MACRO_HOURS: tuple[int, ...] = (9,)
 
 Direction = Literal["bullish", "bearish"]
 KillzoneKind = Literal["killzone", "silver_bullet", "macro"]
@@ -52,8 +55,30 @@ class KillzoneDefinition:
     end: time
 
 
+def build_macro_windows(hours: Sequence[int]) -> tuple[KillzoneDefinition, ...]:
+    """Sinh các cửa sổ macro ``xx:50–(xx+1):10`` (giờ New York) theo danh sách giờ owner chọn."""
+    unique_hours: list[int] = []
+    seen: set[int] = set()
+    for raw in hours:
+        if isinstance(raw, bool) or not isinstance(raw, int) or not 0 <= raw <= 23:
+            raise ValueError("Giờ macro phải là số nguyên trong khoảng 0..23.")
+        if raw not in seen:
+            seen.add(raw)
+            unique_hours.append(raw)
+    return tuple(
+        KillzoneDefinition(
+            key=f"macro_{hour:02d}50",
+            label_vi=f"Macro {hour:02d}:50–{(hour + 1) % 24:02d}:10",
+            kind="macro",
+            start=time(hour, 50),
+            end=time((hour + 1) % 24, 10),
+        )
+        for hour in sorted(unique_hours)
+    )
+
+
 # Bảng giờ có version (KILLZONE_TABLE_VERSION); đổi giờ phải đổi version.
-DEFAULT_KILLZONES: tuple[KillzoneDefinition, ...] = (
+DEFAULT_BASE_KILLZONES: tuple[KillzoneDefinition, ...] = (
     KillzoneDefinition("asia", "Killzone Á", "killzone", time(20, 0), time(0, 0)),
     KillzoneDefinition("london", "Killzone London", "killzone", time(2, 0), time(5, 0)),
     KillzoneDefinition("ny_am", "Killzone NY sáng", "killzone", time(7, 0), time(10, 0)),
@@ -67,8 +92,100 @@ DEFAULT_KILLZONES: tuple[KillzoneDefinition, ...] = (
     KillzoneDefinition(
         "silver_bullet_pm", "Silver Bullet NY chiều", "silver_bullet", time(14, 0), time(15, 0)
     ),
-    KillzoneDefinition("macro_0950", "Macro 09:50–10:10", "macro", time(9, 50), time(10, 10)),
 )
+DEFAULT_KILLZONES: tuple[KillzoneDefinition, ...] = DEFAULT_BASE_KILLZONES + build_macro_windows(
+    DEFAULT_MACRO_HOURS
+)
+
+
+def _parse_hhmm(raw: str) -> time:
+    text = raw.strip()
+    parts = text.split(":")
+    if len(parts) != 2:
+        raise ValueError(f"Giờ '{raw}' phải có dạng HH:MM.")
+    hour = int(parts[0])
+    minute = int(parts[1])
+    if not (0 <= hour <= 23 and 0 <= minute <= 59):
+        raise ValueError(f"Giờ '{raw}' nằm ngoài khoảng hợp lệ.")
+    return time(hour, minute)
+
+
+def parse_killzone_table(
+    rows: Sequence[Mapping[str, Any]],
+    *,
+    macro_hours: Sequence[int] | None = None,
+) -> tuple[KillzoneDefinition, ...]:
+    """Kiểm tra và chuẩn hóa bảng giờ killzone từ cấu hình Admin."""
+    parsed: list[KillzoneDefinition] = []
+    seen_keys: set[str] = set()
+    for row in rows:
+        key = str(row.get("key", "")).strip()
+        label_vi = str(row.get("label_vi", "")).strip()
+        kind = str(row.get("kind", "")).strip()
+        if not key or not label_vi:
+            raise ValueError("Mỗi dòng killzone phải có key và nhãn hiển thị.")
+        if kind not in ("killzone", "silver_bullet", "macro"):
+            raise ValueError(f"Loại killzone không hợp lệ: {kind}.")
+        if macro_hours is not None and kind == "macro":
+            continue
+        if key in seen_keys:
+            raise ValueError(f"Trùng khóa killzone: {key}.")
+        start = _parse_hhmm(str(row.get("start", "")))
+        end = _parse_hhmm(str(row.get("end", "")))
+        if start == end:
+            raise ValueError(f"Giờ mở và đóng của '{key}' không được trùng nhau.")
+        seen_keys.add(key)
+        parsed.append(
+            KillzoneDefinition(
+                key=key,
+                label_vi=label_vi,
+                kind=kind,  # type: ignore[arg-type]
+                start=start,
+                end=end,
+            )
+        )
+    if macro_hours is not None:
+        for macro_def in build_macro_windows(macro_hours):
+            if macro_def.key in seen_keys:
+                raise ValueError(f"Trùng khóa macro: {macro_def.key}.")
+            seen_keys.add(macro_def.key)
+            parsed.append(macro_def)
+    if not parsed:
+        raise ValueError("Bảng killzone phải có ít nhất một cửa sổ.")
+    return tuple(parsed)
+
+
+def serialize_killzone_table(
+    definitions: Sequence[KillzoneDefinition],
+    *,
+    version: str = KILLZONE_TABLE_VERSION,
+) -> dict[str, Any]:
+    """Xuất bảng giờ killzone dạng JSON để lưu phiên bản và hiển thị trên Admin."""
+    return {
+        "version": version,
+        "timezone": KILLZONE_TIMEZONE,
+        "definitions": [
+            {
+                "key": item.key,
+                "label_vi": item.label_vi,
+                "kind": item.kind,
+                "start": item.start.strftime("%H:%M"),
+                "end": item.end.strftime("%H:%M"),
+            }
+            for item in definitions
+        ],
+    }
+
+
+def killzone_table_hash(
+    definitions: Sequence[KillzoneDefinition],
+    *,
+    version: str = KILLZONE_TABLE_VERSION,
+) -> str:
+    """Tính SHA-256 canonical cho bảng giờ killzone để ghi audit before/after."""
+    payload = serialize_killzone_table(definitions, version=version)
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 @dataclass(frozen=True, slots=True)

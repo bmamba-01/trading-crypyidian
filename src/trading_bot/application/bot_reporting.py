@@ -1254,6 +1254,7 @@ class BotReportingService:
         timeframe: str,
         now: datetime | None = None,
         mtf_roles: tuple[tuple[str, str], ...] | None = None,
+        killzone_definitions: Any = None,
     ) -> dict[str, Any]:
         """Dải thông số (CK-1) và ma trận đa khung (CK-2) của một symbol, chỉ đọc.
 
@@ -1334,6 +1335,11 @@ class BotReportingService:
                 else "—"
             ),
             mtf_roles=roles,
+            **(
+                {"killzone_definitions": killzone_definitions}
+                if killzone_definitions is not None
+                else {}
+            ),
         )
 
     async def get_regime_probabilities(

@@ -13,7 +13,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from decimal import Decimal
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 from uuid import UUID
 
 from pydantic import ValidationError
@@ -125,6 +125,8 @@ class EffectiveBotConfig:
     exit_override: ExitOverride | None = None
     # CRY-231 (CK-12): múi giờ cửa sổ lỗ cấu hình từ workspace risk settings.
     loss_window_timezone: str | None = None
+    # CRY-221 (CK-2): bộ lọc khung lớn cho setup (off / warn / block).
+    higher_timeframe_filter: Literal["block", "warn", "off"] = "off"
 
     def strategy_selection(self) -> StrategySelection:
         """Hợp đồng strategy runtime; version ghim là root để khớp PlannerSettings."""
@@ -177,6 +179,8 @@ def compute_effective_hash(config: EffectiveBotConfig) -> str:
     if config.exit_override is not None:
         # Chỉ thêm khi bot có ghi đè: hash của cấu hình cũ giữ nguyên.
         payload["exit_override"] = config.exit_override.payload()
+    if config.higher_timeframe_filter != "off":
+        payload["higher_timeframe_filter"] = config.higher_timeframe_filter
     canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
@@ -271,6 +275,7 @@ def resolve_effective_bot_config(
         effective_hash="",
         exit_override=evaluation.exit_override,
         loss_window_timezone=workspace_settings.settings.risk.loss_window_timezone,
+        higher_timeframe_filter=overlay.higher_timeframe_filter or "off",
     )
     return replace(config, effective_hash=compute_effective_hash(config))
 
