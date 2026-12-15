@@ -6,15 +6,24 @@ from decimal import Decimal
 from uuid import UUID
 
 import pytest
+from tests.fixtures.sig4_runtime_replay import DAY, build_sig4_bundle
 from tests.unit.test_backtest_dataset_replay_observations import bundle
 
+from trading_bot.application.backtest_dataset_funding import ReplayFundingSeries
+from trading_bot.application.backtest_dataset_replay_bundle import (
+    build_backtest_dataset_replay_bundle,
+)
 from trading_bot.application.backtest_dataset_replay_observations import (
     build_backtest_dataset_replay_observations,
 )
 from trading_bot.application.backtest_replay_executor import build_backtest_replay_plan
 from trading_bot.application.backtest_replay_jobs import BacktestReplayJobSubmission
-from trading_bot.application.backtest_sensitivity import SensitivityScenario
+from trading_bot.application.backtest_sensitivity import (
+    SensitivityScenario,
+    _manifest_for_scenario,
+)
 from trading_bot.application.runtime_replay_evaluator import RuntimePaperReplayComparison
+from trading_bot.domain.execution.funding import FundingSettlement
 from trading_bot.domain.execution.paper import PaperExecutionGateway
 
 JOB_ID = UUID("84fdc281-3db5-41fb-b4aa-8f2de1807ab9")
@@ -167,6 +176,138 @@ def test_executor_uses_only_one_base_scenario_and_matching_paper_context(
     assert gateway.policy.fee_rate == Decimal("0.001")
     assert gateway.policy.slippage_rate == Decimal("0.002")
     assert gateway.policy.spread_rate == Decimal("0")
+
+
+def test_executor_wires_spread_and_funding_cost_stress_scenarios(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    raw = bundle()
+    funding = ReplayFundingSeries(
+        source="BINANCE_USDM_REST",
+        symbol=raw.symbol,
+        window_start=raw.evaluation_start - timedelta(hours=1),
+        window_end=raw.range_end,
+        as_of=raw.range_end + timedelta(hours=1),
+        settlements=(
+            FundingSettlement(
+                raw.symbol,
+                raw.evaluation_start + timedelta(hours=1),
+                Decimal("0.001"),
+                Decimal("100"),
+            ),
+        ),
+    )
+    source = build_backtest_dataset_replay_bundle(raw.components, funding=funding)
+    request = replace(
+        _submission(source),
+        spread_stress_rate=Decimal("0.001"),
+        funding_cost_multiplier=Decimal("2"),
+    )
+    plan = build_backtest_replay_plan(source.workspace_id, JOB_ID, source, request)
+    comparison = RuntimePaperReplayComparison.__new__(RuntimePaperReplayComparison)
+    captured: dict[str, object] = {}
+
+    def fake_run(replay_bundle, replay_manifest, **kwargs):
+        captured.update(kwargs)
+        return comparison
+
+    monkeypatch.setattr(
+        "trading_bot.application.backtest_replay_executor.run_backtest_dataset_runtime_replay",
+        fake_run,
+    )
+
+    assert plan.executor(source, plan.manifest) is comparison
+    scenarios = captured["scenarios"]
+    assert isinstance(scenarios, tuple)
+    assert tuple(item.scenario_id for item in scenarios) == (
+        "base",
+        "combined-cost-stress",
+        "funding-stress",
+        "spread-stress",
+    )
+    context_factory = captured["context_seed_factory"]
+    gateway_factory = captured["gateway_factory"]
+    assert callable(context_factory)
+    assert callable(gateway_factory)
+    for index, scenario in enumerate(scenarios):
+        child_manifest = _manifest_for_scenario(
+            plan.manifest,
+            scenario,
+            trial_index=index,
+            trial_count=len(scenarios),
+        )
+        context = context_factory(scenario, child_manifest)
+        gateway = gateway_factory(scenario, child_manifest)
+        assumptions = dict(child_manifest.cost_assumptions)
+        if scenario.scenario_id in {"spread-stress", "combined-cost-stress"}:
+            assert gateway.policy.spread_rate == Decimal("0.001")
+            assert gateway.policy.slippage_rate == Decimal("0.002")
+            assert context.cost_model.entry_slippage_rate == Decimal("0.003")
+            assert assumptions["entry_slippage_rate"] == "0.003"
+        if scenario.scenario_id in {"funding-stress", "combined-cost-stress"}:
+            assert context.funding_cost_multiplier == Decimal("2")
+            assert assumptions["funding_cost_multiplier"] == "2"
+
+
+def test_executor_rejects_funding_stress_when_bundle_has_no_funding_history() -> None:
+    source = bundle()
+    request = replace(
+        _submission(source),
+        funding_cost_multiplier=Decimal("2"),
+    )
+    plan = build_backtest_replay_plan(source.workspace_id, JOB_ID, source, request)
+
+    comparison = plan.executor(source, plan.manifest)
+
+    assert tuple(run.sensitivity_run.scenario.scenario_id for run in comparison.runs) == (
+        "base",
+        "funding-stress",
+    )
+    rejected = comparison.runs[1].sensitivity_run.result
+    assert rejected.reason_code == "INSUFFICIENT_DATA"
+
+
+@pytest.mark.parametrize(("funding_rate", "multiplier"), [("-0.0001", 2), ("0.0001", 1)])
+def test_executor_funding_stress_scales_debits_but_keeps_credits(
+    funding_rate: str, multiplier: int
+) -> None:
+    source = build_sig4_bundle(bundle().workspace_id)
+    funding_times = (DAY + timedelta(hours=10, minutes=10), DAY + timedelta(hours=10, minutes=15))
+    funding = ReplayFundingSeries(
+        source="BINANCE_USDM_REST",
+        symbol=source.symbol,
+        window_start=source.evaluation_start,
+        window_end=source.range_end,
+        as_of=source.range_end,
+        settlements=tuple(
+            FundingSettlement(source.symbol, at, Decimal(funding_rate), Decimal("100"))
+            for at in funding_times
+        ),
+    )
+    funded = build_backtest_dataset_replay_bundle(source.components, funding=funding)
+    request = BacktestReplayJobSubmission(
+        bundle_hash=funded.dataset_hash,
+        strategy_release_id="h18-v1",
+        execution_interval="5m",
+        starting_equity=Decimal("10000"),
+        per_trade_risk_fraction=Decimal("0.01"),
+        fee_rate=Decimal("0.0005"),
+        slippage_rate=Decimal("0"),
+        seed=17,
+        funding_cost_multiplier=Decimal("2"),
+    )
+    plan = build_backtest_replay_plan(funded.workspace_id, JOB_ID, funded, request)
+
+    comparison = plan.executor(funded, plan.manifest)
+
+    assert comparison.is_complete
+    base, stressed = comparison.runs
+    assert base.sensitivity_run.scenario.scenario_id == "base"
+    assert stressed.sensitivity_run.scenario.scenario_id == "funding-stress"
+    (base_trade,) = base.trade_outcomes
+    (stressed_trade,) = stressed.trade_outcomes
+    assert base_trade.funding != 0
+    assert base_trade.funding * multiplier == stressed_trade.funding
 
 
 def test_plan_rejects_workspace_hash_and_required_timeframe_mismatch() -> None:

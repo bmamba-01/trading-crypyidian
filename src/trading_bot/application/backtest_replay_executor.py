@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import timedelta
 from decimal import Decimal
 from typing import Protocol
@@ -24,7 +24,10 @@ from trading_bot.application.backtest_dataset_replay_context import (
     run_backtest_dataset_runtime_replay,
 )
 from trading_bot.application.backtest_replay_jobs import BacktestReplayJobSubmission
-from trading_bot.application.backtest_sensitivity import SensitivityScenario
+from trading_bot.application.backtest_sensitivity import (
+    SensitivityScenario,
+    SensitivityScenarioRejected,
+)
 from trading_bot.application.runtime_replay_evaluator import (
     ReplayEvaluationContext,
     RuntimePaperReplayComparison,
@@ -122,7 +125,7 @@ def learning_feature_schema_hash_for_bundle(
 # cùng 7 lệnh, PnL lệch < 1e-9 USDT. Đổi cửa sổ = đổi ngữ nghĩa → context provider v2 (đổi
 # pipeline_content_hash nên kết quả replay cũ/mới không bị coi là cùng pipeline).
 REPLAY_MAX_BARS_PER_TIMEFRAME = 768
-REPLAY_CONTEXT_PROVIDER = "backtest-dataset-runtime-context-v3-window768"
+REPLAY_CONTEXT_PROVIDER = "backtest-dataset-runtime-context-v4-cost-sensitivity"
 
 _SUPPORTED_EXECUTION_INTERVALS = {
     "1m": timedelta(minutes=1),
@@ -157,11 +160,10 @@ def build_backtest_replay_plan(
     """Tạo manifest/runtime profile xác định; mọi giả định fill và risk đều tường minh.
 
     Hồ sơ replay dùng tài khoản PAPER mới với equity do người vận hành khai báo, risk mỗi
-    lệnh do request ghim, đòn bẩy 1x, tối đa một vị thế, bước giá/khối lượng tổng hợp,
-    spread và funding bằng 0, phí hai chiều bằng nhau, cùng slippage đối xứng. Đây là
-    mô hình thử nghiệm nội bộ; không thay quy cách hợp đồng, funding lịch sử hay trạng
-    thái tài khoản thật. H06 không nhận macro evidence nên vẫn giữ hành vi abstain khi
-    điều kiện đó chưa biết. H03 không ước lượng quote volume bị thiếu; rule sẽ abstain.
+    lệnh do request ghim, đòn bẩy và giả định chi phí cố định trong manifest. Scenario stress
+    chỉ tạo thêm biến thể bất biến; BASE và bundle nguồn không bị sửa. H06 không nhận macro
+    evidence nên vẫn giữ hành vi abstain khi điều kiện đó chưa biết. H03 không ước lượng quote
+    volume bị thiếu; rule sẽ abstain.
     """
     _validate_request_scope(workspace_id, job_id, bundle, submission)
     registry = strategy_registry()
@@ -252,9 +254,9 @@ def build_backtest_replay_plan(
         )
     pipeline_content_hash = _hash(
         {
-            "pipeline": "crypidian-paper-replay-v1",
+            "pipeline": "crypidian-paper-replay-v2-cost-sensitivity",
             "context_provider": REPLAY_CONTEXT_PROVIDER,
-            "runtime_evaluator": "runtime-paper-evaluator-v1",
+            "runtime_evaluator": "runtime-paper-evaluator-v2-cost-sensitivity",
             "runner": "backtest-runner-v1",
             "strategy_content_hash": release.content_hash,
         }
@@ -326,7 +328,7 @@ def build_backtest_replay_plan(
         pipeline_content_hash=pipeline_content_hash,
         fill_model_version=manifest.fill_model_version,
     )
-    base_scenario = SensitivityScenario("base", "BASE")
+    scenarios = _cost_sensitivity_scenarios(submission)
 
     def executor(
         replay_bundle: BacktestDatasetReplayBundle,
@@ -354,27 +356,59 @@ def build_backtest_replay_plan(
             context_seed_factory=lambda scenario, scenario_manifest: _context_for_scenario(
                 scenario,
                 scenario_manifest,
-                expected_scenario=base_scenario,
                 expected_manifest=manifest,
                 seed=seed,
+                bundle=replay_bundle,
             ),
             gateway_factory=lambda scenario, scenario_manifest: _gateway_for_scenario(
                 scenario,
                 scenario_manifest,
-                expected_scenario=base_scenario,
                 expected_manifest=manifest,
-                fee_rate=submission.fee_rate,
-                slippage_rate=submission.slippage_rate,
-                spread_rate=submission.spread_rate,
-                fill_model_version=manifest.fill_model_version,
             ),
-            scenarios=(base_scenario,),
+            scenarios=scenarios,
             progress_callback=progress_callback,
             cancel_requested=cancel_requested,
             exit_override=exit_override,
         )
 
     return BacktestReplayPlan(manifest=manifest, executor=executor)
+
+
+def _cost_sensitivity_scenarios(
+    submission: BacktestReplayJobSubmission,
+) -> tuple[SensitivityScenario, ...]:
+    """Dựng BASE, stress riêng và stress kết hợp theo thứ tự canonical."""
+    base = SensitivityScenario("base", "BASE")
+    spread_overrides: tuple[tuple[str, str], ...] = ()
+    if submission.spread_stress_rate is not None:
+        spread = decimal_text(submission.spread_stress_rate)
+        total_slippage = decimal_text(submission.spread_stress_rate + submission.slippage_rate)
+        spread_overrides = (
+            ("entry_slippage_rate", total_slippage),
+            ("exit_slippage_rate", total_slippage),
+            ("spread_rate", spread),
+        )
+
+    funding_overrides: tuple[tuple[str, str], ...] = ()
+    if submission.funding_cost_multiplier is not None:
+        funding_overrides = (
+            ("funding_cost_multiplier", decimal_text(submission.funding_cost_multiplier)),
+        )
+
+    scenarios = [base]
+    if spread_overrides:
+        scenarios.append(SensitivityScenario("spread-stress", "COST", spread_overrides))
+    if funding_overrides:
+        scenarios.append(SensitivityScenario("funding-stress", "COST", funding_overrides))
+    if spread_overrides and funding_overrides:
+        scenarios.append(
+            SensitivityScenario(
+                "combined-cost-stress",
+                "COST",
+                tuple(sorted((*spread_overrides, *funding_overrides))),
+            )
+        )
+    return (base, *sorted(scenarios[1:], key=lambda item: item.scenario_id))
 
 
 def _validate_request_scope(
@@ -558,37 +592,111 @@ def _context_for_scenario(
     scenario: SensitivityScenario,
     manifest: ReplayManifest,
     *,
-    expected_scenario: SensitivityScenario,
     expected_manifest: ReplayManifest,
     seed: ReplayEvaluationContext,
+    bundle: BacktestDatasetReplayBundle,
 ) -> ReplayEvaluationContext:
-    if scenario != expected_scenario or manifest != expected_manifest:
-        raise ValueError("Profile chỉ cho phép scenario BASE đã ghim.")
-    return seed
+    if scenario.kind not in {"BASE", "COST"}:
+        raise ValueError("Replay job chỉ cho phép BASE và cost scenario.")
+    expected_costs = dict(expected_manifest.cost_assumptions)
+    expected_costs.update(scenario.cost_overrides)
+    expected = replace(
+        expected_manifest,
+        cost_assumptions=tuple(sorted(expected_costs.items())),
+        trial_index=manifest.trial_index,
+        trial_count=manifest.trial_count,
+    )
+    if manifest != expected:
+        raise ValueError("Scenario manifest không khớp profile hoặc cost override đã ghim.")
+
+    assumptions = dict(manifest.cost_assumptions)
+    multiplier = Decimal(assumptions.get("funding_cost_multiplier", "1"))
+    if multiplier > Decimal("1"):
+        _validate_funding_cost_sensitivity(bundle)
+    spread_rate = Decimal(assumptions["spread_rate"])
+    entry_slippage = Decimal(assumptions["entry_slippage_rate"])
+    exit_slippage = Decimal(assumptions["exit_slippage_rate"])
+    if entry_slippage < spread_rate or exit_slippage < spread_rate:
+        raise ValueError("Spread không được lớn hơn tổng slippage đã ghim.")
+    fee_rate = Decimal(assumptions["entry_fee_rate"])
+    exit_fee_rate = Decimal(assumptions["exit_fee_rate"])
+    if fee_rate != exit_fee_rate:
+        raise ValueError("Replay PAPER chỉ hỗ trợ fee entry/exit bằng nhau.")
+    adverse_funding_rate = Decimal(
+        assumptions.get("adverse_funding_rate", str(seed.cost_model.adverse_funding_rate))
+    )
+    cost_model = replace(
+        seed.cost_model,
+        entry_fee_rate=fee_rate,
+        exit_fee_rate=exit_fee_rate,
+        entry_slippage_rate=entry_slippage,
+        exit_slippage_rate=exit_slippage,
+        adverse_funding_rate=adverse_funding_rate,
+    )
+    return replace(
+        seed,
+        cost_model=cost_model,
+        funding_cost_multiplier=multiplier,
+    )
 
 
 def _gateway_for_scenario(
     scenario: SensitivityScenario,
     manifest: ReplayManifest,
     *,
-    expected_scenario: SensitivityScenario,
     expected_manifest: ReplayManifest,
-    fee_rate: Decimal,
-    slippage_rate: Decimal,
-    spread_rate: Decimal,
-    fill_model_version: str,
 ) -> PaperExecutionGateway:
-    if scenario != expected_scenario or manifest != expected_manifest:
-        raise ValueError("Fill policy chỉ cho phép scenario BASE đã ghim.")
+    if scenario.kind not in {"BASE", "COST"}:
+        raise ValueError("Fill policy chỉ nhận BASE và cost scenario.")
+    expected_costs = dict(expected_manifest.cost_assumptions)
+    expected_costs.update(scenario.cost_overrides)
+    expected = replace(
+        expected_manifest,
+        cost_assumptions=tuple(sorted(expected_costs.items())),
+        trial_index=manifest.trial_index,
+        trial_count=manifest.trial_count,
+    )
+    if manifest != expected:
+        raise ValueError("Fill manifest không khớp cost override đã ghim.")
+    assumptions = dict(manifest.cost_assumptions)
+    fee_rate = Decimal(assumptions["entry_fee_rate"])
+    exit_fee_rate = Decimal(assumptions["exit_fee_rate"])
+    spread_rate = Decimal(assumptions["spread_rate"])
+    entry_slippage = Decimal(assumptions["entry_slippage_rate"])
+    exit_slippage = Decimal(assumptions["exit_slippage_rate"])
+    if fee_rate != exit_fee_rate or entry_slippage != exit_slippage:
+        raise ValueError("PAPER fill model cần phí và slippage đối xứng.")
+    if entry_slippage < spread_rate:
+        raise ValueError("Spread không được lớn hơn tổng slippage đã ghim.")
     return PaperExecutionGateway(
         PaperExecutionPolicy(
-            version_id=fill_model_version,
+            version_id=manifest.fill_model_version,
             latency=timedelta(0),
             spread_rate=spread_rate,
-            slippage_rate=slippage_rate,
+            slippage_rate=entry_slippage - spread_rate,
             fee_rate=fee_rate,
         )
     )
+
+
+def _validate_funding_cost_sensitivity(bundle: BacktestDatasetReplayBundle) -> None:
+    """Chỉ stress funding khi chuỗi point-in-time đủ cửa sổ và không mất mark price."""
+    funding = bundle.funding
+    if (
+        funding is None
+        or funding.window_start > bundle.evaluation_start
+        or funding.window_end < bundle.range_end
+        or funding.as_of < bundle.range_end
+        or not funding.settlements
+        or funding.missing_mark_count > 0
+    ):
+        raise SensitivityScenarioRejected(
+            reason_code="INSUFFICIENT_DATA",
+            detail_vi=(
+                "Không đủ lịch sử funding point-in-time có mark price để chạy scenario; "
+                "BASE vẫn có thể chạy với dữ liệu đã ghim."
+            ),
+        )
 
 
 def _quote_asset(symbol: str) -> str:

@@ -75,7 +75,7 @@
 
 ## WP-02F — Kiểm định strategy và chống thiên lệch
 
-**Trạng thái:** Hoàn thành phần nền (MVP). Deterministic replay, leakage guard, temporal splits, metrics/uncertainty, append-only run/trial/report/scenario/outcome persistence, runtime PAPER evaluator và sensitivity BASE/FEE/SLIPPAGE/PARAMETER đã có. Replay reducer sở hữu realized equity/exposure/reservation progression theo chuỗi PAPER event; context provider cung cấp base account state cùng market/execution facts và không ghi đè state reducer. RP4 Compose target **1 passed / 57.69s**, regression **30 passed**; final full E2E **13 passed / 381.82s**. Deterministic hash được đối chiếu bằng replay lặp không restart worker. Chưa có mark-to-market; semantics giới hạn lỗ ngày/rolling cần được đặc tả hoàn chỉnh. Funding và spread nonzero sensitivity không hỗ trợ; evaluator từ chối fail-closed. Không diễn giải report thành bằng chứng profitability.
+**Trạng thái:** Hoàn thành phần nền (MVP), đã nối sensitivity BASE/FEE/SLIPPAGE/PARAMETER/SPREAD/FUNDING vào PAPER runtime và persistence. Replay reducer sở hữu realized equity/exposure/reservation progression theo chuỗi PAPER event; context provider cung cấp base account state cùng market/execution facts và không ghi đè state reducer. CRY-544 tạo spread profile giả định riêng cho entry/exit; funding multiplier chỉ áp vào khoản phải trả trên settlement lịch sử đã ghim, giữ nguyên khoản được nhận, và bị từ chối `INSUFFICIENT_DATA` khi chuỗi thiếu hoặc không bao phủ cửa sổ. Compose/PAPER E2E lưu/đọc lại scenario, report, trade outcome và trial bị từ chối: **1 passed / 144.72s**; focused unit **49 passed** (0 skipped). Deterministic hash được đối chiếu bằng replay lặp không restart worker. Semantics giới hạn lỗ ngày/rolling cần được đặc tả hoàn chỉnh. Không diễn giải report thành bằng chứng profitability.
 
 1. Tạo backtest runner event-driven với cùng domain contract và order/exit recipe dùng ở runtime.
 2. Mô hình hóa phí, funding, latency, spread, slippage, rejected/unfilled order và ambiguous OHLC path.
@@ -83,7 +83,7 @@
 4. Báo cáo trade count, coverage, net PnL, drawdown, expectancy, fee/funding share, exposure và confidence intervals; không chỉ win rate.
 5. Lưu trial ledger để biết số lần strategy/parameter đã thử; kết quả là hypothesis evidence, không cam kết tương lai.
 
-**Nghiệm thu:** evaluator dùng cùng strategy/planner/risk/fill/monitor implementation với PAPER; feature `available_at` được kiểm soát; báo cáo có metrics, cost, coverage/uncertainty, manifest lineage và giới hạn fill model; sensitivity được lưu và phát lại xác định. Funding/spread runtime stress là giới hạn đã nêu trong WBS, chưa được hỗ trợ.
+**Nghiệm thu:** evaluator dùng cùng strategy/planner/risk/fill/monitor implementation với PAPER; feature `available_at` được kiểm soát; báo cáo có metrics, cost, coverage/uncertainty, manifest lineage và giới hạn fill model; sensitivity được lưu và phát lại xác định. Funding/spread stress chỉ là giả định PAPER có lineage, không phải dữ liệu quote lịch sử hay bằng chứng profitability.
 
 ## WP-02G — Root WorkspaceSettings và Admin API
 

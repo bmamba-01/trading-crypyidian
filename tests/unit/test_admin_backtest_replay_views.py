@@ -109,6 +109,8 @@ def test_backtest_replay_page_renders_vietnamese_form_and_job_progress() -> None
     assert 'name="bundle_hash"' in response.text
     assert 'name="execution_interval"' in response.text
     assert 'name="learning_intent"' in response.text
+    assert 'name="spread_stress_rate"' in response.text
+    assert 'name="funding_cost_multiplier"' in response.text
     assert "Kết quả đang quarantine" not in response.text
     assert "intent được ghim trước replay" in response.text
     assert "BTCUSDT" in response.text
@@ -151,6 +153,60 @@ def test_backtest_replay_submission_checks_csrf_and_builds_typed_request() -> No
     assert request.slippage_rate == Decimal("0.0005")
     assert request.seed == 7
     assert request.learning_intent == "TRAINING_BASE"
+
+
+def test_backtest_replay_submission_builds_cost_stress_inputs() -> None:
+    client = _client()
+    service = client.app.state.backtest_replay_job_service
+    data = {
+        "csrf_token": "csrf-token-test-123",
+        "bundle_hash": "a" * 64,
+        "strategy_release_id": "h01-v1",
+        "execution_interval": "1h",
+        "starting_equity": "10000",
+        "per_trade_risk_fraction": "0.01",
+        "fee_rate": "0.001",
+        "slippage_rate": "0.0005",
+        "spread_stress_rate": "0.001",
+        "funding_cost_multiplier": "2",
+        "seed": "7",
+        "learning_intent": "RESEARCH",
+    }
+
+    response = client.post("/admin/backtests/submit", data=data, follow_redirects=False)
+
+    assert response.status_code == 303
+    assert len(service.submissions) == 1
+    _, submission = service.submissions[0]
+    assert submission.spread_stress_rate == Decimal("0.001")
+    assert submission.funding_cost_multiplier == Decimal("2")
+
+
+def test_backtest_replay_rejects_stress_inputs_for_training_base() -> None:
+    client = _client()
+    service = client.app.state.backtest_replay_job_service
+    response = client.post(
+        "/admin/backtests/submit",
+        data={
+            "csrf_token": "csrf-token-test-123",
+            "bundle_hash": "a" * 64,
+            "strategy_release_id": "h01-v1",
+            "execution_interval": "1h",
+            "starting_equity": "10000",
+            "per_trade_risk_fraction": "0.01",
+            "fee_rate": "0.001",
+            "slippage_rate": "0.0005",
+            "spread_stress_rate": "0.001",
+            "funding_cost_multiplier": "",
+            "seed": "7",
+            "learning_intent": "TRAINING_BASE",
+        },
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 303
+    assert response.headers["Location"] == "/admin/backtests?error=invalid"
+    assert service.submissions == []
 
 
 def test_backtest_replay_cancel_checks_csrf_and_routes_to_service() -> None:

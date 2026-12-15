@@ -127,6 +127,27 @@
               <small id="slippage-help">Chênh lệch giá khớp giả định so với giá tham chiếu.</small>
             </div>
             <div class="bt-field">
+              <label for="spread-stress-rate">Spread stress mỗi chiều</label>
+              <select id="spread-stress-rate" name="spread_stress_rate" aria-describedby="spread-stress-help">
+                <option value="">Không chạy</option>
+                <option value="0.0005">0,05%</option>
+                <option value="0.001">0,1%</option>
+                <option value="0.002">0,2%</option>
+                <option value="0.005">0,5%</option>
+              </select>
+              <small id="spread-stress-help">Giả định spread PAPER riêng cho entry và exit, không phải quote lịch sử.</small>
+            </div>
+            <div class="bt-field">
+              <label for="funding-cost-multiplier">Stress khoản phải trả funding</label>
+              <select id="funding-cost-multiplier" name="funding_cost_multiplier" aria-describedby="funding-cost-help">
+                <option value="">Không chạy</option>
+                <option value="1.5">1,5×</option>
+                <option value="2">2×</option>
+                <option value="3">3×</option>
+              </select>
+              <small id="funding-cost-help">Chỉ tăng khoản funding phải trả; cần bundle có lịch sử funding đầy đủ và mark price.</small>
+            </div>
+            <div class="bt-field">
               <label for="seed">Mã tái lập kết quả</label>
               <input id="seed" name="seed" type="number" min="0" max="2147483647" step="1" inputmode="numeric"
                      value="{{ default_form.seed }}" required aria-describedby="seed-help">
@@ -135,6 +156,7 @@
           </div>
         </fieldset>
       </div>
+      <p class="bt-muted">Mỗi stress tạo báo cáo riêng; nếu chọn cả hai, hệ thống thêm scenario kết hợp. Kết quả training chỉ nhận BASE.</p>
       <div class="bt-form__actions">
         <p class="bt-muted">Hệ thống kiểm lại quyền dữ liệu ngay trước khi chạy và trước khi lưu kết quả.</p>
         <button type="submit" class="btn btn-primary" {% if not show_bundle_hash_input and not bundle_choices %}disabled{% endif %}>Chạy kiểm thử</button>

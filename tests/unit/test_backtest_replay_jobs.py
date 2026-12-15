@@ -47,3 +47,42 @@ def test_training_intent_job_hides_result_run_ids_from_general_job_reader() -> N
 
     assert job.learning_intent == "TRAINING_BASE"
     assert job.result_run_ids == ()
+
+
+def test_replay_job_payload_pins_optional_cost_sensitivity_inputs() -> None:
+    request = BacktestReplayJobSubmission(
+        bundle_hash="a" * 64,
+        strategy_release_id="h01-v1",
+        execution_interval="1h",
+        starting_equity=Decimal("10000"),
+        per_trade_risk_fraction=Decimal("0.01"),
+        fee_rate=Decimal("0.001"),
+        slippage_rate=Decimal("0.0005"),
+        seed=17,
+        spread_stress_rate=Decimal("0.001"),
+        funding_cost_multiplier=Decimal("2"),
+    )
+
+    payload = request.to_payload()
+
+    assert payload["spread_stress_rate"] == "0.001"
+    assert payload["funding_cost_multiplier"] == "2"
+    assert BacktestReplayJobSubmission.from_payload(payload) == request
+
+
+def test_training_base_replay_cannot_include_cost_stress_scenarios() -> None:
+    import pytest
+
+    with pytest.raises(ValueError, match="TRAINING_BASE"):
+        BacktestReplayJobSubmission(
+            bundle_hash="a" * 64,
+            strategy_release_id="h01-v1",
+            execution_interval="1h",
+            starting_equity=Decimal("10000"),
+            per_trade_risk_fraction=Decimal("0.01"),
+            fee_rate=Decimal("0.001"),
+            slippage_rate=Decimal("0.0005"),
+            seed=17,
+            learning_intent="TRAINING_BASE",
+            spread_stress_rate=Decimal("0.001"),
+        )

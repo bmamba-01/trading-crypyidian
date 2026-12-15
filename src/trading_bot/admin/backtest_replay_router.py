@@ -100,6 +100,19 @@ def _decimal(values: dict[str, str], key: str, *, positive: bool = False) -> Dec
     return value
 
 
+def _optional_decimal(values: dict[str, str], key: str) -> Decimal | None:
+    raw = values.get(key, "").strip()
+    if not raw:
+        return None
+    try:
+        value = Decimal(raw)
+    except (InvalidOperation, AttributeError) as error:
+        raise ValueError from error
+    if not value.is_finite():
+        raise ValueError
+    return value
+
+
 def _submission(values: dict[str, str]) -> BacktestReplayJobSubmission:
     bundle_hash = values.get("bundle_hash", "").strip()
     strategy_release_id = values.get("strategy_release_id", "").strip()
@@ -130,6 +143,8 @@ def _submission(values: dict[str, str]) -> BacktestReplayJobSubmission:
         slippage_rate=_decimal(values, "slippage_rate"),
         seed=seed,
         learning_intent=values.get("learning_intent", "RESEARCH").strip(),
+        spread_stress_rate=_optional_decimal(values, "spread_stress_rate"),
+        funding_cost_multiplier=_optional_decimal(values, "funding_cost_multiplier"),
     )
 
 

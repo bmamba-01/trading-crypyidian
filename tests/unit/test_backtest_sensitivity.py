@@ -141,6 +141,101 @@ def test_sensitivity_runs_base_cost_and_parameter_scenarios_deterministically() 
     assert "không phải xếp hạng" in first.caveat_vi
 
 
+def test_sensitivity_accepts_spread_and_adverse_funding_cost_scenarios() -> None:
+    manifest = _manifest(
+        cost_assumptions=(
+            ("entry_slippage_rate", "0.001"),
+            ("exit_slippage_rate", "0.001"),
+            ("spread_rate", "0"),
+        )
+    )
+    scenarios = (
+        SensitivityScenario(
+            "funding-stress", "COST", cost_overrides=(("funding_cost_multiplier", "2.0"),)
+        ),
+        SensitivityScenario(
+            "spread-stress",
+            "COST",
+            cost_overrides=(
+                ("spread_rate", "0.001"),
+                ("entry_slippage_rate", "0.002"),
+                ("exit_slippage_rate", "0.002"),
+            ),
+        ),
+        SensitivityScenario("base", "BASE"),
+    )
+
+    comparison = run_sensitivity(
+        _observations(),
+        manifest=manifest,
+        scenarios=scenarios,
+        evaluator_factory=lambda _scenario, _manifest: lambda _snapshot: None,
+    )
+
+    assert tuple(run.scenario.scenario_id for run in comparison.runs) == (
+        "base",
+        "funding-stress",
+        "spread-stress",
+    )
+    funding = comparison.runs[1]
+    spread = comparison.runs[2]
+    assert dict(funding.manifest.cost_assumptions)["funding_cost_multiplier"] == "2"
+    assert dict(spread.manifest.cost_assumptions)["spread_rate"] == "0.001"
+    assert dict(spread.manifest.cost_assumptions)["entry_slippage_rate"] == "0.002"
+    assert len({run.manifest_hash for run in comparison.runs}) == 3
+
+
+@pytest.mark.parametrize("value", ["1", "0.5", "NaN", "Infinity"])
+def test_funding_cost_multiplier_must_be_finite_and_greater_than_one(value: str) -> None:
+    scenarios = (
+        SensitivityScenario("base", "BASE"),
+        SensitivityScenario(
+            "funding-stress",
+            "COST",
+            cost_overrides=(("funding_cost_multiplier", value),),
+        ),
+    )
+
+    with pytest.raises(ValueError, match="Cost override|Cost stress|multipli|cost"):
+        run_sensitivity(
+            _observations(),
+            manifest=_manifest(),
+            scenarios=scenarios,
+            evaluator_factory=lambda *_: lambda _snapshot: None,
+        )
+
+
+def test_sensitivity_records_missing_funding_as_insufficient_data() -> None:
+    from trading_bot.application.backtest_sensitivity import SensitivityScenarioRejected
+
+    def evaluator_factory(scenario: SensitivityScenario, _manifest: ReplayManifest):
+        if scenario.scenario_id == "funding-stress":
+            raise SensitivityScenarioRejected(
+                reason_code="INSUFFICIENT_DATA",
+                detail_vi="Bundle không có chuỗi funding đủ điều kiện.",
+            )
+        return lambda _snapshot: None
+
+    comparison = run_sensitivity(
+        _observations(),
+        manifest=_manifest(),
+        scenarios=(
+            SensitivityScenario("base", "BASE"),
+            SensitivityScenario(
+                "funding-stress",
+                "COST",
+                cost_overrides=(("funding_cost_multiplier", "2"),),
+            ),
+        ),
+        evaluator_factory=evaluator_factory,
+    )
+
+    assert not comparison.is_complete
+    rejected = comparison.runs[1].result
+    assert rejected.reason_code == "INSUFFICIENT_DATA"
+    assert rejected.trial_record.status == "REJECTED"
+
+
 @pytest.mark.parametrize(
     ("scenarios", "message"),
     [

@@ -52,6 +52,9 @@ class BacktestReplayJobSubmission:
     trial_index: int = 0
     # CRY-256: bật định giá vốn theo thị trường (Mark-to-Market) cho sizing/risk cap trong replay.
     mark_to_market: bool = False
+    # CRY-544: tùy chọn chạy thêm các scenario độc lập và scenario kết hợp.
+    spread_stress_rate: Decimal | None = None
+    funding_cost_multiplier: Decimal | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.bundle_hash, str) or _SHA256.fullmatch(self.bundle_hash) is None:
@@ -96,6 +99,20 @@ class BacktestReplayJobSubmission:
             raise ValueError("Spread phải nằm trong [0, 100%).")
         if not 0 <= self.adverse_funding_rate < 1:
             raise ValueError("Adverse funding rate phải nằm trong [0, 100%).")
+        if self.spread_stress_rate is not None:
+            if (
+                not isinstance(self.spread_stress_rate, Decimal)
+                or not self.spread_stress_rate.is_finite()
+                or not self.spread_rate < self.spread_stress_rate < 1
+                or self.spread_stress_rate + self.slippage_rate >= 1
+            ):
+                raise ValueError("Spread stress phải lớn hơn spread gốc và nhỏ hơn 100%.")
+        if self.funding_cost_multiplier is not None and (
+            not isinstance(self.funding_cost_multiplier, Decimal)
+            or not self.funding_cost_multiplier.is_finite()
+            or not Decimal("1") < self.funding_cost_multiplier <= Decimal("100")
+        ):
+            raise ValueError("Hệ số funding stress phải nằm trong (1, 100].")
         if not Decimal("1") <= self.leverage <= Decimal("125"):
             raise ValueError("Đòn bẩy phải nằm trong [1, 125].")
         if (
@@ -112,6 +129,10 @@ class BacktestReplayJobSubmission:
             "TRAINING_BASE",
         }:
             raise ValueError("Mục đích replay không hợp lệ.")
+        if self.learning_intent == "TRAINING_BASE" and (
+            self.spread_stress_rate is not None or self.funding_cost_multiplier is not None
+        ):
+            raise ValueError("TRAINING_BASE chỉ được lưu scenario BASE, không nhận stress cost.")
         if type(self.mark_to_market) is not bool:
             raise ValueError("mark_to_market phải là kiểu bool.")
 
@@ -149,6 +170,8 @@ class BacktestReplayJobSubmission:
         strategy_parameters: tuple[tuple[str, int], ...] = (),
         exit_override_json: str = "",
         mark_to_market: bool = False,
+        spread_stress_rate: Decimal | None = None,
+        funding_cost_multiplier: Decimal | None = None,
     ) -> BacktestReplayJobSubmission:
         """Khởi tạo submission replay dùng đúng hồ sơ chi phí của PAPER."""
         return cls(
@@ -169,6 +192,8 @@ class BacktestReplayJobSubmission:
             trial_count=trial_count,
             trial_index=trial_index,
             mark_to_market=mark_to_market,
+            spread_stress_rate=spread_stress_rate,
+            funding_cost_multiplier=funding_cost_multiplier,
         )
 
     def to_payload(self) -> dict[str, str | int | bool]:
@@ -195,6 +220,10 @@ class BacktestReplayJobSubmission:
             payload["trial_index"] = self.trial_index
         if self.mark_to_market:
             payload["mark_to_market"] = True
+        if self.spread_stress_rate is not None:
+            payload["spread_stress_rate"] = str(self.spread_stress_rate)
+        if self.funding_cost_multiplier is not None:
+            payload["funding_cost_multiplier"] = str(self.funding_cost_multiplier)
         return payload
 
     @classmethod
@@ -218,6 +247,8 @@ class BacktestReplayJobSubmission:
             "trial_count",
             "trial_index",
             "mark_to_market",
+            "spread_stress_rate",
+            "funding_cost_multiplier",
         }
         if (
             type(payload) is not dict
@@ -233,7 +264,13 @@ class BacktestReplayJobSubmission:
         )
         if any(type(payload[name]) is not str for name in decimal_fields):
             raise ValueError("Giá trị Decimal trong payload phải là chuỗi.")
-        for opt_decimal in ("spread_rate", "adverse_funding_rate", "leverage"):
+        for opt_decimal in (
+            "spread_rate",
+            "adverse_funding_rate",
+            "leverage",
+            "spread_stress_rate",
+            "funding_cost_multiplier",
+        ):
             if opt_decimal in payload and type(payload[opt_decimal]) is not str:
                 raise ValueError("Giá trị Decimal trong payload phải là chuỗi.")
         if "mark_to_market" in payload and type(payload["mark_to_market"]) is not bool:
@@ -254,6 +291,14 @@ class BacktestReplayJobSubmission:
             trial_count=payload.get("trial_count", 1),
             trial_index=payload.get("trial_index", 0),
             mark_to_market=payload.get("mark_to_market", False),
+            spread_stress_rate=(
+                Decimal(payload["spread_stress_rate"]) if "spread_stress_rate" in payload else None
+            ),
+            funding_cost_multiplier=(
+                Decimal(payload["funding_cost_multiplier"])
+                if "funding_cost_multiplier" in payload
+                else None
+            ),
         )
 
 

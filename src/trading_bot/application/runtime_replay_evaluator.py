@@ -7,7 +7,7 @@ import json
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime
-from decimal import Decimal
+from decimal import ROUND_HALF_EVEN, Decimal
 from typing import Any, ClassVar, cast
 
 from trading_bot.application.backtest import (
@@ -40,7 +40,11 @@ from trading_bot.application.paper_decision_cycle import (
 )
 from trading_bot.application.strategy_market_requirements import entry_timeframe_for_release
 from trading_bot.config.workspace_settings import PublishedWorkspaceSettings
-from trading_bot.domain.execution.funding import FundingSettlement, settled_funding_amount
+from trading_bot.domain.execution.funding import (
+    FUNDING_AMOUNT_QUANTUM,
+    FundingSettlement,
+    settled_funding_amount,
+)
 from trading_bot.domain.execution.paper import (
     OrderStatus,
     PaperBar,
@@ -126,6 +130,8 @@ class ReplayEvaluationContext:
     exit_evidence_by_bar: tuple[ReplayExitEvidence, ...] = ()
     # FX-3 lát 3b: kỳ funding đã chốt từ bundle (mốc <= quyết định hiện tại), tăng dần theo mốc.
     funding_settlements: tuple[FundingSettlement, ...] = ()
+    # CRY-544: chỉ nhân khoản funding phải trả; không khuếch đại khoản được nhận.
+    funding_cost_multiplier: Decimal = Decimal("1")
 
 
 ContextProvider = Callable[[DecisionSnapshot], ReplayEvaluationContext]
@@ -868,7 +874,26 @@ class RuntimeReplayEvaluator:
             "exit_slippage_rate": str(context.cost_model.exit_slippage_rate),
         }
         manifest_costs = dict(manifest.cost_assumptions)
-        allowed_extra = {"spread_rate", "adverse_funding_rate", "leverage"}
+        allowed_extra = {
+            "spread_rate",
+            "adverse_funding_rate",
+            "funding_cost_multiplier",
+            "leverage",
+        }
+        funding_cost_multiplier = context.funding_cost_multiplier
+        if (
+            not isinstance(funding_cost_multiplier, Decimal)
+            or not funding_cost_multiplier.is_finite()
+            or funding_cost_multiplier < Decimal("1")
+            or manifest_costs.get("funding_cost_multiplier", "1") != str(funding_cost_multiplier)
+        ):
+            raise ReplayEvaluationContextError(
+                "Funding cost multiplier không khớp manifest hoặc nhỏ hơn một."
+            )
+        if manifest_costs.get(
+            "adverse_funding_rate", str(context.cost_model.adverse_funding_rate)
+        ) != str(context.cost_model.adverse_funding_rate):
+            raise ReplayEvaluationContextError("Adverse funding rate không khớp manifest.")
         if (
             not set(cost_values).issubset(manifest_costs)
             or not set(manifest_costs).issubset(set(cost_values) | allowed_extra)
@@ -941,7 +966,11 @@ class RuntimeReplayEvaluator:
                 raise ReplayEvaluationContextError("Kênh thoát có đáy cao hơn đỉnh.")
 
     def _apply_funding_before(
-        self, event: PaperBar, settlements: tuple[FundingSettlement, ...]
+        self,
+        event: PaperBar,
+        settlements: tuple[FundingSettlement, ...],
+        *,
+        funding_cost_multiplier: Decimal = Decimal("1"),
     ) -> None:
         """Ghi kỳ funding có mốc <= ``event.opened_at`` cho vị thế đã mở trước mốc (FX-3 lát 3b).
 
@@ -980,6 +1009,11 @@ class RuntimeReplayEvaluator:
                     contract_multiplier=position.contract_multiplier,
                     settlement=settlement,
                 )
+                if amount > ZERO and funding_cost_multiplier > ONE:
+                    amount = (amount * funding_cost_multiplier).quantize(
+                        FUNDING_AMOUNT_QUANTUM,
+                        rounding=ROUND_HALF_EVEN,
+                    )
                 position = self._gateway.apply_funding_event(intent_id, settlement.event_id, amount)
 
     def _advance_execution(
@@ -1007,7 +1041,11 @@ class RuntimeReplayEvaluator:
             self._seen_events.add(event_key)
             # FX-3 lát 3b: như runtime PAPER, ghi funding của mọi mốc <= mở nến trước khi đưa nến
             # (kể cả nến có thể khớp entry: vị thế mở đúng mốc không trả funding kỳ đó).
-            self._apply_funding_before(event, context.funding_settlements)
+            self._apply_funding_before(
+                event,
+                context.funding_settlements,
+                funding_cost_multiplier=context.funding_cost_multiplier,
+            )
             self._gateway.apply_market_event(event)
             for intent_id in self._intent_plans:
                 position = self._gateway.position(intent_id)
@@ -1268,16 +1306,18 @@ def run_runtime_paper_replay(
     )
     results: list[RuntimePaperReplayRun] = []
     for sensitivity_run in comparison.runs:
-        captured = captured_by_manifest[sensitivity_run.manifest.content_hash]
         if isinstance(sensitivity_run.result, ReplayRejected):
             results.append(
                 RuntimePaperReplayRun(
                     sensitivity_run=sensitivity_run,
                     trade_outcomes=(),
-                    partial_trade_count=len(captured),
+                    partial_trade_count=len(
+                        captured_by_manifest.get(sensitivity_run.manifest.content_hash, ())
+                    ),
                 )
             )
             continue
+        captured = captured_by_manifest[sensitivity_run.manifest.content_hash]
         if len(captured) != sensitivity_run.result.trade_count:
             raise ReplayEvaluationContextError(
                 "Trade outcomes thu được không khớp số trade trong evaluation report."
@@ -1326,7 +1366,24 @@ def _validate_runtime_scenario(scenario: SensitivityScenario, manifest: ReplayMa
         assumptions = dict(manifest.cost_assumptions)
         fee_keys = {"entry_fee_rate", "exit_fee_rate"}
         slippage_keys = {"entry_slippage_rate", "exit_slippage_rate"}
-        if set(overrides) == fee_keys:
+        spread_keys = slippage_keys | {"spread_rate"}
+        stress_keys = set(overrides)
+        funding_multiplier = None
+        if "funding_cost_multiplier" in overrides:
+            funding_multiplier = Decimal(overrides["funding_cost_multiplier"])
+            if (
+                not funding_multiplier.is_finite()
+                or not Decimal("1") < funding_multiplier <= Decimal("100")
+                or assumptions.get("funding_cost_multiplier")
+                != overrides["funding_cost_multiplier"]
+            ):
+                raise ReplayEvaluationContextError(
+                    "Funding multiplier stress phải được ghim hữu hạn trong manifest."
+                )
+            stress_keys.remove("funding_cost_multiplier")
+        if not stress_keys and funding_multiplier is not None:
+            pass
+        elif stress_keys == fee_keys and funding_multiplier is None:
             if not fee_keys.issubset(assumptions):
                 raise ReplayEvaluationContextError(
                     "Manifest thiếu entry/exit fee để chạy PAPER fee stress."
@@ -1339,7 +1396,7 @@ def _validate_runtime_scenario(scenario: SensitivityScenario, manifest: ReplayMa
                 raise ReplayEvaluationContextError(
                     "Cost override chưa được ghi vào replay manifest."
                 )
-        elif set(overrides) == slippage_keys:
+        elif stress_keys == slippage_keys and funding_multiplier is None:
             required = slippage_keys | {"spread_rate", "adverse_funding_per_unit"}
             if not required.issubset(assumptions):
                 raise ReplayEvaluationContextError(
@@ -1363,6 +1420,26 @@ def _validate_runtime_scenario(scenario: SensitivityScenario, manifest: ReplayMa
             ):
                 raise ReplayEvaluationContextError(
                     "Slippage stress chỉ hỗ trợ spread và funding baseline bằng 0."
+                )
+        elif stress_keys == spread_keys:
+            required = spread_keys | {"adverse_funding_per_unit"}
+            if not required.issubset(assumptions):
+                raise ReplayEvaluationContextError(
+                    "Manifest thiếu lineage slippage, spread hoặc funding cho PAPER stress."
+                )
+            entry_slippage = Decimal(overrides["entry_slippage_rate"])
+            exit_slippage = Decimal(overrides["exit_slippage_rate"])
+            spread_rate = Decimal(overrides["spread_rate"])
+            if (
+                entry_slippage != exit_slippage
+                or entry_slippage >= Decimal("1")
+                or spread_rate < Decimal(assumptions["spread_rate"])
+                or spread_rate > entry_slippage
+                or Decimal(assumptions["entry_slippage_rate"])
+                != Decimal(assumptions["exit_slippage_rate"])
+            ):
+                raise ReplayEvaluationContextError(
+                    "Spread stress cần entry/exit đối xứng và tổng slippage không nhỏ hơn spread."
                 )
         else:
             raise ReplayEvaluationContextError(

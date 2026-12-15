@@ -2,6 +2,28 @@
 
 Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗi vòng phải đọc toàn bộ phần liên quan; sau vòng phải ghi nhật ký, rồi đọc lại mục vừa ghi để xác minh. Lưu quyết định, lỗi và bài học có ích cho vòng sau; không ghi secret, credential, dữ liệu cá nhân hoặc thông tin tài khoản sàn.
 
+## 2026-12-15 — CRY-544 (`WP-02F/funding-spread-sensitivity`)
+
+- **Phạm vi & nguồn chính thức:** Hoàn tất sensitivity chi phí funding/spread trong replay PAPER theo plan [WP-02F](../superpowers/plans/2026-12-14-wp02-cost-sensitivity.md). Đối chiếu [Binance Funding Rates FAQ](https://www.binance.com/en/support/faq/detail/360033525031) và [Binance USDⓈ-M Funding Rate History](https://developers.binance.com/docs/derivatives/usds-margined-futures/market-data/rest-api/Get-Funding-Rate-History) ngày 15/12/2026: funding thanh toán theo giá trị danh nghĩa × rate; chiều trả/nhận phụ thuộc dấu rate và hướng vị thế; dữ liệu lịch sử có `fundingRate`, `fundingTime`, `markPrice`.
+- **Thay đổi triển khai:**
+  - `src/trading_bot/application/backtest_replay_jobs.py`, `src/trading_bot/admin/backtest_replay_router.py`, `src/trading_bot/templates/admin/backtest_replays.html`: pin hai đầu vào tùy chọn vào submission/job payload, parse Decimal nghiêm ngặt, hiển thị chọn spread stress mỗi chiều và multiplier funding; `TRAINING_BASE` cấm stress.
+  - `src/trading_bot/application/backtest_replay_executor.py`: tạo BASE, spread-only, funding-only, combined theo thứ tự scenario canonical; dùng manifest cost assumptions làm nguồn chuẩn cho cả `CostModel` lẫn `PaperExecutionPolicy`.
+  - `src/trading_bot/application/runtime_replay_evaluator.py`: funding multiplier chỉ scale số tiền settlement dương (khoản phải trả) theo cùng quantum `1e-18` và `ROUND_HALF_EVEN` ledger; khoản được nhận giữ nguyên. Cost scenario validation cho phép funding/spread và tổ hợp hợp lệ. Khi scenario factory từ chối đầu vào, runtime replay vẫn tạo `RuntimePaperReplayRun` cho trial REJECTED mà không tìm capture map không tồn tại.
+  - `src/trading_bot/application/backtest_sensitivity.py`: thêm từ chối typed `INSUFFICIENT_DATA`/`ACCESS_DENIED`, ghi trial `REJECTED`, chuẩn hóa virtual baseline multiplier 1 và giới hạn multiplier không quá 100.
+  - Funding stress chỉ chạy khi bundle historical có settlement, mark price đầy đủ, bao phủ evaluation window và `as_of >= range_end`; nếu không, scenario lưu `INSUFFICIENT_DATA`, BASE vẫn thực thi. Spread stress là giả định PAPER profile, cộng vào fill ở entry/exit và không được gắn nhãn quote history. Bundle nguồn/hash và risk cap không thay đổi.
+- **Lỗi gặp phải & xử lý:**
+  1. RED unit phát hiện so sánh `str` với `Decimal` trong validator cost override; chuẩn hóa về `Decimal` và thêm biên multiplier.
+  2. Scenario từ chối ở evaluator factory chưa được đăng ký trong capture map; tạo run rejected với outcome rỗng thay vì `KeyError`.
+  3. Compose E2E dùng workspace id `.env` không có trong DB cô lập và service ingestion-worker chặn readiness; test giờ tạo ID riêng, provision/migrate/seed trước, sau đó chỉ khởi động các PAPER service cần thiết cho outcome persistence. Probe `wp06_entry_lineage.py` đang hard-code Alembic head cũ `7a2b4c6d8e0f`; cập nhật sang sole head hiện hành `c8e9a0b1d2f3` (`uv run alembic heads`).
+- **Kiểm chứng:**
+  - `uv run ruff check` trên các source, unit và Compose E2E files liên quan → **All checks passed**.
+  - `uv run pytest tests/unit/test_backtest_sensitivity.py tests/unit/test_backtest_replay_jobs.py tests/unit/test_admin_backtest_replay_views.py tests/unit/test_backtest_replay_executor.py tests/unit/test_fx3_replay_funding.py -q` → **49 passed / 0 skipped**; gồm hướng debit/credit, manifest, BASE parity và thiếu funding.
+  - `uv run pytest tests/e2e/test_backtest_outcomes_persistence.py -q` → **1 passed in 144.72s / 0 skipped** trên Compose/PAPER; lưu và reload cả bốn scenario spread/funding, xác nhận debit nhân đôi và trial thiếu history `REJECTED / INSUFFICIENT_DATA`.
+  - `uv run mypy src/trading_bot/application/backtest_sensitivity.py src/trading_bot/application/runtime_replay_evaluator.py src/trading_bot/application/backtest_replay_executor.py src/trading_bot/application/backtest_replay_jobs.py src/trading_bot/admin/backtest_replay_router.py` → **Success: no issues found in 5 source files**.
+  - E2E còn chạy `alembic check`; `uv run alembic heads` → `c8e9a0b1d2f3 (head)`.
+- **Tracker/commit:** CRY-544 đã chuyển sang In Progress khi bắt đầu; sau khi commit sẽ chuyển Done và comment commit cùng lệnh/kết quả test theo quy ước project. Chỉ stage file CRY-544 và probe head liên quan; giữ nguyên các chỉnh sửa chart/ICT, audit docs, evidence và security/dependency patches khác đang dirty trong workspace.
+- **Đọc lại sau cập nhật:** Đã đọc lại mục CRY-544, glossary, WP-02F module plan và project status để kiểm tra phạm vi, nguồn, kết quả test và các giới hạn khớp với implementation.
+
 ## 2026-12-15 — CRY-221 (`CK-2/bo-loc-khung-lon`) & CRY-223 (`CK-3/quy-uoc-ict`)
 
 - **CRY-221 (Bộ lọc khung lớn ở overlay schema v2):**

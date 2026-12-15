@@ -8,6 +8,7 @@ import socket
 import subprocess
 import sys
 import uuid
+from decimal import Decimal
 from pathlib import Path
 from textwrap import dedent
 
@@ -68,9 +69,11 @@ def test_sensitivity_scenario_and_replay_outcomes_are_persisted_and_reproducible
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         web_port = listener.getsockname()[1]
+    workspace_id = str(uuid.uuid4())
     environment = os.environ | {
         "CRYPIDIAN_APP_IMAGE": image_reference,
         "TRADING_BOT_WEB_PORT": str(web_port),
+        "TRADING_BOT_INGESTION_WORKSPACE_ID": workspace_id,
     }
     try:
         subprocess.run(
@@ -83,7 +86,19 @@ def test_sensitivity_scenario_and_replay_outcomes_are_persisted_and_reproducible
             timeout=10,
         )
         ensure_image_available(repository_root, image_reference)
-        _compose(repository_root, project_name, environment, "up", "--detach", "--wait")
+        _compose(
+            repository_root,
+            project_name,
+            environment,
+            "up",
+            "--detach",
+            "--wait",
+            "postgres",
+            "object-store",
+        )
+        # Worker đòi workspace tồn tại trước health readiness; provision/migrate và seed trước khi
+        # khởi động toàn bộ PAPER profile để tránh gắn worker vào UUID mặc định từ .env máy chủ.
+        _compose(repository_root, project_name, environment, "run", "--rm", "migrator")
         _compose(
             repository_root,
             project_name,
@@ -95,7 +110,6 @@ def test_sensitivity_scenario_and_replay_outcomes_are_persisted_and_reproducible
             "alembic",
             "check",
         )
-        workspace_id = str(uuid.uuid4())
         seed = dedent(
             """
             import os
@@ -125,6 +139,18 @@ def test_sensitivity_scenario_and_replay_outcomes_are_persisted_and_reproducible
             "-c",
             seed,
         )
+        _compose(
+            repository_root,
+            project_name,
+            environment,
+            "up",
+            "--detach",
+            "--wait",
+            "admin-web",
+            "trading-runtime",
+            "execution-gateway",
+            "trainer-worker",
+        )
         probe_code = dedent(
             """
             import asyncio
@@ -132,6 +158,7 @@ def test_sensitivity_scenario_and_replay_outcomes_are_persisted_and_reproducible
             import json
             import os
             from dataclasses import replace
+            from datetime import timedelta
             from decimal import Decimal
             from pathlib import Path
             import sys
@@ -140,16 +167,23 @@ def test_sensitivity_scenario_and_replay_outcomes_are_persisted_and_reproducible
             from sqlalchemy.exc import DBAPIError
             from trading_bot.adapters.database.engine import create_database_engine, create_session_factory, database_url_from_secret
             from trading_bot.adapters.database.models.backtest_entities import BacktestReportRecord
+            from trading_bot.adapters.database.models.backtest_entities import BacktestTrialRecord
             from trading_bot.adapters.database.models.backtest_outcome_entities import BacktestScenarioRecord, BacktestTradeOutcomeRecord
             from trading_bot.adapters.database.models.backtest_outcome_entities import BacktestRunDatasetRightsRecord
             from trading_bot.adapters.database.repositories.backtest_outcomes import BacktestOutcomeRepository
             from trading_bot.adapters.database.repositories.backtests import BacktestRepositoryConflict
             from trading_bot.application.backtest_sensitivity import SensitivityScenario
+            from trading_bot.application.backtest_dataset_replay_bundle import build_backtest_dataset_replay_bundle
+            from trading_bot.application.backtest_dataset_funding import ReplayFundingSeries
+            from trading_bot.application.backtest_replay_executor import build_backtest_replay_plan
+            from trading_bot.application.backtest_replay_jobs import BacktestReplayJobSubmission
+            from trading_bot.domain.execution.funding import FundingSettlement
             sys.path.insert(0, '/e2e-tests')
             from fixtures.runtime_replay import (
                 build_h01_dataset_runtime_replay,
                 build_h03_runtime_sensitivity,
             )
+            from fixtures.sig4_runtime_replay import DAY, build_sig4_bundle
 
             async def main():
                 workspace_id = UUID(os.environ['CRYPIDIAN_E2E_WORKSPACE_ID'])
@@ -196,6 +230,134 @@ def test_sensitivity_scenario_and_replay_outcomes_are_persisted_and_reproducible
                     raise AssertionError('Runner phải xử lý đủ observation của evaluation window.')
                 if dataset_run.trade_outcomes != () or dataset_report.trade_count != 0:
                     raise AssertionError('Fixture bundle H01 phải giữ nguyên mẫu số trade bằng 0.')
+                h18_source = build_sig4_bundle(workspace_id)
+                h18_funding = ReplayFundingSeries(
+                    source='BINANCE_USDM_REST',
+                    symbol=h18_source.symbol,
+                    window_start=h18_source.evaluation_start,
+                    window_end=h18_source.range_end,
+                    as_of=h18_source.range_end,
+                    settlements=tuple(
+                        FundingSettlement(
+                            h18_source.symbol,
+                            DAY + timedelta(hours=10, minutes=minute),
+                            Decimal('-0.0001'),
+                            Decimal('100'),
+                        )
+                        for minute in (10, 15)
+                    ),
+                )
+                h18_bundle = build_backtest_dataset_replay_bundle(
+                    h18_source.components, funding=h18_funding,
+                )
+                h18_request = BacktestReplayJobSubmission(
+                    bundle_hash=h18_bundle.dataset_hash,
+                    strategy_release_id='h18-v1',
+                    execution_interval='5m',
+                    starting_equity=Decimal('10000'),
+                    per_trade_risk_fraction=Decimal('0.01'),
+                    fee_rate=Decimal('0.0005'),
+                    slippage_rate=Decimal('0'),
+                    seed=23,
+                    spread_stress_rate=Decimal('0.001'),
+                    funding_cost_multiplier=Decimal('2'),
+                )
+                h18_plan = build_backtest_replay_plan(
+                    workspace_id, UUID(int=workspace_id.int + 100), h18_bundle, h18_request,
+                )
+                h18_comparison = h18_plan.executor(h18_bundle, h18_plan.manifest)
+                if not h18_comparison.is_complete or len(h18_comparison.runs) != 4:
+                    raise AssertionError('Stress spread/funding phải hoàn tất bốn scenario PAPER.')
+                h18_runs = {
+                    run.sensitivity_run.scenario.scenario_id: run for run in h18_comparison.runs
+                }
+                base_h18_trade = h18_runs['base'].trade_outcomes[0]
+                funding_h18_trade = h18_runs['funding-stress'].trade_outcomes[0]
+                if base_h18_trade.funding <= 0 or funding_h18_trade.funding != base_h18_trade.funding * 2:
+                    raise AssertionError('Funding debit phải được nhân đúng trong scenario PAPER.')
+                spread_assumptions = dict(
+                    h18_runs['spread-stress'].sensitivity_run.manifest.cost_assumptions
+                )
+                if (
+                    spread_assumptions['spread_rate'] != '0.001'
+                    or spread_assumptions['entry_slippage_rate'] != '0.001'
+                    or spread_assumptions['exit_slippage_rate'] != '0.001'
+                ):
+                    raise AssertionError('Spread phải được ghim hai chiều trong manifest.')
+                h18_receipts = {}
+                async with sessions() as session, session.begin():
+                    await session.execute(text("SELECT set_config('app.workspace_id', :workspace_id, true)"), {'workspace_id': str(workspace_id)})
+                    h18_repository = BacktestOutcomeRepository(session)
+                    for scenario_id, h18_run in h18_runs.items():
+                        receipt = await h18_repository.append_sensitivity_run(
+                            workspace_id=workspace_id,
+                            sensitivity_run=h18_run.sensitivity_run,
+                            trade_outcomes=h18_run.trade_outcomes,
+                            dataset_bundle=h18_bundle,
+                        )
+                        restored_h18 = await h18_repository.load_trade_outcomes(
+                            workspace_id=workspace_id,
+                            trial_record_id=receipt.trial_record_id,
+                        )
+                        if restored_h18.trades != h18_run.trade_outcomes:
+                            raise AssertionError('Cost sensitivity outcomes không giữ PostgreSQL round trip.')
+                        stored_scenario = await session.scalar(select(BacktestScenarioRecord).where(
+                            BacktestScenarioRecord.workspace_id == workspace_id,
+                            BacktestScenarioRecord.trial_record_id == receipt.trial_record_id,
+                        ))
+                        stored_report = await session.scalar(select(BacktestReportRecord).where(
+                            BacktestReportRecord.workspace_id == workspace_id,
+                            BacktestReportRecord.trial_record_id == receipt.trial_record_id,
+                        ))
+                        if stored_scenario is None or stored_report is None:
+                            raise AssertionError('Scenario cost và report phải được lưu cùng trial.')
+                        h18_receipts[scenario_id] = {
+                            'outcomes_hash': receipt.outcomes_hash,
+                            'funding': str(restored_h18.trades[0].funding),
+                            'scenario_hash': stored_scenario.scenario_hash,
+                            'report_hash': stored_report.report_hash,
+                            'cost_overrides': stored_scenario.scenario['cost_overrides'],
+                        }
+                missing_request = BacktestReplayJobSubmission(
+                    bundle_hash=dataset_bundle.dataset_hash,
+                    strategy_release_id='h01-v1',
+                    execution_interval='1h',
+                    starting_equity=Decimal('10000'),
+                    per_trade_risk_fraction=Decimal('0.01'),
+                    fee_rate=Decimal('0.001'),
+                    slippage_rate=Decimal('0'),
+                    seed=29,
+                    funding_cost_multiplier=Decimal('2'),
+                )
+                missing_plan = build_backtest_replay_plan(
+                    workspace_id, UUID(int=workspace_id.int + 200), dataset_bundle, missing_request,
+                )
+                missing_comparison = missing_plan.executor(dataset_bundle, missing_plan.manifest)
+                missing_run = next(
+                    run for run in missing_comparison.runs
+                    if run.sensitivity_run.scenario.scenario_id == 'funding-stress'
+                )
+                if missing_run.sensitivity_run.result.reason_code != 'INSUFFICIENT_DATA':
+                    raise AssertionError('Thiếu funding phải fail-closed thành INSUFFICIENT_DATA.')
+                async with sessions() as session, session.begin():
+                    await session.execute(text("SELECT set_config('app.workspace_id', :workspace_id, true)"), {'workspace_id': str(workspace_id)})
+                    rejected_receipt = await BacktestOutcomeRepository(session).append_sensitivity_run(
+                        workspace_id=workspace_id,
+                        sensitivity_run=missing_run.sensitivity_run,
+                        trade_outcomes=missing_run.trade_outcomes,
+                        dataset_bundle=dataset_bundle,
+                    )
+                    rejected_trial = await session.scalar(select(BacktestTrialRecord).where(
+                        BacktestTrialRecord.workspace_id == workspace_id,
+                        BacktestTrialRecord.id == rejected_receipt.trial_record_id,
+                    ))
+                    if (
+                        rejected_trial is None
+                        or rejected_trial.status != 'REJECTED'
+                        or not rejected_trial.error_detail
+                        or 'INSUFFICIENT_DATA' not in rejected_trial.error_detail
+                    ):
+                        raise AssertionError('Kết quả thiếu funding phải được persist dưới dạng trial REJECTED.')
                 async with sessions() as session, session.begin():
                     await session.execute(text("SELECT set_config('app.workspace_id', :workspace_id, true)"), {'workspace_id': str(workspace_id)})
                     dataset_repository = BacktestOutcomeRepository(session)
@@ -524,6 +686,9 @@ def test_sensitivity_scenario_and_replay_outcomes_are_persisted_and_reproducible
                     ) == tuple(
                         (row.canonical_evidence, row.evidence_hash) for row in first_rights_rows
                     ),
+                    'cost_sensitivity': h18_receipts,
+                    'funding_insufficient_trial_status': rejected_trial.status,
+                    'funding_insufficient_error': rejected_trial.error_detail,
                     'scenario_kind': scenario_row.kind,
                     'scenario_parameters': scenario_row.scenario['parameter_overrides'],
                     'scenario_hash': first.scenario_hash,
@@ -802,6 +967,24 @@ def test_sensitivity_scenario_and_replay_outcomes_are_persisted_and_reproducible
         assert {item["interval"] for item in result["dataset_rights_receipts"]} == {"1h", "4h"}
         assert all(len(item["evidence_hash"]) == 64 for item in result["dataset_rights_receipts"])
         assert result["dataset_rights_retry_unchanged"] is True
+        assert set(result["cost_sensitivity"]) == {
+            "base",
+            "combined-cost-stress",
+            "funding-stress",
+            "spread-stress",
+        }
+        assert all(len(item["scenario_hash"]) == 64 for item in result["cost_sensitivity"].values())
+        assert all(len(item["report_hash"]) == 64 for item in result["cost_sensitivity"].values())
+        assert result["cost_sensitivity"]["funding-stress"]["funding"] == str(
+            Decimal(result["cost_sensitivity"]["base"]["funding"]) * 2
+        )
+        assert result["cost_sensitivity"]["spread-stress"]["cost_overrides"] == [
+            ["entry_slippage_rate", "0.001"],
+            ["exit_slippage_rate", "0.001"],
+            ["spread_rate", "0.001"],
+        ]
+        assert result["funding_insufficient_trial_status"] == "REJECTED"
+        assert "INSUFFICIENT_DATA" in result["funding_insufficient_error"]
         assert result["scenario_kind"] == "PARAMETER"
         assert result["scenario_parameters"] == [["donchian_lookback", "20"]]
         assert result["report_hash_first"] == result["replay_report_hash"]
@@ -811,8 +994,8 @@ def test_sensitivity_scenario_and_replay_outcomes_are_persisted_and_reproducible
         assert result["outcome_hash_first"] == result["outcome_hash_reloaded"]
         assert result["reloaded_trade_id"] == result["source_trade_id"]
         assert result["retry_duplicate"] is True
-        assert result["scenario_count"] == 6
-        assert result["outcome_count"] == 6
+        assert result["scenario_count"] == 11
+        assert result["outcome_count"] == 10
         assert result["multi_trade_count"] == 2
         assert len(result["multi_trade_ids"]) == 2
         assert result["multi_outcome_hash"] == result["multi_outcome_hash_retry"]

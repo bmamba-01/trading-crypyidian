@@ -16,6 +16,7 @@ from trading_bot.application.backtest import (
     ReplayManifest,
     ReplayObservation,
     ReplayRejected,
+    TrialRecord,
 )
 
 ScenarioKind = Literal["BASE", "COST", "PARAMETER"]
@@ -87,6 +88,19 @@ class SensitivityComparison:
 EvaluatorFactory = Callable[[SensitivityScenario, ReplayManifest], ReplayEvaluator]
 
 
+class SensitivityScenarioRejected(ValueError):
+    """Từ chối một scenario có đầu vào thiếu mà vẫn lưu được trial rõ lý do."""
+
+    def __init__(self, *, reason_code: str, detail_vi: str) -> None:
+        if reason_code not in {"INSUFFICIENT_DATA", "ACCESS_DENIED"}:
+            raise ValueError("reason_code từ chối scenario không được hỗ trợ.")
+        if not detail_vi.strip():
+            raise ValueError("detail_vi không được để trống.")
+        self.reason_code = reason_code
+        self.detail_vi = detail_vi
+        super().__init__(detail_vi)
+
+
 def run_sensitivity(
     observations: tuple[ReplayObservation, ...],
     *,
@@ -120,12 +134,23 @@ def run_sensitivity(
             trial_index=effective_trial_index,
             trial_count=effective_trial_count,
         )
-        evaluator = evaluator_factory(scenario, scenario_manifest)
         scenario_progress = _progress_callback_for_offset(
             progress_callback,
             offset=trial_index * observation_count,
             total=total_work,
         )
+        try:
+            evaluator = evaluator_factory(scenario, scenario_manifest)
+        except SensitivityScenarioRejected as error:
+            rejected_result = _rejected_scenario(
+                scenario_manifest,
+                observation_count=observation_count,
+                rejection=error,
+            )
+            runs.append(SensitivityRun(scenario, scenario_manifest, rejected_result))
+            if scenario_progress is not None:
+                scenario_progress(observation_count, observation_count)
+            continue
         result = active_runner.run(
             observations,
             manifest=scenario_manifest,
@@ -173,12 +198,17 @@ def _validate_and_order_scenarios(
     for scenario in scenarios:
         if scenario.kind == "COST":
             for key, value in scenario.cost_overrides:
-                if key not in base_costs:
+                if key == "funding_cost_multiplier":
+                    original = Decimal("1")
+                elif key in base_costs:
+                    original = Decimal(_decimal_text(base_costs[key], f"base cost {key}"))
+                else:
                     raise ValueError(f"Cost key '{key}' không tồn tại trong manifest gốc.")
-                replacement = _decimal_text(value, f"cost {key}")
-                original = _decimal_text(base_costs[key], f"base cost {key}")
+                replacement = Decimal(_decimal_text(value, f"cost {key}"))
                 if replacement < original:
                     raise ValueError("Cost stress không được giảm giả định chi phí gốc.")
+                if key == "funding_cost_multiplier" and replacement > Decimal("100"):
+                    raise ValueError("Funding cost multiplier không được vượt quá 100.")
                 if replacement == original:
                     raise ValueError("Cost override phải làm thay đổi ít nhất một giả định.")
         for _, value in scenario.parameter_overrides:
@@ -190,6 +220,33 @@ def _validate_and_order_scenarios(
 
     priority = {"BASE": 0, "COST": 1, "PARAMETER": 2}
     return tuple(sorted(scenarios, key=lambda item: (priority[item.kind], item.scenario_id)))
+
+
+def _rejected_scenario(
+    manifest: ReplayManifest,
+    *,
+    observation_count: int,
+    rejection: SensitivityScenarioRejected,
+) -> ReplayRejected:
+    manifest_hash = manifest.content_hash
+    trial_id = hashlib.sha256(f"trial:{manifest_hash}".encode()).hexdigest()
+    return ReplayRejected(
+        manifest_hash=manifest_hash,
+        reason_code=rejection.reason_code,
+        detail_vi=rejection.detail_vi,
+        trial_record=TrialRecord(
+            trial_id=trial_id,
+            manifest_hash=manifest_hash,
+            parameter_family_hash=manifest.parameter_family_hash,
+            trial_index=manifest.trial_index,
+            trial_count=manifest.trial_count,
+            status="REJECTED",
+            observation_count=observation_count,
+            completed_observation_count=0,
+            trade_count=0,
+        ),
+        equity_valuation_mode=manifest.equity_valuation_mode,
+    )
 
 
 def _manifest_for_scenario(
