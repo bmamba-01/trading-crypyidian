@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -41,6 +42,7 @@ def test_cry365_366_scheduler_and_macro_raw_reference_on_compose_postgres() -> N
     drill_code = """
 import asyncio
 import json
+import time
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
@@ -164,8 +166,72 @@ async def run_drill() -> None:
     assert res.dispatched_schedule_ids == (s.schedule_id,)
     assert len(dispatched) == 1
 
+    # 4. Tạo backlog quá hạn; giữ nguyên hard cap 1 run, sau đó đo độ trễ và thời gian xả.
+    backlog = WorkbenchJobScheduler()
+    due_schedules = tuple(
+        backlog.create_schedule(
+            workspace_id=ws_id,
+            kind=ScheduledJobKind.REPLAY,
+            target_ref=f"backlog-{index}",
+            interval_seconds=600,
+            actor_id="owner-e2e",
+            actor_role="owner",
+            start_at=now - timedelta(minutes=10 + index),
+        )
+        for index in range(4)
+    )
+    due_by_id = {item.schedule_id: item for item in due_schedules}
+    blocked = backlog.tick(
+        now=now,
+        active_runs=1,
+        rights_checker=lambda _: True,
+        dispatcher=lambda *_: (_ for _ in ()).throw(AssertionError("vượt hard cap")),
+    )
+    assert set(blocked.skipped_limit_ids) == set(due_by_id)
+    dispatched_backlog = []
+    queue_lags = []
+    recovery_started = time.monotonic()
+    last_tick_at = now
+    for offset in range(len(due_schedules)):
+        tick_at = now + timedelta(seconds=offset * 60)
+        last_tick_at = tick_at
+        tick_result = backlog.tick(
+            now=tick_at,
+            active_runs=0,
+            rights_checker=lambda _: True,
+            dispatcher=lambda item, slot: dispatched_backlog.append((item.schedule_id, slot)),
+        )
+        assert len(tick_result.dispatched_schedule_ids) <= 1
+        queue_lags.extend(
+            (tick_at - due_by_id[schedule_id].next_run_at).total_seconds()
+            for schedule_id in tick_result.dispatched_schedule_ids
+        )
+    execution_seconds = time.monotonic() - recovery_started
+    recovery_window_seconds = (last_tick_at - now).total_seconds()
+    assert {schedule_id for schedule_id, _ in dispatched_backlog} == set(due_by_id)
+    assert len(dispatched_backlog) == len(set(dispatched_backlog))
+    assert min(queue_lags) > 0
+    assert backlog.tick(
+        now=now + timedelta(seconds=len(due_schedules) * 60),
+        active_runs=0,
+        rights_checker=lambda _: True,
+        dispatcher=lambda *_: (_ for _ in ()).throw(AssertionError("dispatch trùng slot")),
+    ).dispatched_schedule_ids == ()
+
     await engine.dispose()
-    print(json.dumps({"ok": True, "envelope": env.envelope_hash[:12], "dispatched": 1}))
+    print(
+        json.dumps(
+            {
+                "ok": True,
+                "envelope": env.envelope_hash[:12],
+                "dispatched": 1,
+                "scheduler_backlog_drained": len(dispatched_backlog),
+                "scheduler_queue_lag_seconds": max(queue_lags),
+                "scheduler_backlog_recovery_window_seconds": recovery_window_seconds,
+                "scheduler_drain_execution_seconds": round(execution_seconds, 6),
+            }
+        )
+    )
 
 asyncio.run(run_drill())
 """
@@ -211,7 +277,15 @@ asyncio.run(run_drill())
             text=True,
         )
         assert result.returncode == 0, result.stdout + "\n" + result.stderr
-        assert '"ok": true' in result.stdout, result.stdout
+        report = next(
+            json.loads(line) for line in result.stdout.splitlines() if line.startswith("{")
+        )
+        assert report["ok"] is True, report
+        assert report["scheduler_backlog_drained"] == 4, report
+        assert report["scheduler_queue_lag_seconds"] > 0, report
+        assert report["scheduler_backlog_recovery_window_seconds"] == 180, report
+        assert report["scheduler_drain_execution_seconds"] >= 0, report
+        print({key: report[key] for key in report if key.startswith("scheduler_")})
     finally:
         subprocess.run(
             [*base_cmd, "down", "-v", "--remove-orphans"],

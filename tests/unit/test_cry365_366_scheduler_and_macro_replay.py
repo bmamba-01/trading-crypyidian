@@ -106,6 +106,61 @@ def test_cry365_scheduler_rbac_limits_rights_check_and_cancel() -> None:
     assert "schedule.cancelled" in events
 
 
+def test_cry365_scheduler_drains_due_backlog_without_exceeding_concurrency_cap() -> None:
+    """Lịch đến hạn được xả dần theo hard cap, không mất hoặc dispatch trùng slot."""
+    scheduler = WorkbenchJobScheduler(
+        policy=JobSchedulePolicy(
+            max_concurrent_runs=1, min_interval_seconds=300, max_runs_per_day=10
+        )
+    )
+    schedules = tuple(
+        scheduler.create_schedule(
+            workspace_id=uuid4(),
+            kind=ScheduledJobKind.REPLAY,
+            target_ref=f"bundle-{index}",
+            interval_seconds=600,
+            actor_id="owner-1",
+            actor_role="owner",
+            start_at=NOW - timedelta(minutes=10 + index),
+        )
+        for index in range(4)
+    )
+
+    blocked = scheduler.tick(
+        now=NOW,
+        active_runs=1,
+        rights_checker=lambda _: True,
+        dispatcher=lambda *_: pytest.fail("không được vượt trần khi đã có run hoạt động"),
+    )
+    assert set(blocked.skipped_limit_ids) == {item.schedule_id for item in schedules}
+
+    dispatched: list[tuple[object, str]] = []
+    queue_lag_seconds: list[float] = []
+    originals = {item.schedule_id: item for item in schedules}
+    for offset in range(len(schedules)):
+        tick_at = NOW + timedelta(seconds=offset)
+        result = scheduler.tick(
+            now=tick_at,
+            active_runs=0,
+            rights_checker=lambda _: True,
+            dispatcher=lambda item, slot: dispatched.append((item.schedule_id, slot)),
+        )
+        assert len(result.dispatched_schedule_ids) <= 1
+        for schedule_id in result.dispatched_schedule_ids:
+            queue_lag_seconds.append((tick_at - originals[schedule_id].next_run_at).total_seconds())
+
+    assert {schedule_id for schedule_id, _ in dispatched} == set(originals)
+    assert len(dispatched) == len({(schedule_id, slot) for schedule_id, slot in dispatched})
+    assert min(queue_lag_seconds) > 0
+    drained = scheduler.tick(
+        now=NOW + timedelta(seconds=len(schedules)),
+        active_runs=0,
+        rights_checker=lambda _: True,
+        dispatcher=lambda *_: pytest.fail("không được dispatch lại slot đã xả"),
+    )
+    assert drained.dispatched_schedule_ids == ()
+
+
 def test_cry366_macro_as_of_anti_lookahead_blackout_clear_and_raw_reference() -> None:
     """CRY-366: chống lookahead as-of, phân biệt UNKNOWN/BLACKOUT/CLEAR và gắn raw reference."""
     raw_id = uuid4()

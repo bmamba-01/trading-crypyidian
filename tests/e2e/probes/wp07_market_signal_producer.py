@@ -369,8 +369,9 @@ def _seed(connection: psycopg.Connection[Any]) -> dict[str, Any]:
     if STATE.get("skip_bars", False):
         backfill_shadow_id = None
     else:
-        backfill_shadow_id = _seed_bars(connection, "1h", timedelta(hours=1), 206, h1=True)
-        _seed_bars(connection, "4h", timedelta(hours=4), 205, h1=False)
+        # h01-v1 cần 600 nến cho warm-up; giữ thêm nến đệm để kiểm revision/backfill.
+        backfill_shadow_id = _seed_bars(connection, "1h", timedelta(hours=1), 606, h1=True)
+        _seed_bars(connection, "4h", timedelta(hours=4), 605, h1=False)
     return {
         "bot_id": str(bot_id),
         "instrument_id": str(INSTRUMENT),
@@ -668,6 +669,7 @@ def _throttle() -> dict[str, Any]:
                     bot_id=bot_id,
                     delivery=pending,  # type: ignore[arg-type]
                     candidate=candidates[0],
+                    chat_id=987654321,
                     now=datetime.now(UTC),
                     policy=policy,
                 )

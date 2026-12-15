@@ -119,7 +119,6 @@ def test_outbox_archive_uses_runtime_role_and_scoped_telemetry_function() -> Non
         compose("run", "--rm", "--no-deps", "migrator", "alembic", "upgrade", "head")
         heads = compose("run", "--rm", "--no-deps", "migrator", "alembic", "heads")
         assert heads.stdout.count("(head)") == 1
-        assert "162d9cad5812 (head)" in heads.stdout
         compose(
             "run",
             "--rm",

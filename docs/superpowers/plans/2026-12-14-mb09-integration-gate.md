@@ -53,6 +53,17 @@ CRY-15 vẫn phụ thuộc MB-08/CRY-14. Các task mới ở Backlog; không đ�
 
 **Hoàn tất khi:** lỗi tạo trạng thái/reason có thể quan sát và khôi phục theo runbook; không có trade/reservation/event trùng hoặc quyền vượt scope.
 
+### Kết quả thực hiện 15/12/2026
+
+- Fault matrix đối chiếu bằng test hiện hành: PostgreSQL restart thật trong khi runtime giữ vị thế PAPER; mất lease/fencing; thiếu hoặc stale equity; nến/source stale và quyền nguồn hết hạn; backlog scheduler; restart giữa submit/ACK dẫn tới `UNKNOWN`; duplicate/out-of-order fill; UI/Telegram outage. Các ca kiểm tra entry fail-closed, reservation giữ đúng trạng thái, protection/reconcile, workspace scope, audit và cleanup.
+- `tests/e2e/test_mb09_database_restart_recovery.py` dừng PostgreSQL thật rồi khởi động lại trên Compose; `/health/ready` chuyển 503 với `DATABASE_UNAVAILABLE`, sau đó hồi về ready cho hai account. Đo thực tế: phát hiện **0,556 giây**, readiness hồi phục **0,496 giây**; trade mở, reservation `TRANSFERRED`, intent và checkpoint giữ nguyên; exchange execution vẫn bị tắt.
+- Scheduler E2E tạo bốn lịch quá hạn; khi chạm trần không dispatch, sau đó chỉ dispatch tối đa một lịch mỗi tick, không mất/trùng slot. Queue lag cao nhất **960 giây**; với tick mô phỏng 60 giây, cửa sổ xả backlog là **180 giây**. Thời gian xử lý logic trong test là 0,000056 giây và không được hiểu là throughput production.
+- Phát hiện bảo mật: readiness signal-worker từng đưa workspace UUID vào `pending`/`reasons`. API nay chỉ trả component chung và số worker lỗi (`operational_alert_workers`), giữ 503 khi bất kỳ worker bắt buộc nào chưa sẵn sàng; unit xác nhận UUID và mã lỗi tùy biến không xuất hiện trong body.
+- Điều chỉnh regression fixture theo contract hiện tại: cấu hình CRY-490 và worker map; WP-07 seed/update bằng provisioner vì RLS; seed 606/605 nến theo ngưỡng warm-up hiện hành; truyền `chat_id` cho throttle; bỏ hardcode Alembic head cũ. Race control chạy trong Compose resource override tạm thời (1 GiB) vì probe thật bị OOM `137` trong giới hạn 128 MiB của provisioner; override chỉ áp dụng cho test và được dọn sau test.
+- Unit liên quan: **118 passed / 0 skipped**. Ma trận ban đầu có **15 passed, 4 failed**; cả bốn failure đã điều tra và chạy lại riêng đều pass: lease **1/129,55s**, control race **1/130,69s**, outbox/archive **1/73,00s**, WP-07 producer **1/63,81s**. Thêm lần chạy cuối DB restart + scheduler **2 passed/55,23s**, scheduler E2E sau khi bổ sung đo backlog **1 passed/16,56s**. Không còn failure/skip chưa điều tra trong phạm vi này.
+- Ruff check/format trên 10 file và `git diff --check` đạt. Mypy thông thường ghi một lỗi `no-redef` có sẵn trong `app.py` (`outbox_archive_task`, dòng 364/794, ngoài phần sửa); chạy `mypy --disable-error-code=no-redef src/trading_bot/app.py` đạt.
+- **Giới hạn:** bằng chứng là fixture synthetic trên PAPER/Compose; source outage được đại diện bằng nguồn/nến stale và quyền hết hạn, không gọi nguồn ngoài; scheduler backlog mô phỏng nhịp 60 giây, không phải benchmark tải production. Không bật execution thật và không đóng parent CRY-15.
+
 ## Phạm vi đã được cover riêng
 
 Không tạo bản sao cho security review/supply chain (CRY-105/271), backup/restore (CRY-269), suite hồi quy hiện hành (CRY-510), WP-03 Demo và WP-07F. MB-09 chỉ kiểm lại các ranh giới này trong một acceptance tổng hợp và mở follow-up nếu phát hiện lỗi mới.

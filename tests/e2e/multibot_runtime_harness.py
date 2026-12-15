@@ -12,6 +12,7 @@ import os
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
 from pathlib import Path
@@ -87,14 +88,37 @@ class ComposeHarness:
             "compose.yaml",
         ]
         self.probe_code = (ROOT / "tests/e2e/probes/multibot_runtime.py").read_text("utf-8")
+        self._probe_resource_directory = tempfile.TemporaryDirectory(
+            prefix="crypidian-mb05b-e2e-resources-"
+        )
+        self._probe_resource_override = Path(self._probe_resource_directory.name) / "compose.yaml"
+        self._probe_resource_override.write_text(
+            "services:\n"
+            "  db-provisioner:\n"
+            "    cpus: 1.0\n"
+            "    mem_limit: 1g\n"
+            "    pids_limit: 128\n"
+            "    deploy:\n"
+            "      resources:\n"
+            "        limits:\n"
+            '          cpus: "1.0"\n'
+            "          memory: 1g\n"
+            "          pids: 128\n",
+            encoding="utf-8",
+        )
         self.state: dict[str, Any] = {}
 
     def compose(
-        self, *args: str, success: bool = True, stdin: str | None = None, timeout: int = 300
+        self,
+        *args: str,
+        success: bool = True,
+        stdin: str | None = None,
+        timeout: int = 300,
+        compose_base: list[str] | None = None,
     ) -> subprocess.CompletedProcess[str]:
         try:
             result = subprocess.run(
-                self.base + list(args),
+                (compose_base or self.base) + list(args),
                 cwd=ROOT,
                 env=self.environment,
                 input=stdin,
@@ -107,6 +131,7 @@ class ComposeHarness:
         except subprocess.TimeoutExpired as error:
             pytest.fail(f"Compose vượt timeout cho {args[:3]}: {str(error)[-2000:]}")
         assert (result.returncode == 0) is success, (
+            result.returncode,
             args[:6],
             result.stdout[-6000:],
             result.stderr[-6000:],
@@ -150,6 +175,10 @@ class ComposeHarness:
         target_service = "db-provisioner" if service == "migrator" else service
         state = self.state | extra
         payload = json.dumps({"phase": phase, "state": state, "code": self.probe_code})
+        compose_base = self.base
+        if phase == "race" and target_service == "db-provisioner":
+            # Probe race tải nặng cần thêm tài nguyên, chỉ trong một lần chạy kiểm thử này.
+            compose_base = [*self.base, "-f", str(self._probe_resource_override)]
         result = self.compose(
             "run",
             "--rm",
@@ -160,6 +189,7 @@ class ComposeHarness:
             "-c",
             PROBE_BOOTSTRAP,
             stdin=payload,
+            compose_base=compose_base,
         )
         # stderr (cảnh báo/trace chẩn đoán, không chứa secret) giữ lại cho thông điệp assert.
         self.last_stderr = "\n".join(
@@ -209,11 +239,14 @@ class ComposeHarness:
         pytest.fail(f"Runtime không đạt trạng thái mong đợi: {last}\nlogs:\n{logs}")
 
     def down(self) -> None:
-        subprocess.run(
-            [*self.base, "down", "--volumes", "--remove-orphans"],
-            cwd=ROOT,
-            env=self.environment,
-            capture_output=True,
-            timeout=300,
-            check=False,
-        )
+        try:
+            subprocess.run(
+                [*self.base, "down", "--volumes", "--remove-orphans"],
+                cwd=ROOT,
+                env=self.environment,
+                capture_output=True,
+                timeout=300,
+                check=False,
+            )
+        finally:
+            self._probe_resource_directory.cleanup()

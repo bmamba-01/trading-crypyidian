@@ -1511,21 +1511,26 @@ def create_app(
                     degraded_reasons["telegram_trade_result_worker"] = trade_report.reason_code
             alert_workers = getattr(app.state, "operational_alert_workers", None) or {}
             alert_tasks = getattr(app.state, "operational_alert_worker_tasks", None) or {}
+            alert_workers_not_ready = 0
+            alert_workers_degraded = 0
             for alert_ws_id, alert_worker in alert_workers.items():
-                component_name = f"operational_alert_worker:{alert_ws_id}"
                 alert_report = _worker_readiness_report(
-                    component=component_name,
+                    component="operational_alert_worker",
                     worker=alert_worker,
                     task=alert_tasks.get(alert_ws_id),
                     missing_secret_reason=missing_token_reason,
                 )
                 if alert_report.state is WorkerReadinessState.NOT_READY:
-                    pending.append(component_name)
-                    reasons[component_name] = alert_report.reason_code or "NO_SUCCESSFUL_TICK"
+                    alert_workers_not_ready += 1
                 elif (
                     alert_report.state is WorkerReadinessState.DEGRADED and alert_report.reason_code
                 ):
-                    degraded_reasons[component_name] = alert_report.reason_code
+                    alert_workers_degraded += 1
+            if alert_workers_not_ready:
+                pending.append("operational_alert_workers")
+                reasons["operational_alert_workers"] = f"{alert_workers_not_ready}_NOT_READY"
+            if alert_workers_degraded:
+                degraded_reasons["operational_alert_workers"] = f"{alert_workers_degraded}_DEGRADED"
             if pending:
                 return JSONResponse(
                     status_code=503,

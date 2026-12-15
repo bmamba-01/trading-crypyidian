@@ -79,15 +79,17 @@ def test_closed_usdm_fixture_creates_one_candidate_delivery_without_execution() 
     def run_probe(phase: str) -> dict[str, Any]:
         payload = json.dumps({"phase": phase, "state": state, "code": probe})
         service = {
-            "seed": "migrator",
+            # Fixture cần tạo membership trước khi áp dụng RLS workspace; dùng principal
+            # provisioner có quyền seed, còn producer/delivery vẫn chạy đúng worker role.
+            "seed": "db-provisioner",
             "produce": "market-signal-worker",
-            "prepare_filter_change": "migrator",
+            "prepare_filter_change": "db-provisioner",
             "deliver": "telegram-signal-worker",
             "throttle": "telegram-signal-worker",
-            "verify": "migrator",
-            "outcome_seed": "migrator",
+            "verify": "db-provisioner",
+            "outcome_seed": "db-provisioner",
             "outcome_score": "market-signal-worker",
-            "outcome_verify": "migrator",
+            "outcome_verify": "db-provisioner",
             "outcome_admin": "admin-web",
         }[phase]
         result = compose(
