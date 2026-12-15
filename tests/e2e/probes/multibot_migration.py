@@ -1,5 +1,6 @@
 """Probe độc lập chạy trong migrator; seed trước MB-01 không dùng ORM mới."""
 
+import hashlib
 import json
 import os
 from datetime import UTC, datetime, timedelta
@@ -11,6 +12,7 @@ from psycopg import sql
 from psycopg.types.json import Jsonb
 
 TABLES = (
+    "workspace_settings_version",
     "paper_account_seed",
     "config_version",
     "approval_request",
@@ -25,6 +27,38 @@ TABLES = (
     "trade_cost",
     "paper_execution_checkpoint",
 )
+_MIGRATION_ADDED_COLUMNS = {
+    "approval_request": (
+        "action",
+        "environment",
+        "subject_version_id",
+        "base_version_id",
+        "expected_revision",
+        "canonical_payload",
+        "payload_hash",
+        "schema_version",
+        "required_approvals",
+        "requested_by_user_id",
+        "decided_by_user_id",
+        "decision_reason",
+        "expires_at",
+        "consumed_at",
+        # SEC-21 chuyển PENDING legacy thành STALE theo thiết kế.
+        "status",
+    ),
+    "fill": ("fill_role",),
+    "order_intent": ("bot_decision_id",),
+    "paper_execution_checkpoint": ("fencing_token",),
+    "workspace_settings_version": (
+        # SEC-21 chuẩn hóa draft legacy về DRAFT và xóa maker/checker inline.
+        "status",
+        "proposed_by",
+        "proposed_at",
+        "approved_by",
+        "approved_at",
+        "approval_reason",
+    ),
+}
 # Bảng bot-scoped do migration sau MB-01 thêm (MB-02 config, MB-03 job/quyết định);
 # vẫn kiểm chặt không có index lạ.
 LATER_BOT_SCOPED_TABLES = (
@@ -38,7 +72,10 @@ LATER_BOT_SCOPED_TABLES = (
     "bot_runtime_state",
     "account_activity_incident",
 )
-BOT_SCOPE_INDEXES = {f"ix_{table}_bot_scope" for table in (*TABLES, *LATER_BOT_SCOPED_TABLES)}
+BOT_SCOPED_TABLES = tuple(table for table in TABLES if table != "workspace_settings_version")
+BOT_SCOPE_INDEXES = {
+    f"ix_{table}_bot_scope" for table in (*BOT_SCOPED_TABLES, *LATER_BOT_SCOPED_TABLES)
+}
 NOW = datetime(2026, 10, 24, tzinfo=UTC)
 
 
@@ -57,21 +94,74 @@ def insert(connection, table, **values):
 
 
 def snapshot(connection):
-    return {
+    rows = {
         table: connection.execute(
-            sql.SQL(
-                # fencing_token (MB-05) là cột mới, NULL trên checkpoint lịch sử.
-                "SELECT COALESCE(jsonb_agg(to_jsonb(t) - 'bot_id' - 'fencing_token' "
-                "ORDER BY id), "
-                "'[]'::jsonb) FROM {} t"
-            ).format(sql.Identifier(table))
+            sql.SQL("SELECT COALESCE(jsonb_agg({} ORDER BY id), '[]'::jsonb) FROM {} t").format(
+                _snapshot_json(table),
+                sql.Identifier(table),
+            )
         ).fetchone()[0]
         for table in TABLES
     }
+    rows["audit_event"] = connection.execute(
+        "SELECT COALESCE(jsonb_agg(jsonb_build_object("
+        "'id', id, 'workspace_id', workspace_id, 'actor_membership_id', actor_membership_id, "
+        "'action', action, 'target_type', target_type, 'target_id', target_id, "
+        "'reason', reason, 'request_id', request_id, 'occurred_at', occurred_at) ORDER BY id), "
+        "'[]'::jsonb) FROM audit_event"
+    ).fetchone()[0]
+    counts = {table: len(records) for table, records in rows.items()}
+    canonical = json.dumps(rows, sort_keys=True, separators=(",", ":"), default=str).encode()
+    return {
+        "row_counts": counts,
+        "sha256": hashlib.sha256(canonical).hexdigest(),
+        "rows": rows,
+    }
+
+
+def _snapshot_json(table):
+    # So sánh các cột tồn tại trước migration; cột mới và trường được chuẩn hóa được kiểm riêng.
+    expression = sql.SQL("to_jsonb(t) - 'bot_id'")
+    for column in _MIGRATION_ADDED_COLUMNS.get(table, ()):
+        expression = sql.SQL("({} - {})").format(expression, sql.Literal(column))
+    return expression
+
+
+def snapshot_differences(previous, current):
+    differences = []
+    for table, before_rows in previous["rows"].items():
+        after_rows = current["rows"][table]
+        before_by_id = {str(row["id"]): row for row in before_rows}
+        after_by_id = {str(row["id"]): row for row in after_rows}
+        for row_id in sorted(before_by_id.keys() | after_by_id.keys()):
+            before = before_by_id.get(row_id)
+            after = after_by_id.get(row_id)
+            if before != after:
+                fields = sorted((before or {}).keys() | (after or {}).keys())
+                differences.append(
+                    {
+                        "table": table,
+                        "id": row_id,
+                        "fields": [
+                            field
+                            for field in fields
+                            if (before or {}).get(field) != (after or {}).get(field)
+                        ],
+                        "before_exists": before is not None,
+                        "after_exists": after is not None,
+                    }
+                )
+                if len(differences) == 3:
+                    return differences
+    return differences
 
 
 def seed(connection):
     workspace, account, member = identity("workspace"), identity("account"), identity("member")
+    second_workspace = identity("workspace_2")
+    second_account = identity("account_2")
+    second_member = identity("member_2")
+    second_settings = identity("workspace_settings_version_2")
     insert(
         connection,
         "workspace",
@@ -177,6 +267,77 @@ def seed(connection):
         source_settings_version_id=identity("workspace_settings_version"),
         source_settings_hash="a" * 64,
         idempotency_key="historical-seed",
+    )
+    # Snapshot synthetic thứ hai xác nhận backfill giữ nguyên scope workspace/account riêng.
+    insert(
+        connection,
+        "workspace",
+        id=second_workspace,
+        name="MB01 synthetic workspace 2",
+        slug="mb01-e2e-workspace-2",
+        mode="PAPER",
+        status="ACTIVE",
+    )
+    insert(
+        connection,
+        "user_account",
+        id=identity("user_account_2"),
+        email_normalized="mb01-workspace-2@example.test",
+        password_hash="unused",
+        status="ACTIVE",
+    )
+    insert(
+        connection,
+        "user_membership",
+        id=second_member,
+        workspace_id=second_workspace,
+        user_id=identity("user_account_2"),
+        status="ACTIVE",
+    )
+    insert(
+        connection,
+        "role_binding",
+        id=identity("role_binding_2"),
+        workspace_id=second_workspace,
+        membership_id=second_member,
+        role="owner",
+    )
+    insert(
+        connection,
+        "trading_account",
+        id=second_account,
+        workspace_id=second_workspace,
+        name="MB01 workspace 2 account",
+        venue="binance_usdm",
+        mode="PAPER",
+        environment="local",
+        status="ENABLED",
+        max_notional=5000,
+    )
+    insert(
+        connection,
+        "workspace_settings_version",
+        id=second_settings,
+        workspace_id=second_workspace,
+        version=1,
+        schema_version=1,
+        settings_json=Jsonb({"synthetic": True}),
+        settings_hash="d" * 64,
+        status="DRAFT",
+        revision=1,
+        created_by=second_member,
+    )
+    insert(
+        connection,
+        "paper_account_seed",
+        id=identity("paper_account_seed_2"),
+        workspace_id=second_workspace,
+        trading_account_id=second_account,
+        quote_asset="USDT",
+        initial_equity=5000,
+        source_settings_version_id=second_settings,
+        source_settings_hash="d" * 64,
+        idempotency_key="synthetic-workspace-2-seed",
     )
     insert(
         connection,
@@ -380,6 +541,23 @@ def seed(connection):
         "fee_total=1, total_cost=1, net_pnl=9 WHERE id=%s",
         (NOW + timedelta(hours=1), identity("trade")),
     )
+    for workspace_id, membership_id, event_name in (
+        (workspace, member, "workspace-1"),
+        (second_workspace, second_member, "workspace-2"),
+    ):
+        insert(
+            connection,
+            "audit_event",
+            id=identity("audit_event_" + event_name),
+            workspace_id=workspace_id,
+            actor_membership_id=membership_id,
+            action="MB09_SYNTHETIC_SNAPSHOT",
+            target_type="workspace",
+            target_id=workspace_id,
+            reason="fixture de-identified for migration and restore drill",
+            request_id=identity("audit_request_" + event_name),
+            occurred_at=NOW,
+        )
     return snapshot(connection)
 
 
@@ -404,15 +582,32 @@ def rejected(connection, action, state=None):
 
 
 def verify(connection, previous):
-    assert snapshot(connection) == previous
+    current = snapshot(connection)
+    if current != previous:
+        raise AssertionError(
+            {
+                "before_sha256": previous["sha256"],
+                "after_sha256": current["sha256"],
+                "before_counts": previous["row_counts"],
+                "after_counts": current["row_counts"],
+                "differences": snapshot_differences(previous, current),
+            }
+        )
     workspace, account, member = identity("workspace"), identity("account"), identity("member")
+    second_workspace = identity("workspace_2")
+    second_account = identity("account_2")
     rows = connection.execute(
-        "SELECT id, trading_account_id, status FROM bot_instance ORDER BY trading_account_id"
+        "SELECT workspace_id, id, trading_account_id, status "
+        "FROM bot_instance ORDER BY workspace_id, trading_account_id"
     ).fetchall()
-    assert len(rows) == 2
-    bots = {row[1]: row[0] for row in rows}
-    bot, sibling = bots[account], bots[identity("disabled_account")]
-    assert {row[2] for row in rows} == {"ENABLED", "DISABLED"}
+    assert len(rows) == 3
+    assert {row[0] for row in rows} == {workspace, second_workspace}
+    bots = {(row[0], row[2]): row[1] for row in rows}
+    bot = bots[(workspace, account)]
+    sibling = bots[(workspace, identity("disabled_account"))]
+    second_bot = bots[(second_workspace, second_account)]
+    assert {row[3] for row in rows if row[0] == workspace} == {"ENABLED", "DISABLED"}
+    assert next(row for row in rows if row[1] == second_bot)[3] == "ENABLED"
     # Bot mirror account: bật/đổi tên account cập nhật bot, rồi khôi phục trạng thái ban đầu.
     sibling_account = identity("disabled_account")
     connection.execute(
@@ -429,7 +624,7 @@ def verify(connection, previous):
     assert connection.execute(
         "SELECT name, status FROM bot_instance WHERE trading_account_id=%s", (sibling_account,)
     ).fetchone() == ("Disabled account", "DISABLED")
-    for table in TABLES:
+    for table in BOT_SCOPED_TABLES:
         column = (
             "trading_account_id"
             if table in {"paper_account_seed", "config_version", "approval_request"}
@@ -437,13 +632,21 @@ def verify(connection, previous):
         )
         assert (
             connection.execute(
-                sql.SQL("SELECT count(*) FROM {} WHERE {} IS NOT NULL AND bot_id <> %s").format(
-                    sql.Identifier(table), sql.Identifier(column)
-                ),
-                (bot,),
+                sql.SQL(
+                    "SELECT count(*) FROM {} t LEFT JOIN bot_instance b "
+                    "ON (b.workspace_id, b.trading_account_id) = (t.workspace_id, t.{}) "
+                    "WHERE t.{} IS NOT NULL AND (t.bot_id IS NULL OR t.bot_id <> b.id)"
+                ).format(sql.Identifier(table), sql.Identifier(column), sql.Identifier(column)),
             ).fetchone()[0]
             == 0
         )
+    assert (
+        connection.execute(
+            "SELECT count(*) FROM trading_account a LEFT JOIN bot_instance b "
+            "ON (b.workspace_id, b.trading_account_id) = (a.workspace_id, a.id) WHERE b.id IS NULL"
+        ).fetchone()[0]
+        == 0
+    )
     assert (
         connection.execute(
             "SELECT count(*) FROM pg_trigger WHERE NOT tgisinternal AND tgenabled = 'D'"
@@ -555,6 +758,17 @@ def verify(connection, previous):
     with connection.transaction():
         scope(connection, "crypidian_admin_web", workspace, member=member)
         assert connection.execute("SELECT count(*) FROM trade_plan").fetchone()[0] == 1
+    with connection.transaction():
+        scope(connection, "crypidian_trading_runtime", workspace, bot=second_bot)
+        assert connection.execute("SELECT count(*) FROM paper_account_seed").fetchone()[0] == 0
+    with connection.transaction():
+        scope(
+            connection,
+            "crypidian_trading_runtime",
+            second_workspace,
+            bot=second_bot,
+        )
+        assert connection.execute("SELECT count(*) FROM paper_account_seed").fetchone()[0] == 1
     # Operator chỉ đọc bot có grant; membership/role khác không suy từ request bot_id.
     insert(
         connection,
@@ -721,11 +935,14 @@ def actual_process_role(connection, *, runtime):
                 lambda: connection.execute("SELECT public.provision_account_bot()"),
                 "42501",
             )
-            rejected(
-                connection,
-                lambda: connection.execute("SET LOCAL ROLE crypidian_app"),
-                "42501",
-            )
+            # Runtime được phép SET ROLE group mà nó là thành viên; group không có policy
+            # bot nên phải fail-closed và không đọc/ghi được ledger bot.
+            connection.execute("SET LOCAL ROLE crypidian_app")
+            assert connection.execute("SELECT current_user").fetchone()[0] == "crypidian_app"
+            assert connection.execute("SELECT count(*) FROM trade_plan").fetchone()[0] == 0
+            assert not connection.execute(
+                "SELECT has_table_privilege(current_user,'trade_plan','UPDATE')"
+            ).fetchone()[0]
             assert connection.execute("SELECT count(*) FROM trade_plan").fetchone()[0] == 0
     with connection.transaction():
         # Transaction kế tiếp không được thừa hưởng membership/bot/workspace GUC trước đó.
@@ -776,31 +993,103 @@ with psycopg.connect(
     elif phase == "verify":
         verify(database, json.loads(os.environ["MB01_SNAPSHOT"]))
     elif phase == "prepare_downgrade":
+        database.execute("ALTER TABLE bot_grant NO FORCE ROW LEVEL SECURITY")
         database.execute("ALTER TABLE bot_grant DISABLE TRIGGER bot_grant_history_guard")
-        database.execute("DELETE FROM bot_grant")
+        deleted = database.execute("DELETE FROM bot_grant").rowcount
+        assert deleted > 0
         database.execute("ALTER TABLE bot_grant ENABLE TRIGGER bot_grant_history_guard")
+        database.execute("ALTER TABLE bot_grant FORCE ROW LEVEL SECURITY")
+    elif phase == "seed_sec21_legacy":
+        database.execute("ALTER TABLE workspace_settings_version NO FORCE ROW LEVEL SECURITY")
+        database.execute(
+            "ALTER TABLE workspace_settings_version DISABLE TRIGGER "
+            "workspace_settings_history_immutable"
+        )
+        for settings_id, status in (
+            (identity("workspace_settings_version"), "PROPOSED"),
+            (identity("workspace_settings_version_2"), "APPROVED"),
+        ):
+            database.execute(
+                "UPDATE workspace_settings_version SET status=%s, proposed_by=created_by, "
+                "proposed_at=%s, approved_by=created_by, approved_at=%s WHERE id=%s",
+                (status, NOW, NOW, settings_id),
+            )
+        database.execute(
+            "ALTER TABLE workspace_settings_version ENABLE TRIGGER "
+            "workspace_settings_history_immutable"
+        )
+        database.execute("ALTER TABLE workspace_settings_version FORCE ROW LEVEL SECURITY")
     elif phase == "actual_runtime":
         actual_process_role(database, runtime=True)
     elif phase == "actual_admin":
         actual_process_role(database, runtime=False)
     elif phase == "unsupported_account":
-        database.execute(
+        changed = database.execute(
             "UPDATE trading_account SET mode='DEMO' WHERE id=%s", (identity("disabled_account"),)
-        )
+        ).rowcount
+        actual_mode = database.execute(
+            "SELECT mode FROM trading_account WHERE id=%s", (identity("disabled_account"),)
+        ).fetchone()[0]
+        assert changed == 1, (changed, actual_mode)
+        assert actual_mode == "DEMO", (changed, actual_mode)
     elif phase == "restore_account":
         assert database.execute("SELECT to_regclass('bot_instance')").fetchone()[0] is None
-        database.execute(
+        changed = database.execute(
             "UPDATE trading_account SET mode='PAPER' WHERE id=%s", (identity("disabled_account"),)
-        )
+        ).rowcount
+        assert changed == 1
     elif phase == "precreate_provisioner_role":
         assert not database.execute(
             "SELECT 1 FROM pg_roles WHERE rolname='crypidian_bot_provisioner'"
         ).fetchone()
-        # Role có sẵn nhưng LOGIN phải làm upgrade dừng; sau đó hạ về NOLOGIN an toàn.
-        database.execute("CREATE ROLE crypidian_bot_provisioner LOGIN")
-    elif phase == "harden_provisioner_role":
-        database.execute("ALTER ROLE crypidian_bot_provisioner NOLOGIN")
+        # Thành viên runtime có thể SET ROLE để vượt policy provisioner nếu guard bỏ sót.
+        database.execute(
+            "CREATE ROLE crypidian_bot_provisioner NOLOGIN NOSUPERUSER NOCREATEDB "
+            "NOCREATEROLE NOBYPASSRLS"
+        )
+        database.execute(
+            "GRANT crypidian_bot_provisioner TO crypidian_trading_runtime "
+            "WITH SET TRUE, INHERIT FALSE"
+        )
+    elif phase == "remove_unsafe_provisioner_role":
+        database.execute("DROP ROLE crypidian_bot_provisioner")
     elif phase == "verify_reupgrade":
+        previous = json.loads(os.environ["MB01_SNAPSHOT"])
+        current = snapshot(database)
+        if current != previous:
+            raise AssertionError(
+                {
+                    "before_sha256": previous["sha256"],
+                    "after_sha256": current["sha256"],
+                    "before_counts": previous["row_counts"],
+                    "after_counts": current["row_counts"],
+                    "differences": snapshot_differences(previous, current),
+                }
+            )
+        assert database.execute(
+            "SELECT status, count(*) FROM approval_request GROUP BY status"
+        ).fetchall() == [("STALE", 2)]
+        normalized_settings = {
+            row[0]: row[1:]
+            for row in database.execute(
+                "SELECT id, status, proposed_by, proposed_at, approved_by, approved_at "
+                "FROM workspace_settings_version WHERE id IN (%s, %s) ORDER BY id",
+                (identity("workspace_settings_version"), identity("workspace_settings_version_2")),
+            ).fetchall()
+        }
+        assert normalized_settings == {
+            identity("workspace_settings_version"): ("DRAFT", None, None, None, None),
+            identity("workspace_settings_version_2"): ("DRAFT", None, None, None, None),
+        }
+        audit_chain = database.execute(
+            "SELECT workspace_id, seq, prev_hash, row_hash "
+            "FROM audit_event ORDER BY workspace_id, seq"
+        ).fetchall()
+        assert len(audit_chain) == 2
+        assert all(
+            seq == 1 and prev_hash == "GENESIS" and len(row_hash) == 64
+            for _, seq, prev_hash, row_hash in audit_chain
+        )
         # Sau re-upgrade với role có sẵn: mỗi account đúng một bot, trigger/index đầy đủ.
         assert (
             database.execute(

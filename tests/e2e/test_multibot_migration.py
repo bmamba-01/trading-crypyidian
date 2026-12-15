@@ -80,13 +80,15 @@ def test_multibot_backfill_constraints_rls_and_downgrade_guard() -> None:
         compose("up", "--detach", "--wait", "--wait-timeout", "180", "postgres")
         compose("run", "--rm", "--no-deps", "db-provisioner")
         compose("run", "--rm", "--no-deps", "migrator", "alembic", "upgrade", "b2e7a9d4c631")
-        snapshot = json.loads(run_probe("seed").stdout.strip().splitlines()[-1])
-        run_probe("unsupported_account")
+        snapshot = json.loads(
+            run_probe("seed", service="db-provisioner").stdout.strip().splitlines()[-1]
+        )
+        run_probe("unsupported_account", service="db-provisioner")
         unsupported = compose(
             "run", "--rm", "--no-deps", "migrator", "alembic", "upgrade", "head", success=False
         )
         assert "MB01_UNSUPPORTED_ACCOUNT_MODE_OR_STATUS" in unsupported.stderr
-        run_probe("restore_account")
+        run_probe("restore_account", service="db-provisioner")
         compose(
             "run",
             "--rm",
@@ -96,7 +98,7 @@ def test_multibot_backfill_constraints_rls_and_downgrade_guard() -> None:
             "upgrade",
             "e0b2d4f6a8c1",
         )
-        run_probe("verify", json.dumps(snapshot))
+        run_probe("verify", json.dumps(snapshot), service="db-provisioner")
         run_probe("actual_runtime", service="trading-runtime")
         run_probe("actual_admin", service="admin-web")
         guard = compose(
@@ -112,8 +114,8 @@ def test_multibot_backfill_constraints_rls_and_downgrade_guard() -> None:
         assert "MB01_DOWNGRADE_REQUIRES_EXPORT_OF_BOT_STATE" in guard.stderr
         run_probe("prepare_downgrade")
         compose("run", "--rm", "--no-deps", "migrator", "alembic", "downgrade", "b2e7a9d4c631")
-        run_probe("verify_legacy", json.dumps(snapshot))
-        run_probe("precreate_provisioner_role")
+        run_probe("verify_legacy", json.dumps(snapshot), service="db-provisioner")
+        run_probe("precreate_provisioner_role", service="db-provisioner")
         unsafe = compose(
             "run",
             "--rm",
@@ -125,9 +127,19 @@ def test_multibot_backfill_constraints_rls_and_downgrade_guard() -> None:
             success=False,
         )
         assert "MB01_PROVISIONER_ROLE_UNSAFE" in unsafe.stderr
-        run_probe("harden_provisioner_role")
+        run_probe("remove_unsafe_provisioner_role", service="db-provisioner")
+        compose(
+            "run",
+            "--rm",
+            "--no-deps",
+            "migrator",
+            "alembic",
+            "upgrade",
+            "e1f3a5b7c9d1",
+        )
+        run_probe("seed_sec21_legacy", service="db-provisioner")
         compose("run", "--rm", "--no-deps", "migrator", "alembic", "upgrade", "head")
-        run_probe("verify_reupgrade")
+        run_probe("verify_reupgrade", json.dumps(snapshot), service="db-provisioner")
         compose("run", "--rm", "--no-deps", "migrator", "alembic", "check")
         global_guard = compose(
             "run",
@@ -139,6 +151,6 @@ def test_multibot_backfill_constraints_rls_and_downgrade_guard() -> None:
             "b2e7a9d4c631",
             success=False,
         )
-        assert "WP03_RISK_GUARD_DOWNGRADE_BLOCKED" in global_guard.stderr
+        assert "WP06_SCORING_SEED_DOWNGRADE_UNSUPPORTED" in global_guard.stderr
     finally:
         compose("down", "--volumes", "--remove-orphans")

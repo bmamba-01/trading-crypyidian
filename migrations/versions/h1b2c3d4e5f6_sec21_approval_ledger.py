@@ -57,6 +57,10 @@ def upgrade() -> None:
     op.add_column(TABLE, sa.Column("expires_at", sa.DateTime(timezone=True), nullable=True))
     op.add_column(TABLE, sa.Column("consumed_at", sa.DateTime(timezone=True), nullable=True))
 
+    # Migrator là chủ sở hữu; nới FORCE trong transaction để backfill toàn bộ workspace.
+    op.execute(f"ALTER TABLE public.{TABLE} NO FORCE ROW LEVEL SECURITY")
+    op.execute("ALTER TABLE public.workspace_settings_version NO FORCE ROW LEVEL SECURITY")
+
     # Backfill các dòng legacy trước khi đặt NOT NULL & constraints
     op.execute(
         f"""
@@ -91,6 +95,8 @@ def upgrade() -> None:
             ENABLE TRIGGER workspace_settings_history_immutable;
         """
     )
+    op.execute("ALTER TABLE public.workspace_settings_version FORCE ROW LEVEL SECURITY")
+    op.execute(f"ALTER TABLE public.{TABLE} FORCE ROW LEVEL SECURITY")
 
     for col in (
         "action",

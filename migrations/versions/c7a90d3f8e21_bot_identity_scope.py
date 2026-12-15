@@ -68,6 +68,8 @@ def _member_policy(table: str, bot_column: str = "bot_id") -> str:
 
 
 def upgrade() -> None:
+    # Guard và seed bot phải nhìn thấy mọi account; FORCE được khôi phục sau seed.
+    op.execute('ALTER TABLE "trading_account" NO FORCE ROW LEVEL SECURITY')
     op.execute("""DO $$ BEGIN
         IF EXISTS (SELECT 1 FROM trading_account WHERE mode <> 'PAPER'
             OR status NOT IN ('ENABLED','DISABLED')) THEN
@@ -149,7 +151,10 @@ def upgrade() -> None:
         "INSERT INTO bot_instance (id, workspace_id, trading_account_id, name, status) "
         "SELECT gen_random_uuid(), workspace_id, id, name, status FROM trading_account"
     )
+    op.execute('ALTER TABLE "trading_account" FORCE ROW LEVEL SECURITY')
     for table, account in _ACCOUNT_COLUMNS.items():
+        # Migrator là chủ sở hữu bảng; bỏ FORCE trong transaction này để backfill mọi tenant.
+        op.execute(f'ALTER TABLE "{table}" NO FORCE ROW LEVEL SECURITY')
         op.add_column(table, sa.Column("bot_id", sa.Uuid(), nullable=True))
         for trigger in _TRIGGERS.get(table, ()):
             op.execute(f'ALTER TABLE "{table}" DISABLE TRIGGER "{trigger}"')
@@ -159,6 +164,7 @@ def upgrade() -> None:
         )
         for trigger in _TRIGGERS.get(table, ()):
             op.execute(f'ALTER TABLE "{table}" ENABLE TRIGGER "{trigger}"')
+        op.execute(f'ALTER TABLE "{table}" FORCE ROW LEVEL SECURITY')
         if table != "approval_request":
             op.alter_column(
                 table,
@@ -353,6 +359,9 @@ def _create_account_binding() -> None:
 
 
 def downgrade() -> None:
+    # Guard rollback phải nhìn thấy grant và bot state ở mọi workspace trước khi xóa identity.
+    op.execute('ALTER TABLE "bot_grant" NO FORCE ROW LEVEL SECURITY')
+    op.execute('ALTER TABLE "bot_instance" NO FORCE ROW LEVEL SECURITY')
     op.execute("""DO $$ BEGIN
         IF EXISTS (SELECT 1 FROM bot_grant) OR EXISTS (
             SELECT 1 FROM bot_instance b JOIN trading_account a
@@ -361,6 +370,8 @@ def downgrade() -> None:
             RAISE EXCEPTION 'MB01_DOWNGRADE_REQUIRES_EXPORT_OF_BOT_STATE';
         END IF;
     END $$""")
+    op.execute('ALTER TABLE "bot_instance" FORCE ROW LEVEL SECURITY')
+    op.execute('ALTER TABLE "bot_grant" FORCE ROW LEVEL SECURITY')
     op.execute("DROP TRIGGER trading_account_provision_bot ON trading_account")
     op.execute("DROP FUNCTION public.provision_account_bot()")
     op.execute("DROP TRIGGER bot_instance_identity_guard ON bot_instance")

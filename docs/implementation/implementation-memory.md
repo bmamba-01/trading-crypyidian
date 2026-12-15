@@ -2,6 +2,21 @@
 
 Tệp này là bộ nhớ bền vững của các vòng implement. Trước mỗi vòng phải đọc toàn bộ phần liên quan; sau vòng phải ghi nhật ký, rồi đọc lại mục vừa ghi để xác minh. Lưu quyết định, lỗi và bài học có ích cho vòng sau; không ghi secret, credential, dữ liệu cá nhân hoặc thông tin tài khoản sàn.
 
+## 2026-12-15 — CRY-545 (`MB-09/Task1`): Migration snapshot đa workspace và restore cô lập
+
+- **Phạm vi:** Snapshot chỉ chứa dữ liệu tổng hợp/placeholder trong PostgreSQL Compose; không dùng volume production, secret thật hay dữ liệu định danh. Plan tổng hợp nằm ở [MB-09](../superpowers/plans/2026-12-14-mb09-integration-gate.md).
+- **Phát hiện và sửa:** Các backfill toàn bảng ở `c7a90d3f8e21_bot_identity_scope.py`, `c9d1e3f5a7b4_sec32_33_audit_hash_chain.py` và `h1b2c3d4e5f6_sec21_approval_ledger.py` chạy trong lúc bảng vẫn `FORCE ROW LEVEL SECURITY`, vì thế principal sở hữu migration chỉ nhìn thấy một phần dữ liệu theo context mặc định. Mỗi migration giờ tạm `NO FORCE` đúng quanh guard/backfill toàn cục rồi khôi phục `FORCE` trước constraint/điểm kết thúc transaction; giữ nguyên RLS bắt buộc cho runtime. PostgreSQL xác nhận chủ bảng bị áp RLS khi `FORCE` bật và `ALTER TABLE ... NO FORCE/FORCE` điều khiển hành vi này ([Row Security Policies](https://www.postgresql.org/docs/18/ddl-rowsecurity.html), [ALTER TABLE](https://www.postgresql.org/docs/18/sql-altertable.html), kiểm tra 15/12/2026).
+- **Migration E2E:** `tests/e2e/probes/multibot_migration.py` và `tests/e2e/test_multibot_migration.py` dựng hai workspace, ba account/bot tổng hợp (có account disabled), PAPER ledger/checkpoint và audit. So sánh row counts + SHA-256 canonical snapshot; kiểm FK, bot/account scope, audit hash-chain, RLS dưới runtime/admin, SEC-21 legacy status (`PENDING → STALE`, settings legacy → `DRAFT`), downgrade guard, unsafe provisioner membership và `alembic check`. Snapshot comparator bỏ riêng cột mới/giá trị có chủ đích được chuẩn hóa rồi kiểm các chuyển đổi đó tách biệt.
+- **Restore E2E:** `tests/e2e/test_ops07c_backup_restore_drill_postgres_e2e.py` tạo snapshot tổng hợp hai workspace với mỗi bảng chính có 2 hàng (workspace, user/membership, role, account/bot, settings, PAPER seed/checkpoint, audit); toàn bộ FK = 0, workspace-scoped tables có `ENABLE/FORCE RLS`, còn `workspace` là bảng global. Backup mã hóa dùng placeholder/canary tổng hợp, restore vào database/Compose project riêng; SHA-256 snapshot nguồn/đích bằng nhau, audit/PAPER ledger còn nguyên, `alembic check` đạt, RPO ≤ 900 giây và RTO ≤ 300 giây đạt, passphrase sai bị từ chối, cleanup không còn container/volume/network của hai project.
+- **Kiểm chứng cuối sau format:**
+  - 4 unit files liên quan → **8 passed in 0.45s**, không skip.
+  - `uv run pytest tests/e2e/test_multibot_migration.py -q --tb=short` → **1 passed in 110.45s**, không skip.
+  - `uv run pytest tests/e2e/test_ops07c_backup_restore_drill_postgres_e2e.py -q --tb=short` → **1 passed in 46.70s**, không skip.
+  - `uv run ruff check` trên 9 file Python liên quan và `uv run ruff format --check` → đạt (`All checks passed!`, 9 files already formatted).
+- **Còn mở:** CRY-546 (E2E hai workspace) và CRY-547 (failure/load/recovery) vẫn là task riêng; Task 3 phụ thuộc Task 1+2. MB-09 chưa đóng.
+- **Nguồn/ngày tra cứu:** PostgreSQL 18 docs nêu trên, tra cứu 15/12/2026; đây là căn cứ cho quyết định migration RLS, không thay đổi phiên bản thư viện/API runtime.
+- **Đọc lại sau cập nhật:** Đã đọc lại mục CRY-545, plan MB-09 và project status; xác nhận các phát hiện, số test và giới hạn còn mở khớp với kết quả chạy. CRY-545 chỉ chuyển Done sau xác nhận commit/push; ghi commit và các lệnh/kết quả test trên Itsaplan theo quy ước project.
+
 ## 2026-12-15 — CRY-544 (`WP-02F/funding-spread-sensitivity`)
 
 - **Phạm vi & nguồn chính thức:** Hoàn tất sensitivity chi phí funding/spread trong replay PAPER theo plan [WP-02F](../superpowers/plans/2026-12-14-wp02-cost-sensitivity.md). Đối chiếu [Binance Funding Rates FAQ](https://www.binance.com/en/support/faq/detail/360033525031) và [Binance USDⓈ-M Funding Rate History](https://developers.binance.com/docs/derivatives/usds-margined-futures/market-data/rest-api/Get-Funding-Rate-History) ngày 15/12/2026: funding thanh toán theo giá trị danh nghĩa × rate; chiều trả/nhận phụ thuộc dấu rate và hướng vị thế; dữ liệu lịch sử có `fundingRate`, `fundingTime`, `markPrice`.

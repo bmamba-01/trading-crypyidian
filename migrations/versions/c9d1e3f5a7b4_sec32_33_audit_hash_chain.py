@@ -173,6 +173,8 @@ def upgrade() -> None:
         op.execute(f"GRANT EXECUTE ON FUNCTION {COMPUTE_HASH_SIGNATURE} TO {role_name}")
 
     # Backfill các dòng có sẵn (nếu có) theo từng workspace trước khi khóa NOT NULL.
+    # Migrator là chủ sở hữu bảng; bỏ FORCE trong transaction để không bỏ sót tenant.
+    op.execute("ALTER TABLE public.audit_event NO FORCE ROW LEVEL SECURITY")
     op.execute(
         """
         DO $$
@@ -252,6 +254,7 @@ def upgrade() -> None:
         $$
         """
     )
+    op.execute("ALTER TABLE public.audit_event FORCE ROW LEVEL SECURITY")
 
     op.alter_column("audit_event", "seq", nullable=False)
     op.alter_column("audit_event", "prev_hash", nullable=False)
