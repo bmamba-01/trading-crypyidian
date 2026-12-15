@@ -1,5 +1,7 @@
 # Sequence diagrams — Independent Binance Futures Bot
 
+> **Ghi chú truy vết 15/12/2026:** Sơ đồ v1.0 ngày 21/10 mô tả luồng thiết kế, không chứng minh route/worker đã được triển khai. Mapping story/AC, code/test và gate hiện hành xem tại [ma trận truy vết](./traceability-matrix.md).
+
 **Version:** 1.0 · **Ngày:** 21/10/2026 · **Trạng thái:** thiết kế cho review \
 **Quy ước:** `DB` lưu sự thật nội bộ; `Outbox` phát việc sau commit; mỗi side effect có idempotency key; mọi thời điểm dữ liệu dùng `event_at` và `available_at`.
 

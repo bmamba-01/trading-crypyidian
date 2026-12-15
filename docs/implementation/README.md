@@ -6,6 +6,7 @@ Dependency trực tiếp, phiên bản khóa và giấy phép được theo dõi
 Digest và giấy phép các image runtime được ghi trong [container image inventory](./container-images.md).
 Trạng thái triển khai, test evidence và thứ tự công việc tiếp theo được theo dõi trong [project status](./project-status.md).
 Bảng ticket trực quan (Epic/task theo WBS, cập nhật qua MCP) nằm trên tracker It's a Plan tự host; xem [itsaplan-tracking](./itsaplan-tracking.md).
+Đối chiếu từng product story/AC với WP, ticket, code/test, gate và blocker tại [ma trận truy vết sản phẩm](../product/traceability-matrix.md); kế hoạch đồng bộ nằm trong [CRY-548](../superpowers/plans/2026-12-14-product-traceability-refresh.md).
 
 ## Thứ tự và phụ thuộc
 

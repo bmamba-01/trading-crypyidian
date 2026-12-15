@@ -1,5 +1,7 @@
 # Use case toàn hệ thống trading bot
 
+> **Ghi chú truy vết 15/12/2026:** UC v1.0 ngày 21/10 là thiết kế baseline, không phải bằng chứng implementation. Đối chiếu story/AC → WP/ticket → code/test/blocker trong [ma trận truy vết hiện hành](./traceability-matrix.md); giữ nguyên lịch sử use case và không tự thay đổi product scope.
+
 **Version:** 1.0 · **Ngày:** 21/10/2026 · **Trạng thái:** thiết kế cho review \
 **Phạm vi:** bot Binance USDⓈ-M độc lập, paper/demo/live có phân quyền; source/news/trending; web admin; Telegram; AI train/evaluate/promote; review lịch sử. \
 **Traceability:** User Story ID tương ứng trong [user-stories.md](./user-stories.md); luồng xuyên hệ thống trong [sequence-diagrams.md](./sequence-diagrams.md); thiết kế DB/framework trong [technical-design.md](../architecture/technical-design.md); bản dịch/định nghĩa thuật ngữ tại [glossary EN→VI](../research/glossary-vi.md).

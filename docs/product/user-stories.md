@@ -1,5 +1,7 @@
 # Product backlog — Independent Binance Futures Bot
 
+> **Ghi chú truy vết 15/12/2026:** Đây vẫn là baseline PO draft; lần cập nhật này không phê duyệt lại scope, priority hay policy trong AC. Trạng thái code, WP/ticket, bằng chứng test và blocker được quản lý tại [ma trận truy vết](./traceability-matrix.md). Khi baseline mâu thuẫn với WBS hiện hành, ma trận ghi rõ phần cần Owner quyết định; không suy ra Done từ tên ticket.
+
 **Version:** 1.0 · **Ngày:** 21/10/2026 · **Trạng thái:** PO draft cho review \
 Use case source: [use-cases.md](./use-cases.md) · Sequence: [sequence-diagrams.md](./sequence-diagrams.md) · DB/stack: [technical-design.md](../architecture/technical-design.md)
 
@@ -52,7 +54,7 @@ Use case source: [use-cases.md](./use-cases.md) · Sequence: [sequence-diagrams.
 
 ### US-04 — Tài khoản người dùng, role và MFA
 
-**Ưu tiên:** P0 · **Use case:** UC-04, UC-25 · **Actor:** Owner
+**Ưu tiên:** P0 · **Use case:** UC-04 · **Actor:** Owner
 
 **Story:** Là owner, tôi muốn cấp quyền tối thiểu theo nhiệm vụ để một người không tự vượt qua các lớp kiểm soát.
 

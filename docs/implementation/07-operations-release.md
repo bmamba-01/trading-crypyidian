@@ -1,5 +1,7 @@
 # Plan 07 — Operations, resilience và release gate
 
+**Đối chiếu hiện hành 14/12/2026:** WP-07F được phân rã thành CRY-457 và CRY-458–469. CRY-462 đã có technical slice cho `SecretProvider`/gateway/egress nhưng đang Blocked chờ Owner chọn provider, firewall/external network và IP; account/host, topology, RPO/RTO, on-call và dossier cũng cần bằng chứng thực tế. Vì vậy code readiness không đồng nghĩa production readiness, LIVE vẫn khóa. Xem [plan readiness](../superpowers/plans/2026-12-14-wp07-readiness.md) và [project-status](./project-status.md).
+
 **Mục tiêu:** làm hệ thống quan sát được, có thể phục hồi và có playbook vận hành trước Demo dài hạn; Live vẫn cần phê duyệt riêng.
 **Phụ thuộc:** các plan 01–06.
 **Stories:** US-24, US-28, US-29.

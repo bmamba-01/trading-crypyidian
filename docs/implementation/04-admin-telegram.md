@@ -1,5 +1,7 @@
 # Plan 04 — Admin web và Telegram
 
+**Đối chiếu hiện hành 14/12/2026:** CRY-535 (P1) và CRY-537 (P2) đã hoàn tất; Báo cáo/CSV, cầu dao Tổng quan, theo dõi Live, chọn bot Biểu đồ và quyền điều khiển đã có unit/Playwright/PostgreSQL E2E theo [project-status](./project-status.md). Các mục account/member UI và nợ UI có ticket hoàn tất riêng. Webhook Telegram production vẫn phụ thuộc cấu hình HTTPS của môi trường.
+
 **Mục tiêu:** cung cấp giao diện quản trị tiếng Việt, quản lý cấu hình theo version, quyền tối thiểu và điều khiển Telegram có xác thực server-side. \
 **Phụ thuộc:** [Plan 01](./01-foundation-database.md); order/trade queries ổn định từ [Plan 02](./02-trading-core-paper.md) để hoàn thiện dashboard. \
 **Stories:** US-01…07, US-21, US-22, US-24, US-25, US-28. \

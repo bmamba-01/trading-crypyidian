@@ -1,5 +1,7 @@
 # Plan 03 — Binance USDⓈ-M execution
 
+**Đối chiếu hiện hành 14/12/2026:** WP-03A–D đạt Done (MVP): adapter/lifecycle/user stream/protection/reconciliation đã được xác minh bằng unit và PostgreSQL E2E; xem checkpoint mới nhất trong [project-status](./project-status.md). WP-03E là chạy hợp đồng trên Binance Futures Demo thật và vẫn Blocked/chưa thực hiện vì cần Owner provision account/credential Demo. LIVE tiếp tục khóa. Xem [plan readiness](../superpowers/plans/2026-12-14-wp07-readiness.md).
+
 **Mục tiêu:** tích hợp tài khoản Binance USDⓈ-M Demo qua adapter cô lập, có idempotency, bảo vệ vị thế và reconcile; LIVE vẫn bị khóa. \
 **Phụ thuộc:** [Plan 01](./01-foundation-database.md), vertical slice PAPER của [Plan 02](./02-trading-core-paper.md), hợp đồng PAPER/risk gate ổn định. WP-05/06 không phải phụ thuộc kỹ thuật trực tiếp. \
 **Stories:** US-02, US-16…20. \

@@ -1,5 +1,7 @@
 # Plan 02 — Trading core và paper trading
 
+**Đối chiếu hiện hành 14/12/2026:** Các ghi chú cũ trong WP-02D/F về thiếu semantics cửa sổ lỗ và thiếu MTM đã lỗi thời. Cửa sổ ngày/rolling dùng chung trong CRY-243; replay MTM trong CRY-255/256; report MTM/MFE/MAE/benchmark trong CRY-372. `PaperMarketEventLoop` cũng đã được nối có điều kiện với runtime; `TRADING_BOT_RUNTIME_MARKET_DISPATCH_ENABLED` mặc định `false`, chỉ dùng `trading-runtime` PAPER và nến đã persist. Giới hạn còn mở được xác nhận là sensitivity replay cho funding/spread; xem [plan WP-02F](../superpowers/plans/2026-12-14-wp02-cost-sensitivity.md). Không diễn giải kết quả replay thành bằng chứng lợi nhuận.
+
 **Mục tiêu:** tạo vòng quyết định có thể replay từ dữ liệu point-in-time đến candidate, risk decision, fill mô phỏng và kết quả trade; chưa gửi lệnh ra Binance. \
 **Phụ thuộc:** [Plan 01](./01-foundation-database.md). \
 **Stories:** US-08, US-10, US-14…20, US-22, US-24. \
