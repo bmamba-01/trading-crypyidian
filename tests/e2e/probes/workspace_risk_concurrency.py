@@ -929,7 +929,10 @@ def rls_checks_phase(state: dict[str, str]) -> dict[str, object]:
             "SELECT has_table_privilege('crypidian_trading_runtime', 'risk_reservation', 'INSERT')"
         ).fetchone()[0]
         has_update = conn.execute(
-            "SELECT has_table_privilege('crypidian_trading_runtime', 'risk_reservation', 'UPDATE')"
+            "SELECT has_column_privilege('crypidian_trading_runtime', "
+            "'risk_reservation', 'status', 'UPDATE') AND "
+            "has_column_privilege('crypidian_trading_runtime', "
+            "'risk_reservation', 'resolution_reason', 'UPDATE')"
         ).fetchone()[0]
 
         # 2. Xác nhận crypidian_trading_runtime KHÔNG có rolbypassrls
@@ -1339,6 +1342,16 @@ def security_checks_phase(state: dict[str, str]) -> dict[str, object]:
             "rolreplication, EXISTS (SELECT 1 FROM pg_auth_members a WHERE a.roleid = r.oid "
             "OR a.member = r.oid) FROM pg_roles r WHERE rolname = 'crypidian_risk_aggregator'"
         ).fetchone()
+        role_memberships = conn.execute(
+            "SELECT granted.rolname, member.rolname, grantor.rolname, "
+            "membership.admin_option, membership.inherit_option, membership.set_option "
+            "FROM pg_auth_members AS membership "
+            "JOIN pg_roles AS granted ON granted.oid = membership.roleid "
+            "JOIN pg_roles AS member ON member.oid = membership.member "
+            "JOIN pg_roles AS grantor ON grantor.oid = membership.grantor "
+            "WHERE granted.rolname = 'crypidian_risk_aggregator' "
+            "OR member.rolname = 'crypidian_risk_aggregator' ORDER BY 1, 2"
+        ).fetchall()
         aggregator_writes = None
         if owner_role is not None:
             aggregator_writes = any(
@@ -1369,6 +1382,7 @@ def security_checks_phase(state: dict[str, str]) -> dict[str, object]:
                 "'public.get_workspace_risk_aggregate(uuid,timestamptz)') IS NOT NULL"
             ),
             "owner_role": None if owner_role is None else list(owner_role),
+            "role_memberships": [list(row) for row in role_memberships],
             "aggregator_has_writes": aggregator_writes,
         }
 

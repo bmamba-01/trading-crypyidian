@@ -35,6 +35,13 @@ CRY-15 vẫn phụ thuộc MB-08/CRY-14. Các task mới ở Backlog; không đ�
 
 **Hoàn tất khi:** E2E PostgreSQL trên composition thật chứng minh đúng quyền/lineage và không cross-tenant; không dùng mock cho ranh giới DB/RLS.
 
+### Kết quả thực hiện 15/12/2026
+
+- Fixture quyết định dựng workspace A (ba bot/account, trong đó A3 thiếu published config) và workspace B (hai bot/account), với grants khác nhau giữa workspace; E2E kiểm settings/config → PAPER decision/job/outbox → audit, idempotency, RLS theo principal runtime thật và Admin Web không có quyền SELECT raw ledger.
+- Kết hợp E2E báo cáo dùng PAPER ledger thật để kiểm bot/workspace filter, reconciliation, export và config lineage; Live/chart/Admin kiểm cross-workspace và quyền theo grant; risk E2E kiểm concurrency/reservation. Các test chạy Compose/PostgreSQL, fixture tổng hợp, không mock DB/RLS.
+- Unit liên quan **188 passed / 0 skipped**; decision **1 passed / 45.86s**, reports **1 passed / 55.97s**, Live/chart/Admin **4 passed / 308.73s**, risk/concurrency **1 passed / 84.40s**, 0 skipped. Ruff check/format và `git diff --check` đạt.
+- Đây là acceptance matrix gồm các E2E chuyên biệt, chưa phải một kịch bản đơn chạy đồng thời mọi trang/endpoint. Chưa bao gồm fault/load/recovery đa tiến trình hoặc topology triển khai ngoài local; các mục này thuộc CRY-547. CRY-546 không đóng CRY-15.
+
 ## Task 3 — Failure, tải và phục hồi đa tiến trình
 
 **WBS:** `MB-09/Task3` · **Itsaplan:** CRY-547 · **Parent:** CRY-15 · **Phụ thuộc:** CRY-545 và CRY-546

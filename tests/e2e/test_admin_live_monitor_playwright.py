@@ -5,8 +5,11 @@ workspace khác và người không có grant không thấy gì), fallback poll 
 không gọi ra ngoài và không tràn ngang ở màn hình hẹp.
 """
 
+import csv
+import io
 import re
 import time
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID
 
@@ -27,7 +30,18 @@ MAX_UPDATE_SECONDS = 8.0
 
 LIVE_MONITOR_PROBE = """
 async def live_monitor_seed():
-    async with runtime_app(tick=20) as app:
+    from trading_bot.app import _default_supervisor
+
+    def seed_supervisor(**kwargs):
+        supervisor = _default_supervisor(**kwargs)
+
+        async def wait_for_stop():
+            await supervisor._stopping.wait()
+
+        supervisor.run = wait_for_stop
+        return supervisor
+
+    async with runtime_app(tick=20, supervisor_factory=seed_supervisor) as app:
         closed_entry = await entry(app, "b", 0, 1,
             at=datetime.now(UTC) - timedelta(minutes=10))
         closed_fill = await fill(app, "b", closed_entry)
@@ -37,8 +51,24 @@ async def live_monitor_seed():
             at=datetime.now(UTC) - timedelta(minutes=10))
         opened_fill = await fill(app, "a", opened_entry)
         assert opened_fill["trade_id"], opened_fill
+    async with runtime_app("other", tick=20, supervisor_factory=seed_supervisor) as app:
+        other_at = datetime.now(UTC) - timedelta(minutes=10)
+        other_closed_entry = await entry(app, "b", 0, 1, name="other", at=other_at)
+        other_closed_fill = await fill(app, "b", other_closed_entry, name="other")
+        assert other_closed_fill["trade_id"], other_closed_fill
+        await stop_out(
+            app, "b", other_closed_entry, other_closed_fill["trade_id"], name="other"
+        )
+        other_opened_entry = await entry(
+            app, "a", 0, 1, name="other", at=datetime.now(UTC) - timedelta(minutes=10)
+        )
+        other_opened_fill = await fill(app, "a", other_opened_entry, name="other")
+        assert other_opened_fill["trade_id"], other_opened_fill
     return {"live_submitted": opened_entry, "live_trade_id": opened_fill["trade_id"],
-        "live_closed_trade_id": closed_fill["trade_id"]}
+        "live_closed_trade_id": closed_fill["trade_id"],
+        "live_other_submitted": other_opened_entry,
+        "live_other_trade_id": other_opened_fill["trade_id"],
+        "live_other_closed_trade_id": other_closed_fill["trade_id"]}
 PHASES["live_monitor_seed"] = live_monitor_seed
 
 async def live_monitor_close():
@@ -188,6 +218,123 @@ def test_live_monitor_streams_paper_events_scoped_and_responsive(
         assert "entry_allowed" not in state["health"]["breaker"]
         assert "consecutive_api_errors" in state["health"]["breaker"]["unknown_fields"]
         assert "secret" not in snapshot.text().lower()
+
+        # Cùng một kỳ PAPER trên hai workspace: report/CSV chỉ đọc dữ liệu của bot được chọn.
+        report_window = {
+            "start": (datetime.now(UTC) - timedelta(hours=1)).isoformat(),
+            "end": (datetime.now(UTC) + timedelta(minutes=1)).isoformat(),
+        }
+        report_base = f"{base_url}/api/v1/reports"
+        main_closed_id = harness.state["live_closed_trade_id"]
+        main_report = browser_page.request.get(
+            report_base,
+            params={**report_window, "scope": "bot", "bot_id": bots["b"]},
+        )
+        assert main_report.status == 200, main_report.text()
+        assert main_report.headers.get("cache-control") == "no-store"
+        main_report_data = main_report.json()["report"]
+        assert main_report_data["workspace_id"] == harness.state["workspaces"]["main"]["workspace"]
+        assert main_report_data["bot_id"] == bots["b"]
+        assert {row["trade_id"] for row in main_report_data["trades"]} == {main_closed_id}
+        assert {row["bot_id"] for row in main_report_data["trades"]} == {bots["b"]}
+        assert main_report_data["lineage"]["settings_version_ids"]
+
+        foreign_report = browser_page.request.get(
+            report_base,
+            params={**report_window, "scope": "bot", "bot_id": foreign_bot},
+        )
+        assert foreign_report.status == 404, foreign_report.text()
+        assert foreign_report.json()["detail"]["code"] == "REPORT_NOT_FOUND"
+
+        csv_response = browser_page.request.get(
+            f"{base_url}/admin/reports/export.csv",
+            params={**report_window, "scope": "bot", "bot_id": bots["b"]},
+        )
+        assert csv_response.status == 200, csv_response.text()
+        assert csv_response.headers.get("cache-control") == "no-store"
+        assert csv_response.headers.get("x-report-bot-id") == bots["b"]
+        csv_rows = list(csv.DictReader(io.StringIO(csv_response.text())))
+        assert {row["trade_id"] for row in csv_rows} == {main_closed_id}
+        assert {row["bot_id"] for row in csv_rows} == {bots["b"]}
+        assert harness.state["live_other_closed_trade_id"] not in csv_response.text()
+
+        other_owner = harness.state["mb07a_sessions"]["other_owner"]
+        other_cookie = (
+            f"{session_cookie_name(AppSettings(app_env='local'))}="
+            f"{other_owner['workspace']}:{other_owner['token']}"
+        )
+        other_bot_b = harness.state["workspaces"]["other"]["bots"]["b"]
+        main_bot_a = bots["a"]
+        other_snapshot = browser_page.request.get(
+            f"{base_url}/admin/api/live/snapshot?bot={main_bot_a}&bot={other_bot_b}",
+            headers={"Cookie": other_cookie},
+        )
+        assert other_snapshot.status == 200, other_snapshot.text()
+        assert set(other_snapshot.json()["bot_ids"]) == {other_bot_b}
+        assert all(event["bot_id"] == other_bot_b for event in other_snapshot.json()["events"])
+        other_report = browser_page.request.get(
+            report_base,
+            params={
+                **report_window,
+                "scope": "bot",
+                "bot_id": other_bot_b,
+            },
+            headers={"Cookie": other_cookie},
+        )
+        assert other_report.status == 200, other_report.text()
+        other_report_data = other_report.json()["report"]
+        assert (
+            other_report_data["workspace_id"] == harness.state["workspaces"]["other"]["workspace"]
+        )
+        assert other_report_data["bot_id"] == other_bot_b
+        assert {row["trade_id"] for row in other_report_data["trades"]} == {
+            harness.state["live_other_closed_trade_id"]
+        }
+
+        # Chart giữ bot/workspace đã chọn; ID của workspace khác không làm đổi scope.
+        chart_url = f"{base_url}/admin/chart?bot_id={bots['b']}&symbol=BTCUSDT&timeframe=1m"
+        chart_page_response = browser_page.goto(chart_url, wait_until="domcontentloaded")
+        assert chart_page_response is not None
+        assert chart_page_response.status == 200
+        chart_options = browser_page.locator("#mc-bot option").evaluate_all(
+            "nodes => nodes.map(option => option.value)"
+        )
+        assert set(chart_options) == set(bots.values()), chart_options
+        expect(browser_page.locator("#market-chart")).to_have_attribute("data-bot-id", bots["b"])
+        chart_overview = browser_page.request.get(
+            f"{base_url}/admin/api/chart/overview",
+            params={"bot_id": bots["b"], "symbol": "BTCUSDT", "timeframe": "1m"},
+        )
+        assert chart_overview.status == 200, chart_overview.text()
+        assert chart_overview.headers.get("cache-control") == "no-store"
+        assert chart_overview.json()["symbol"] == "BTCUSDT"
+        foreign_chart = browser_page.request.get(
+            f"{base_url}/admin/api/chart/overview",
+            params={"bot_id": foreign_bot, "symbol": "BTCUSDT", "timeframe": "1m"},
+        )
+        assert foreign_chart.status == 404, foreign_chart.text()
+
+        browser_page.goto("about:blank")
+        _session_cookie(browser_page, base_url, other_owner)
+        other_chart_url = f"{base_url}/admin/chart?bot_id={other_bot_b}&symbol=BTCUSDT&timeframe=1m"
+        other_chart_response = browser_page.goto(other_chart_url, wait_until="domcontentloaded")
+        assert other_chart_response is not None
+        assert other_chart_response.status == 200
+        other_chart_options = browser_page.locator("#mc-bot option").evaluate_all(
+            "nodes => nodes.map(option => option.value)"
+        )
+        other_bots = harness.state["workspaces"]["other"]["bots"]
+        assert set(other_chart_options) == set(other_bots.values()), other_chart_options
+        expect(browser_page.locator("#market-chart")).to_have_attribute("data-bot-id", other_bot_b)
+        foreign_chart_page = browser_page.goto(
+            f"{base_url}/admin/chart?bot_id={main_bot_a}&symbol=BTCUSDT&timeframe=1m",
+            wait_until="domcontentloaded",
+        )
+        assert foreign_chart_page is not None
+        assert foreign_chart_page.status == 404
+
+        browser_page.goto("about:blank")
+        _session_cookie(browser_page, base_url, owner)
 
         # Thành viên không có grant bot (analyst_reviewer) không thấy bot nào.
         analyst = harness.state["mb07a_sessions"]["analyst_reviewer"]

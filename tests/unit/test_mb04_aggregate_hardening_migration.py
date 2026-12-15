@@ -67,6 +67,7 @@ def test_upgrade_owns_definer_function_by_guarded_nologin_role(
     assert "MB04_RISK_AGGREGATOR_ROLE_UNSAFE" in sql
     for attribute in ("rolcanlogin", "rolsuper", "rolbypassrls", "rolinherit", "pg_auth_members"):
         assert attribute in sql
+    assert "member.rolname <> 'crypidian_migrator'" in sql
     for signature in (
         "public.workspace_account_risk_state(uuid, timestamptz, integer)",
         "public.get_workspace_risk_equity_aggregate(uuid, timestamptz, integer)",

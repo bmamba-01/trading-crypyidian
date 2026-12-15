@@ -5,9 +5,10 @@ Revises: f7b9d1e3a5c8
 
 Sửa các finding review độc lập MB-04:
 - I1: hàm `SECURITY DEFINER` không còn do superuser migrator sở hữu. Role riêng
-  `crypidian_risk_aggregator` (NOLOGIN, NOSUPERUSER, NOBYPASSRLS, NOINHERIT, không thành viên)
-  sở hữu hàm; role chỉ có `SELECT` các bảng ledger cần đọc và policy RLS `FOR SELECT` giới hạn
-  đúng `app.workspace_id`. `search_path` ghim `pg_catalog, pg_temp`; `REVOKE ALL FROM PUBLIC`.
+  `crypidian_risk_aggregator` (NOLOGIN, NOSUPERUSER, NOBYPASSRLS, NOINHERIT) sở hữu hàm; chỉ
+  chấp nhận membership tự động của `crypidian_migrator` do `CREATEROLE`, từ chối mọi member
+  khác. Role chỉ có `SELECT` các bảng ledger cần đọc và policy RLS `FOR SELECT` giới hạn đúng
+  `app.workspace_id`. `search_path` ghim `pg_catalog, pg_temp`; `REVOKE ALL FROM PUBLIC`.
 - Hàm aggregate cũ `get_workspace_risk_aggregate` (không còn code gọi) bị xóa; aggregate
   `SECURITY DEFINER` chỉ grant cho `crypidian_trading_runtime` (admin-web không gọi nó).
 - I2/I3: một hàm `SECURITY INVOKER` `workspace_account_risk_state` tính vốn/exposure từng account
@@ -33,6 +34,7 @@ branch_labels = None
 depends_on = None
 
 AGGREGATOR = "crypidian_risk_aggregator"
+MIGRATOR = "crypidian_migrator"
 RUNTIME = "crypidian_trading_runtime"
 ADMIN = "crypidian_admin_web"
 # Bảng role aggregator phải đọc để tính vốn/exposure toàn workspace.
@@ -544,10 +546,15 @@ def upgrade() -> None:
             SELECT 1 FROM pg_roles r WHERE r.rolname = '{AGGREGATOR}'
             AND (r.rolcanlogin OR r.rolsuper OR r.rolbypassrls OR r.rolreplication
                 OR r.rolcreaterole OR r.rolcreatedb OR r.rolinherit
-                OR EXISTS (SELECT 1 FROM pg_auth_members a WHERE a.roleid = r.oid)
+                OR EXISTS (
+                    SELECT 1 FROM pg_auth_members a
+                    JOIN pg_roles member ON member.oid = a.member
+                    WHERE a.roleid = r.oid AND member.rolname <> '{MIGRATOR}'
+                )
                 OR EXISTS (SELECT 1 FROM pg_auth_members a WHERE a.member = r.oid))
         ) THEN
-            -- Role sở hữu hàm SECURITY DEFINER: login/thành viên/bypass sẽ mở đường vượt RLS.
+            -- Chỉ migrator được CREATEROLE tự grant là ngoại lệ đã duyệt; member khác hoặc
+            -- aggregator làm member đều có thể mở đường vượt RLS.
             RAISE EXCEPTION 'MB04_RISK_AGGREGATOR_ROLE_UNSAFE';
         END IF;
     END $$""")

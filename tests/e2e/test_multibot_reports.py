@@ -245,7 +245,7 @@ def test_bot_reports_isolate_bots_and_workspace_aggregate_reconciles() -> None:
         pytest.fail(f"Docker daemon cần chạy cho E2E Compose: {info.stderr[-500:]}")
     ensure_image_available(ROOT, image)
     try:
-        run(base + ["up", "--detach", "--wait", "--wait-timeout", "180"])
+        run(base + ["up", "--detach", "--wait", "--wait-timeout", "180", "admin-web"])
         run(base + ["run", "--rm", "--no-deps", "migrator", "alembic", "check"])
         seeded = run(
             [
@@ -263,7 +263,7 @@ def test_bot_reports_isolate_bots_and_workspace_aggregate_reconciles() -> None:
         )
         state["bots"] = json.loads(seeded.stdout.strip().splitlines()[-1])["bots"]
         bot_a, bot_b = state["bots"]["A"], state["bots"]["B"]
-        state["prepared"] = probe("prepare", "migrator")
+        state["prepared"] = probe("prepare", "db-provisioner")
 
         ledger = probe("ledger", "trading-runtime")
         assert ledger["identity"] == "crypidian_trading_runtime"
@@ -275,7 +275,7 @@ def test_bot_reports_isolate_bots_and_workspace_aggregate_reconciles() -> None:
         end = start + timedelta(seconds=600)
         state["window"] = {"start": start.isoformat(), "end": end.isoformat()}
         window = {"start": state["window"]["start"], "end": state["window"]["end"]}
-        oracle_before = probe("oracle", "migrator")
+        oracle_before = probe("oracle", "db-provisioner")
         per_bot = oracle_before["per_bot"]
         assert per_bot[bot_a]["count"] == 2
         assert per_bot[bot_b]["count"] == 2
@@ -432,7 +432,7 @@ def test_bot_reports_isolate_bots_and_workspace_aggregate_reconciles() -> None:
             assert body["detail"]["code"] == code
 
         # (6) Báo cáo chỉ đọc: ledger không đổi sau mọi lời gọi.
-        assert probe("oracle", "migrator") == oracle_before
+        assert probe("oracle", "db-provisioner") == oracle_before
 
         # (7) Reader riêng kiểm quyền từng hàng; admin-web không đọc trực tiếp raw ledger.
         rls = probe("rls", "admin-web")

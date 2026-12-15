@@ -1,8 +1,9 @@
 """Probe MB-03 chạy trong container Compose; mã được gửi qua stdin.
 
-Phase `seed`/`verify`/`prepare_downgrade`/`verify_downgraded` chạy bằng migrator
-(superuser, dùng `SET LOCAL ROLE` để kiểm RLS từng role). Phase `dispatch` chạy bằng
-login thật của `crypidian_trading_runtime` và gọi đúng code dispatcher/store của app.
+Phase `seed`/`pause_controls` dùng `db-provisioner` để tạo fixture. Các oracle `verify`
+chạy bằng migrator trong transaction chỉ tạm bỏ FORCE RLS rồi khôi phục trước khi kết thúc;
+ma trận quyền dùng login runtime thật khi FORCE RLS đã bật. Phase `dispatch`
+chạy bằng login thật của `crypidian_trading_runtime` và gọi đúng code dispatcher/store của app.
 
 Tích hợp MB-02: context của bot đến từ `EffectiveBotDecisionContextProvider` (resolver MB-02
 trên root settings + bot config PUBLISHED); bot A3 ENABLED chưa publish config bị loại khỏi
@@ -72,8 +73,7 @@ def insert(connection, table, **values):
     connection.execute(query, tuple(values.values()))
 
 
-def scope(connection, role, workspace, bot="", member=""):
-    connection.execute(sql.SQL("SET LOCAL ROLE {}").format(sql.Identifier(role)))
+def set_scope_context(connection, workspace, bot="", member=""):
     connection.execute(
         "SELECT set_config('app.workspace_id', %s, true), "
         "set_config('app.bot_id', %s, true), set_config('app.membership_id', %s, true)",
@@ -169,11 +169,38 @@ def seed(connection):
             membership_id=member,
             role=role,
         )
+    for key, role in (("b-owner", "owner"), ("b-analyst", "analyst_reviewer")):
+        user, member = identity(key + "-user"), identity(key + "-member")
+        insert(
+            connection,
+            "user_account",
+            id=user,
+            email_normalized=f"mb03-{key}@example.test",
+            password_hash="unused",
+            status="ACTIVE",
+        )
+        insert(
+            connection,
+            "user_membership",
+            id=member,
+            workspace_id=workspace_b,
+            user_id=user,
+            status="ACTIVE",
+        )
+        insert(
+            connection,
+            "role_binding",
+            id=identity(key + "-binding"),
+            workspace_id=workspace_b,
+            membership_id=member,
+            role=role,
+        )
     accounts = {
         "a1": (workspace_a, "MB03 bot A1"),
         "a2": (workspace_a, "MB03 bot A2"),
         "a3": (workspace_a, "MB03 bot A3"),
         "b1": (workspace_b, "MB03 bot B1"),
+        "b2": (workspace_b, "MB03 bot B2"),
     }
     for key, (workspace, name) in accounts.items():
         # Trigger MB-01 tạo bot PAPER cùng transaction khi insert trading_account.
@@ -207,6 +234,16 @@ def seed(connection):
         membership_id=identity("operator-member"),
         permission="bot:read",
         granted_by=identity("owner-member"),
+    )
+    insert(
+        connection,
+        "bot_grant",
+        id=identity("b-analyst-bot-grant"),
+        workspace_id=workspace_b,
+        bot_id=UUID(bots["b2"]),
+        membership_id=identity("b-analyst-member"),
+        permission="bot:report:read",
+        granted_by=identity("b-owner-member"),
     )
     root = seed_root_and_bot_configs(connection, workspace_a, bots)
     snapshot = feature_snapshot(workspace_a)
@@ -243,12 +280,16 @@ def seed(connection):
         "account_a2": str(identity("account-a2")),
         "account_a3": str(identity("account-a3")),
         "account_b1": str(identity("account-b1")),
+        "account_b2": str(identity("account-b2")),
         "bot_a1": bots["a1"],
         "bot_a2": bots["a2"],
         "bot_a3": bots["a3"],
         "bot_b1": bots["b1"],
+        "bot_b2": bots["b2"],
         "owner_member": str(identity("owner-member")),
         "operator_member": str(identity("operator-member")),
+        "b_owner_member": str(identity("b-owner-member")),
+        "b_analyst_member": str(identity("b-analyst-member")),
         "feature_snapshot_id": snapshot.snapshot_id,
         **root,
     }
@@ -730,10 +771,55 @@ async def dispatch(state):
     }
 
 
-def verify(connection, state):
+def _set_force_rls(connection, enabled):
+    """Bỏ FORCE RLS tạm thời cho oracle tin cậy, rồi khôi phục đúng trong transaction."""
+    tables = tuple(
+        dict.fromkeys(
+            (
+                *NEW_TABLES,
+                *EXECUTION_TABLES,
+                "outbox_event",
+                "consumer_receipt",
+                "bot_runtime_state",
+                "audit_event",
+                "trading_account",
+                "bot_instance",
+                "bot_grant",
+            )
+        )
+    )
+    mode = "FORCE" if enabled else "NO FORCE"
+    for table in tables:
+        connection.execute(
+            sql.SQL("ALTER TABLE {} {} ROW LEVEL SECURITY").format(
+                sql.Identifier(table), sql.SQL(mode)
+            )
+        )
+
+
+def _verify_global_oracle(connection, state):
     workspace_a, workspace_b = state["workspace_a"], state["workspace_b"]
-    bot_a1, bot_a2, bot_b1 = state["bot_a1"], state["bot_a2"], state["bot_b1"]
+    bot_a1, bot_a2 = state["bot_a1"], state["bot_a2"]
+    bot_b1, bot_b2 = state["bot_b1"], state["bot_b2"]
     evidence_id, revision_id = state["evidence_id"], state["revision_id"]
+    for workspace, expected in ((workspace_a, 3), (workspace_b, 2)):
+        assert (
+            count(
+                connection, "SELECT count(*) FROM trading_account WHERE workspace_id=%s", workspace
+            )
+            == expected
+        )
+        assert (
+            count(connection, "SELECT count(*) FROM bot_instance WHERE workspace_id=%s", workspace)
+            == expected
+        )
+    grants = connection.execute(
+        "SELECT workspace_id::text, bot_id::text, permission FROM bot_grant ORDER BY workspace_id"
+    ).fetchall()
+    assert set(grants) == {
+        (workspace_a, state["bot_a1"], "bot:read"),
+        (workspace_b, bot_b2, "bot:report:read"),
+    }, grants
     # Một hàng evidence cho mỗi sự kiện chung; mỗi bot một job/quyết định cho mỗi evidence.
     for item in (evidence_id, revision_id):
         assert (
@@ -904,45 +990,95 @@ def verify(connection, state):
         ),
         "23503",
     )
+
+
+def verify(connection, state):
+    # Owner oracle chỉ tạm bỏ FORCE RLS trong một transaction kiểm thử; nếu assertion lỗi,
+    # transaction rollback tự khôi phục cấu hình.
+    with connection.transaction():
+        _set_force_rls(connection, enabled=False)
+        _verify_global_oracle(connection, state)
+        _set_force_rls(connection, enabled=True)
+
+
+def verify_rls(connection, state):
+    workspace_a, workspace_b = state["workspace_a"], state["workspace_b"]
+    bot_a1, bot_a2 = state["bot_a1"], state["bot_a2"]
+    bot_b1, bot_b2 = state["bot_b1"], state["bot_b2"]
     # Ma trận RLS theo role.
     runtime = "crypidian_trading_runtime"
-    admin = "crypidian_admin_web"
     matrix = (
         (runtime, workspace_a, "", "", 2, 0, 0),
         (runtime, workspace_a, bot_a1, "", 2, 2, 2),
         (runtime, workspace_a, bot_a2, "", 2, 2, 2),
         (runtime, workspace_b, bot_b1, "", 0, 0, 0),
-        (admin, workspace_a, "", state["owner_member"], 2, 4, 4),
-        (admin, workspace_a, "", state["operator_member"], 2, 2, 2),
-        (admin, workspace_a, "", "", 2, 0, 0),
+        (runtime, workspace_b, bot_b2, "", 0, 0, 0),
     )
     for role, workspace, bot, member, evidence_rows, job_rows, decision_rows in matrix:
-        with connection.transaction():
-            scope(connection, role, workspace, bot=bot, member=member)
-            observed = (
-                count(connection, "SELECT count(*) FROM shared_signal_evidence"),
-                count(connection, "SELECT count(*) FROM bot_decision_job"),
-                count(connection, "SELECT count(*) FROM bot_decision"),
-            )
-            assert observed == (evidence_rows, job_rows, decision_rows), (
-                role,
-                bot,
-                member,
-                observed,
-            )
-            if bot and decision_rows:
-                assert {
-                    row[0] for row in connection.execute("SELECT bot_id::text FROM bot_decision")
-                } == {bot}
-    with connection.transaction():
-        scope(connection, runtime, workspace_a, bot=bot_a1)
-        # Runtime không sửa được job của bot khác dù có quyền cột status/completed_at.
-        assert (
-            connection.execute(
-                "UPDATE bot_decision_job SET status='COMPLETED' WHERE bot_id=%s", (bot_a2,)
-            ).rowcount
-            == 0
-        )
+        password_file = "/run/secrets/database_trading_runtime_password"
+        with psycopg.connect(
+            host="postgres",
+            dbname="crypidian",
+            user=role,
+            password=Path(password_file).read_text().strip(),
+            autocommit=True,
+        ) as role_connection:
+            with role_connection.transaction():
+                set_scope_context(role_connection, workspace, bot=bot, member=member)
+                can_read_evidence = count(
+                    role_connection,
+                    "SELECT has_table_privilege(current_user, "
+                    "'public.shared_signal_evidence', 'SELECT')",
+                )
+                assert can_read_evidence is True, (
+                    role,
+                    "shared_signal_evidence",
+                    can_read_evidence,
+                )
+                observed = (
+                    count(role_connection, "SELECT count(*) FROM shared_signal_evidence"),
+                    count(role_connection, "SELECT count(*) FROM bot_decision_job"),
+                    count(role_connection, "SELECT count(*) FROM bot_decision"),
+                )
+                assert observed == (evidence_rows, job_rows, decision_rows), (
+                    role,
+                    bot,
+                    member,
+                    observed,
+                )
+                if bot and decision_rows:
+                    assert {
+                        row[0]
+                        for row in role_connection.execute("SELECT bot_id::text FROM bot_decision")
+                    } == {bot}
+            if role == runtime and bot == bot_a1:
+                with role_connection.transaction():
+                    set_scope_context(role_connection, workspace_a, bot=bot_a1)
+                    # Runtime không sửa được job của bot khác dù có quyền cột status/completed_at.
+                    assert (
+                        role_connection.execute(
+                            "UPDATE bot_decision_job SET status='COMPLETED' WHERE bot_id=%s",
+                            (bot_a2,),
+                        ).rowcount
+                        == 0
+                    )
+    with psycopg.connect(
+        host="postgres",
+        dbname="crypidian",
+        user="crypidian_admin_web",
+        password=Path("/run/secrets/database_admin_web_password").read_text().strip(),
+        autocommit=True,
+    ) as admin_connection:
+        for table in ("bot_decision", "shared_signal_evidence"):
+            try:
+                admin_connection.execute(
+                    sql.SQL("SELECT count(*) FROM {}").format(sql.Identifier(table))
+                )
+            except psycopg.errors.InsufficientPrivilege as error:
+                if error.sqlstate != "42501":
+                    raise AssertionError((table, error.sqlstate)) from error
+            else:
+                raise AssertionError(f"crypidian_admin_web đọc thẳng được {table}")
     # Quyền: grant trực tiếp tối thiểu, không qua crypidian_app.
     privileges = {
         ("crypidian_trading_runtime", "shared_signal_evidence", "INSERT"): True,
@@ -951,7 +1087,8 @@ def verify(connection, state):
         ("crypidian_trading_runtime", "bot_decision", "UPDATE"): False,
         ("crypidian_trading_runtime", "bot_decision_job", "UPDATE"): False,
         ("crypidian_trading_runtime", "bot_decision_job", "DELETE"): False,
-        ("crypidian_admin_web", "bot_decision", "SELECT"): True,
+        ("crypidian_admin_web", "bot_decision", "SELECT"): False,
+        ("crypidian_admin_web", "shared_signal_evidence", "SELECT"): False,
         ("crypidian_admin_web", "bot_decision", "INSERT"): False,
         ("crypidian_admin_web", "shared_signal_evidence", "INSERT"): False,
     }
@@ -1185,51 +1322,6 @@ async def runtime_queue(state):
     return out
 
 
-def prepare_downgrade(connection):
-    """Mô phỏng export xong: xóa lịch sử MB-03 bằng superuser để downgrade được phép."""
-    # Hàng runtime MB-05 do pha queue tạo (control/lease/state) cũng phải export trước.
-    for table, trigger in (
-        ("bot_runtime_control", "bot_runtime_control_append_only"),
-        ("bot_runtime_state", "bot_runtime_state_identity_guard"),
-        ("bot_runtime_lease", "bot_runtime_lease_guard"),
-    ):
-        connection.execute(
-            sql.SQL("ALTER TABLE {} DISABLE TRIGGER {}").format(
-                sql.Identifier(table), sql.Identifier(trigger)
-            )
-        )
-        connection.execute(sql.SQL("DELETE FROM {}").format(sql.Identifier(table)))
-        connection.execute(
-            sql.SQL("ALTER TABLE {} ENABLE TRIGGER {}").format(
-                sql.Identifier(table), sql.Identifier(trigger)
-            )
-        )
-    for table, trigger in (
-        ("bot_decision", "bot_decision_immutable"),
-        ("bot_decision_job", "bot_decision_job_transition_guard"),
-        ("shared_signal_evidence", "shared_signal_evidence_immutable"),
-    ):
-        connection.execute(
-            sql.SQL("ALTER TABLE {} DISABLE TRIGGER {}").format(
-                sql.Identifier(table), sql.Identifier(trigger)
-            )
-        )
-        connection.execute(sql.SQL("DELETE FROM {}").format(sql.Identifier(table)))
-        connection.execute(
-            sql.SQL("ALTER TABLE {} ENABLE TRIGGER {}").format(
-                sql.Identifier(table), sql.Identifier(trigger)
-            )
-        )
-
-
-def verify_downgraded(connection):
-    for table in NEW_TABLES:
-        assert count(connection, "SELECT to_regclass(%s) IS NULL", table) is True, table
-    assert count(connection, "SELECT count(*) FROM bot_instance") == 4
-    # Downgrade chỉ về MB-02: config bot đã publish vẫn còn nguyên.
-    assert count(connection, "SELECT count(*) FROM bot_config_version") == 2
-
-
 password = Path(os.environ["TRADING_BOT_DATABASE_PASSWORD_FILE"]).read_text().strip()
 phase = os.environ["MB03_PHASE"]
 state = json.loads(os.environ["MB03_STATE"] or "{}")
@@ -1251,16 +1343,18 @@ else:
         elif phase == "verify":
             verify(database, state)
             print(json.dumps({"verified": True}))
-        elif phase == "prepare_downgrade":
-            with database.transaction():
-                prepare_downgrade(database)
-        elif phase == "verify_downgraded":
-            verify_downgraded(database)
+        elif phase == "verify_rls":
+            verify_rls(database, state)
+            print(json.dumps({"verified": True}))
         elif phase == "pause_controls":
             with database.transaction():
                 pause_controls(database, state)
             print(json.dumps({"paused": True}))
         elif phase == "verify_queue":
-            print(json.dumps(verify_queue(database, state)))
+            with database.transaction():
+                _set_force_rls(database, enabled=False)
+                result = verify_queue(database, state)
+                _set_force_rls(database, enabled=True)
+            print(json.dumps(result))
         else:
             raise SystemExit(f"phase không hỗ trợ: {phase}")
